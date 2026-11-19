@@ -29,6 +29,9 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+pub mod region_rules;
+pub use region_rules::RegionRule;
+
 /// Handle of a scheduled task, for [`Ctx::cancel`]. Paper: `BukkitTask#getTaskId`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TaskId(pub u64);
@@ -41,6 +44,7 @@ struct Task {
 }
 
 pub use horizon_client::mod_api::{
+    NativeBlockNbt,
     Direction, EquipmentSlot, ItemStack, MerchantOffer, NativeBlockEdit, NativeBlockRun,
     NativeHeightmap as Heightmap, NativeServerPlayer as Player, Text as Message,
     serde_json as json,
@@ -242,6 +246,7 @@ struct Shared {
 
 pub struct Plugin {
     id: String,
+    region_rules: Vec<Box<dyn Fn(&RegionRule) -> bool + Send + Sync>>,
     commands: Vec<Command>,
     join: Vec<JoinFn>,
     quit: Vec<JoinFn>,
@@ -277,6 +282,7 @@ impl Plugin {
     pub fn new(id: &str) -> Self {
         Self {
             id: id.into(),
+            region_rules: vec![],
             commands: vec![],
             join: vec![],
             quit: vec![],
@@ -576,6 +582,11 @@ impl Plugin {
     pub fn every(mut self, ticks: u64, f: impl Fn(&mut Ctx) + Send + Sync + 'static) -> Self {
         self.every.push((ticks.max(1), Box::new(f)));
         self
+    }
+    /// Refuse an existing native protection rule before the engine applies it.
+    /// This callback has no Host; keep a server-tick snapshot of region policy.
+    pub fn on_region_rule(mut self, f: impl Fn(&RegionRule) -> bool + Send + Sync + 'static) -> Self {
+        self.region_rules.push(Box::new(f)); self
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -1831,6 +1842,31 @@ fn execute_as(line: &str) -> Option<(&str, &str)> {
 }
 
 impl Hooks for Plugin {
+    fn can_build(&self, _host: &dyn Host, e: &mut horizon_client::mod_api::CanBuildEvent<'_>) -> Flow {
+        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:if e.action=="break"{"block-break"}else{"block-place"},player:Some(e.player),detail:e.action})
+    }
+    fn fluid_level_change(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::FluidLevelChangeEvent<'_>) -> Flow {
+        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag:if e.fluid.contains("lava"){"lava-flow"}else{"water-flow"},player:None,detail:e.fluid})
+    }
+    fn block_spread(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockSpreadEvent<'_>) -> Flow {
+        let flag=match e.kind {"grass"|"minecraft:grass_block"=>"grass-growth","mycelium"|"minecraft:mycelium"=>"mycelium-spread","vine"|"minecraft:vine"=>"vine-growth","sculk"|"minecraft:sculk"=>"sculk-growth",_=>return Flow::Continue};
+        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.to.x,e.to.y,e.to.z],flag,player:None,detail:e.kind})
+    }
+    fn block_grow(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockGrowEvent<'_>) -> Flow {
+        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"crop-growth",player:None,detail:e.from})
+    }
+    fn potential_spawns(&self, _host: &dyn Host, e: &mut horizon_client::mod_api::PotentialSpawnsEvent<'_>) -> Flow {
+        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"mob-spawning",player:None,detail:e.category})
+    }
+    fn item_dropped_v2(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::ItemDroppedV2Event<'_>) -> Flow {
+        let Some(p)=host.acting_player().filter(|p|p.uuid==e.player).or_else(||host.server_players().into_iter().find(|p|p.uuid==e.player)) else {return Flow::Continue;};
+        self.region_rule(RegionRule {dimension:&p.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"item-drop",player:Some(e.player),detail:&e.stack.item})
+    }
+    fn block_place(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::BlockPlaceEvent<'_>) -> Flow {
+        let Some(p)=host.acting_player().filter(|p|p.uuid==e.player).or_else(||host.server_players().into_iter().find(|p|p.uuid==e.player)) else {return Flow::Continue;};
+        self.region_rule(RegionRule {dimension:&p.dimension,pos:e.pos,flag:"block-place",player:Some(e.player),detail:&e.stack.item})
+    }
+
     fn register_commands(&self, _host: &mut dyn Host, event: &mut RegisterCommandsEvent<'_>) {
         guard(&self.id, "register_commands", (), || {
             for c in &self.commands {
