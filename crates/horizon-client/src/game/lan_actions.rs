@@ -3478,6 +3478,20 @@ impl Game<'_> {
         if host.hub.guests[gi].spectator() {
             return;
         }
+        // The anticheat's reach and hitbox checks (log only by default) judge the blow before
+        // vanilla's own range check, which forgives 3 blocks and drops what it refuses unseen.
+        if host.hub.anticheat_judges_blows()
+            && let Some(target) = self.guest_target_box(host, gi, id)
+        {
+            let allowed = self
+                .as_guest(host, conn, |g| g.attack_reach_limit())
+                .unwrap_or(3.0);
+            let (lo, hi) = (target.min_position(), target.max_position());
+            let blow = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+            for event in host.hub.anticheat_blow(conn, blow, allowed) {
+                self.lan_log_event(event);
+            }
+        }
         // handleAttack: a target inside the world border, then
         // `isWithinAttackRange(mainHandItem, box, 3.0)` before anything else, players,
         // mobs, objects and fireballs alike.

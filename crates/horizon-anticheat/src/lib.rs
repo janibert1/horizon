@@ -21,6 +21,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub mod combat;
+pub mod rate;
+pub mod reach;
+pub mod rotation;
 pub mod timer;
 
 /// What one check's violation level leads to.
@@ -97,6 +100,13 @@ macro_rules! checks {
             /// The players' kicks by check ([`Strikes`]), relative to the server's folder; empty: kept
             /// only while the server runs.
             pub strikes: String,
+            /// Players whose name starts with this are foreign clients (Bedrock players behind
+            /// Geyser and Floodgate, `.` by default there); empty: nobody is. See `bedrock_exempt`.
+            pub bedrock_prefix: String,
+            /// The checks (by name) that don't count against those players: a Bedrock client doesn't
+            /// send what a vanilla Java client's key handler does. A flag of one is still written to the
+            /// log (marked exempt) but costs no violation level, setback or kick.
+            pub bedrock_exempt: Vec<String>,
             $(pub $field: $Config,)*
         }
 
@@ -108,6 +118,8 @@ macro_rules! checks {
                     alert_level: 2,
                     log: "logs/anticheat.log".into(),
                     strikes: "anticheat-strikes.json".into(),
+                    bedrock_prefix: String::new(),
+                    bedrock_exempt: Vec::new(),
                     $($field: $Config::default(),)*
                 }
             }
@@ -117,6 +129,13 @@ macro_rules! checks {
             /// Whether `check` runs: the anticheat and the check both on.
             pub fn runs(&self, check: Check) -> bool {
                 self.enabled && match check { $(Check::$Check => self.$field.enabled,)* }
+            }
+
+            /// Whether a flag of `check` by the player called `name` is forgiven (see `bedrock_prefix`).
+            pub fn exempt(&self, name: &str, check: Check) -> bool {
+                !self.bedrock_prefix.is_empty()
+                    && name.starts_with(&self.bedrock_prefix)
+                    && self.bedrock_exempt.iter().any(|c| c == check.name())
             }
 
             pub fn actions(&self, check: Check) -> Actions {
@@ -180,6 +199,44 @@ checks! {
     /// player's attacks are dropped. A vanilla client never trips it, so it acts by default: the first
     /// kick warns, the second bans (`ban_after = 2`).
     combat: Combat => CombatConfig [2.0, 5.0, 20.0, 0.5, 2] {}
+
+    /// Reach: an attack on a target whose box is farther from the eyes than the weapon reaches (the
+    /// attack range attribute, or the held item's), with `margin` blocks and the movement of the last
+    /// tick forgiven. Vanilla's server only drops an attack beyond that range plus 3. It logs only
+    /// by default.
+    reach: Reach => ReachConfig [0.0, 0.0, 0.0, 0.5, 0] {
+        /// Blocks beyond the weapon's reach that are forgiven (what lag moves the target by).
+        margin: f64 = 0.5,
+    }
+
+    /// Hitbox: an attack whose look direction passes beside the target's box (grown by `margin`
+    /// blocks and the movement of the last tick): the client picks its target along the view ray, so a
+    /// hit from a look that misses is an aim assist, a kill aura or a hitbox expander. It logs only by
+    /// default.
+    hitbox: Hitbox => HitboxConfig [0.0, 0.0, 0.0, 0.5, 0] {
+        /// Blocks the box is grown by for the view ray.
+        margin: f64 = 0.3,
+    }
+
+    /// Aim: pitch changes with no step any mouse makes (`rotation::Aim`): an aim bot's smooth
+    /// corrections. A controller or touch client turns smoothly too, so it logs only by default.
+    aim: Aim => AimConfig [0.0, 0.0, 0.0, 0.5, 0] {}
+
+    /// Autoclicker: more attacks in a second of the client's own ticks than a hand makes.
+    autoclicker: Autoclicker => AutoclickerConfig [0.0, 0.0, 0.0, 1.0, 0] {
+        /// The most attacks in 20 client ticks.
+        max_per_second: u32 = 22,
+    }
+
+    /// Place: more block placements and item uses on blocks in a second of the client's ticks than a
+    /// hand makes (scaffold, fast place).
+    place: Place => PlaceConfig [0.0, 0.0, 0.0, 1.0, 0] {
+        /// The most in 20 client ticks.
+        max_per_second: u32 = 24,
+    }
+
+    /// Bad packets: rotations a vanilla client cannot send (a pitch beyond 90 degrees).
+    badpackets: BadPackets => BadPacketsConfig [0.0, 0.0, 0.0, 0.5, 0] {}
 }
 
 /// How many checks there are.
@@ -280,6 +337,11 @@ pub struct Player {
     pub ground: Option<(u64, f64)>,
     /// The attacks of the client tick being heard.
     pub attacks: combat::Attacks,
+    /// Attacks and block uses in the client's last second (`autoclicker`, `place`).
+    pub clicks: rate::Window,
+    pub places: rate::Window,
+    /// The client's pitch changes (`aim`).
+    pub aim: rotation::Aim,
 }
 
 impl Player {
@@ -412,5 +474,42 @@ mod tests {
         c.timer.kick = 0.0;
         let mut p = Player::default();
         assert!(!p.flag(&c, Check::Timer, 1000.0, 1).kick);
+    }
+
+    #[test]
+    fn bedrock_players_are_forgiven_only_the_checks_named() {
+        let text = "[anticheat]\nbedrock_prefix = \".\"\nbedrock_exempt = [\"combat\", \"timer\"]\n";
+        let c = Config::from_server_toml(text).unwrap();
+        assert!(c.exempt(".Steve", Check::Combat));
+        assert!(c.exempt(".Steve", Check::Timer));
+        assert!(!c.exempt(".Steve", Check::Ground));
+        assert!(!c.exempt("Steve", Check::Combat));
+        // Nothing is exempt until a prefix is set.
+        let none = Config::from_server_toml("[anticheat]\nbedrock_exempt = [\"combat\"]\n").unwrap();
+        assert!(!none.exempt(".Steve", Check::Combat));
+    }
+
+    #[test]
+    fn the_new_checks_log_only_and_read_their_settings() {
+        let text = "[anticheat.reach]\nmargin = 0.8\n[anticheat.autoclicker]\nmax_per_second = 30\nalert = 3\n";
+        let c = Config::from_server_toml(text).unwrap();
+        assert_eq!(c.reach.margin, 0.8);
+        assert_eq!(c.autoclicker.max_per_second, 30);
+        assert_eq!(c.autoclicker.alert, 3.0);
+        assert_eq!(c.hitbox.margin, 0.3);
+        assert_eq!(c.place.max_per_second, 24);
+        let d = Config::default();
+        for check in [
+            Check::Reach,
+            Check::Hitbox,
+            Check::Aim,
+            Check::Autoclicker,
+            Check::Place,
+            Check::BadPackets,
+        ] {
+            let a = d.actions(check);
+            assert_eq!([a.setback, a.alert, a.kick], [0.0; 3], "{}", check.name());
+            assert!(d.runs(check));
+        }
     }
 }

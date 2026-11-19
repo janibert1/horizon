@@ -2079,7 +2079,10 @@ impl Game<'_> {
                 previous = Some((Instant::now(), event_kind(&event), detail));
             }
             match event {
-                event @ (HostEvent::Chat { .. } | HostEvent::Warn(_) | HostEvent::Error(_)) => {
+                event @ (HostEvent::Chat { .. }
+                | HostEvent::Warn(_)
+                | HostEvent::Error(_)
+                | HostEvent::AnticheatFlag { .. }) => {
                     self.lan_log_event(event);
                 }
                 HostEvent::Ban { uuid, name, reason } => {
@@ -3458,6 +3461,14 @@ impl Game<'_> {
             HostEvent::Warn(line) => log::warn!("{line}"),
             HostEvent::Error(line) if dedicated => super::dedicated::log("ERROR", &line),
             HostEvent::Error(line) => log::error!("{line}"),
+            HostEvent::AnticheatFlag {
+                uuid,
+                name,
+                check,
+                vl,
+                detail,
+                action,
+            } => self.native_anticheat_flag(uuid, &name, check, vl, &detail, action),
             _ => {}
         }
     }
@@ -3511,6 +3522,7 @@ fn event_kind(event: &HostEvent) -> EventKind {
         HostEvent::Warn(_) => ("warning", None, None),
         HostEvent::Error(_) => ("error", None, None),
         HostEvent::Ban { name, .. } => ("ban", None, Some(name.clone())),
+        HostEvent::AnticheatFlag { name, .. } => ("anticheat flag", None, Some(name.clone())),
     }
 }
 

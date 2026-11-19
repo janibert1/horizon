@@ -1,0 +1,16 @@
+{
+  "hooks": [
+    {
+      "name": "anticheat_flag",
+      "target": "horizon_client::game::native_hooks::Game<'_>::native_anticheat_flag",
+      "side": "server",
+      "cancellable": false,
+      "mod_api": {
+        "contract": "listen"
+      }
+    }
+  ],
+  "rust_summary": "a flag of the dedicated server's anticheat: the player, the check, its violation level, what it saw and what it did (`native_anticheat_flag`).",
+  "doc_summary": "`native_anticheat_flag(player, name, check, vl, detail, action)` hears every flag of the server's anticheat (docs/anticheat.md), whatever the check's thresholds do: `check` is the check's name in `[anticheat]`, `vl` its violation level after the flag, `detail` the line the log carries and `action` what the anticheat did (\"\" for log only, \"alerted\", \"sent back\", \"attacks dropped\", \"claim dropped\", \"kicked\", \"banned\", \"exempt\"). It only hears. Bundles need \"hooks\": @API:anticheat_flag@.",
+  "comments": []
+}

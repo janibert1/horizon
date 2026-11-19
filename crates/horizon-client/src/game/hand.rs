@@ -171,6 +171,20 @@ impl Game<'_> {
         in_attack_range(distance, reach, 3.0)
     }
 
+    /// How far the player in place may reach with a blow, for the anticheat's reach check: the
+    /// held item's `attack_range` (its farthest reach and hitbox margin), else the entity
+    /// interaction range, without the 3 blocks of slack `within_attack_range`'s caller allows.
+    pub(super) fn attack_reach_limit(&mut self) -> f64 {
+        let range = self.held().and_then(|stack| self.stack_attack_range(stack));
+        match &range {
+            Some(r) => {
+                let (_, max, margin) = attack_reach(r, self.creative);
+                f64::from(max + margin)
+            }
+            None => self.interaction_range("minecraft:entity_interaction_range", 3.0, 5.0),
+        }
+    }
+
     /// `Player.isWithinEntityInteractionRange(box, buffer)` for the player in
     /// place (ServerGamePacketListenerImpl.handleInteract, with 3).
     pub(super) fn within_entity_interaction_range(&mut self, target: &Aabb, buffer: f64) -> bool {

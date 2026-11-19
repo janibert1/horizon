@@ -237,6 +237,19 @@ pub enum HostEvent {
         name: String,
         reason: String,
     },
+    /// A check flagged a player (every flag, whatever its level does): for the game to tell the
+    /// mods (`native_anticheat_flag`).
+    AnticheatFlag {
+        uuid: u128,
+        name: String,
+        check: &'static str,
+        /// The check's violation level after this flag (0 for an exempt player).
+        vl: f32,
+        detail: String,
+        /// What the anticheat did: "" (logged only), "alerted", "sent back", "attacks dropped",
+        /// "claim dropped", "kicked", "banned" or "exempt".
+        action: &'static str,
+    },
 }
 
 /// The criteria `CriteriaTriggers.TICK` granted one player.
@@ -4229,6 +4242,7 @@ impl Hub {
                 // refused: the block went down without the place sound that only the
                 // placer's client plays (BlockItem.place's playSound(player, ...)).
                 S::UseItemOn(p) => {
+                    self.anticheat_place(i);
                     events.push(HostEvent::Packet(conn, Box::new(S::UseItemOn(p))));
                     held = self.move_queued(i);
                 }
@@ -4278,6 +4292,7 @@ impl Hub {
         }
         if self.anticheat.is_some() {
             self.anticheat_moved(i, pos, rot, flags);
+            self.anticheat_rotation(i, rot, events);
         }
         let g = &mut self.guests[i];
         if pos.is_some() {

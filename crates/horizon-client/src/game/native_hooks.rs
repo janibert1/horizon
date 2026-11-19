@@ -8980,6 +8980,24 @@ impl Game<'_> {
     pub(super) fn native_player_died_v2(&mut self, player: u128, name: &str, message: &Text) {
         mod_api::dispatch_player_died_v2(self, mod_api::mods(), player, name, message);
     }
+    /// The anticheat flagged `player` (`name`): `check` is its name in `server.toml`'s
+    /// `[anticheat]` (`timer`, `ground`, `prediction`, `combat`, `reach`, `hitbox`, `aim`,
+    /// `autoclicker`, `place`, `badpackets`), `vl` its violation level after this flag, `detail`
+    /// what it saw and `action` what it did ("" when it only logged; "alerted", "sent back",
+    /// "attacks dropped", "claim dropped", "kicked", "banned", or "exempt" for a forgiven Bedrock
+    /// player, whose `vl` is 0). Heard for every flag, whatever the check's thresholds are. It only
+    /// hears. Server-side. Pending API @API:anticheat_flag@.
+    pub(super) fn native_anticheat_flag(
+        &mut self,
+        player: u128,
+        name: &str,
+        check: &str,
+        vl: f32,
+        detail: &str,
+        action: &str,
+    ) {
+        mod_api::dispatch_anticheat_flag(self, mod_api::mods(), player, name, check, vl, detail, action);
+    }
     /// A new mob of `kind` joined `dimension` at `pos`: `natural` when the
     /// world's spawning made it, false when something else did (a breed, a
     /// raid, a spawner, a conversion, `/summon`, and the second mob of a

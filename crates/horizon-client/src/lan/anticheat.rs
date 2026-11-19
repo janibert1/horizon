@@ -196,6 +196,30 @@ impl Hub {
         let Some(ac) = self.anticheat.as_deref() else {
             return;
         };
+        if ac.config.runs(Check::Autoclicker)
+            && let Some(n) = self.guests[i]
+                .anticheat
+                .clicks
+                .tick_end(ac.config.autoclicker.max_per_second)
+        {
+            let detail = format!("{n} attacks in a second");
+            self.flag(i, Check::Autoclicker, 1.0, &detail, events);
+        }
+        let Some(ac) = self.anticheat.as_deref() else {
+            return;
+        };
+        if ac.config.runs(Check::Place)
+            && let Some(n) = self.guests[i]
+                .anticheat
+                .places
+                .tick_end(ac.config.place.max_per_second)
+        {
+            let detail = format!("{n} block uses in a second");
+            self.flag(i, Check::Place, 1.0, &detail, events);
+        }
+        let Some(ac) = self.anticheat.as_deref() else {
+            return;
+        };
         if ac.config.runs(Check::Prediction) {
             let g = &mut self.guests[i];
             let (input, sprinting) = (g.input, g.client_sprinting);
@@ -227,6 +251,12 @@ impl Hub {
         let Some(ac) = self.anticheat.as_deref() else {
             return false;
         };
+        if ac.config.runs(Check::Autoclicker) {
+            self.guests[i].anticheat.clicks.event();
+        }
+        let Some(ac) = self.anticheat.as_deref() else {
+            return false;
+        };
         if !ac.config.runs(Check::Combat) {
             return false;
         }
@@ -244,6 +274,117 @@ impl Hub {
                 .anticheat
                 .vl(&ac.config, Check::Combat, self.ticks)
                 >= setback
+    }
+
+    /// Whether the reach or hitbox check runs (so the game finds the target's box for it).
+    pub fn anticheat_judges_blows(&self) -> bool {
+        self.anticheat
+            .as_deref()
+            .is_some_and(|ac| ac.config.runs(Check::Reach) || ac.config.runs(Check::Hitbox))
+    }
+
+    /// An attack by guest `conn` on a target whose box is `target` (min, max), with a weapon that
+    /// reaches `allowed` blocks: `reach` and `hitbox`. The slack is how far the player moved in the
+    /// last tick (the client aimed from where it was a moment before).
+    pub fn anticheat_blow(
+        &mut self,
+        conn: u32,
+        target: ([f64; 3], [f64; 3]),
+        allowed: f64,
+    ) -> Vec<HostEvent> {
+        use horizon_anticheat::reach::{Blow, Foul, Limits, judge};
+        let mut events = Vec::new();
+        let Some(ac) = self.anticheat.as_deref() else {
+            return events;
+        };
+        let (reach_on, hitbox_on) = (ac.config.runs(Check::Reach), ac.config.runs(Check::Hitbox));
+        let Some(i) = self.guests.iter().position(|g| g.conn == conn) else {
+            return events;
+        };
+        let g = &self.guests[i];
+        if g.spectator() || !g.placed {
+            return events;
+        }
+        let moved: f64 = (0..3)
+            .map(|a| (g.position[a] - g.previous_position[a]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        // A check that is off must not hide the other: its margin is unlimited.
+        const OFF: f64 = 1.0E6;
+        let limits = Limits {
+            allowed,
+            reach_margin: if reach_on { ac.config.reach.margin } else { OFF },
+            hitbox_margin: if hitbox_on {
+                ac.config.hitbox.margin
+            } else {
+                OFF
+            },
+            slack: moved,
+        };
+        let blow = Blow {
+            eye: [g.position[0], g.position[1] + g.eye_height(), g.position[2]],
+            yaw: g.yaw,
+            pitch: g.pitch,
+            min: target.0,
+            max: target.1,
+        };
+        match judge(&blow, &limits) {
+            Some(Foul::Reach { distance, allowed }) => {
+                let detail = format!(
+                    "attacked a target {distance:.2} blocks away with a reach of {allowed:.2}"
+                );
+                self.flag(i, Check::Reach, 1.0, &detail, &mut events);
+            }
+            Some(Foul::Hitbox { off_degrees }) => {
+                let detail = format!("attacked a target {off_degrees:.1} degrees off its look");
+                self.flag(i, Check::Hitbox, 1.0, &detail, &mut events);
+            }
+            None => {}
+        }
+        events
+    }
+
+    /// ServerboundUseItemOnPacket: a block use, for `place`.
+    pub(super) fn anticheat_place(&mut self, i: usize) {
+        if self
+            .anticheat
+            .as_deref()
+            .is_some_and(|ac| ac.config.runs(Check::Place))
+        {
+            self.guests[i].anticheat.places.event();
+        }
+    }
+
+    /// A rotation from a move packet of guest `i`: `badpackets` (a pitch a client can't have) and
+    /// `aim` (a pitch change no mouse makes).
+    pub(super) fn anticheat_rotation(
+        &mut self,
+        i: usize,
+        rot: Option<(f32, f32)>,
+        events: &mut Vec<HostEvent>,
+    ) {
+        let (Some((yaw, pitch)), Some(ac)) = (rot, self.anticheat.as_deref()) else {
+            return;
+        };
+        let (bad_on, aim_on) = (
+            ac.config.runs(Check::BadPackets),
+            ac.config.runs(Check::Aim),
+        );
+        if bad_on && let Some(what) = horizon_anticheat::rotation::invalid(yaw, pitch) {
+            let detail = format!("sent {what} (yaw {yaw:.2}, pitch {pitch:.2})");
+            self.flag(i, Check::BadPackets, 1.0, &detail, events);
+        }
+        // A turn the server made (a teleport) isn't the mouse's.
+        if aim_on {
+            if self.guests[i].awaiting_teleport.is_some() {
+                self.guests[i].anticheat.aim.reset();
+            } else if let Some(step) = self.guests[i].anticheat.aim.pitch(pitch) {
+                let detail = format!(
+                    "pitch changes fit no mouse step (24 changes, the smallest {step:.5} degrees)"
+                );
+                self.flag(i, Check::Aim, 1.0, &detail, events);
+            }
+        }
     }
 
     /// ServerboundPunchPacket: the arm swung, for `combat`.
@@ -514,8 +655,26 @@ impl Hub {
             return true;
         }
         let g = &mut self.guests[i];
-        let v = g.anticheat.flag(&ac.config, check, weight, ticks);
         let (uuid, name) = (g.uuid, g.name.clone());
+        // A foreign client the owner forgave this check for (`bedrock_prefix`): logged and told to
+        // the mods, but it costs no level and nothing is done.
+        if ac.config.exempt(&name, check) {
+            let line = format!(
+                "{name} failed {} (exempt): {detail}",
+                check.name()
+            );
+            ac.write_log(&line);
+            events.push(HostEvent::AnticheatFlag {
+                uuid,
+                name,
+                check: check.name(),
+                vl: 0.0,
+                detail: detail.to_owned(),
+                action: "exempt",
+            });
+            return false;
+        }
+        let v = g.anticheat.flag(&ac.config, check, weight, ticks);
         let ban_after = ac.config.actions(check).ban_after;
         let (kicks, ban) = if v.kick {
             ac.strike(uuid, check)
@@ -545,6 +704,28 @@ impl Hub {
             v.vl
         );
         ac.write_log(&line);
+        events.push(HostEvent::AnticheatFlag {
+            uuid,
+            name: name.clone(),
+            check: check.name(),
+            vl: v.vl,
+            detail: detail.to_owned(),
+            action: if ban {
+                "banned"
+            } else if v.kick {
+                "kicked"
+            } else if v.setback && check == Check::Combat {
+                "attacks dropped"
+            } else if v.setback && check == Check::Ground {
+                "claim dropped"
+            } else if v.setback {
+                "sent back"
+            } else if v.alert {
+                "alerted"
+            } else {
+                ""
+            },
+        });
         // A kick or a ban is always told, so an operator can undo one that was wrong.
         if v.alert || v.kick {
             events.push(HostEvent::Warn(format!("[Anticheat] {line}")));
