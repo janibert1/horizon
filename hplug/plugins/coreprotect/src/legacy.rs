@@ -10,8 +10,11 @@ fn quote(s: &str) -> String {
 /// ItemMetaHandler.serialize produces lists of lists of maps, not an ItemStack stream.
 pub fn item(bytes: &[u8], material: &str) -> Result<String> {
     let root = j::read(bytes)?;
+    item_value(&root, material)
+}
+fn item_value(root: &V, material: &str) -> Result<String> {
     let mut components = BTreeMap::new();
-    for group in j::list(&root)? {
+    for group in j::list(root)? {
         for map in j::list(group)? {
             for (key, value) in j::map(map)? {
                 let (component, text) = match key {
@@ -133,6 +136,84 @@ fn enchantment(s: &str) -> Result<String> {
         return Err("invalid enchantment id".into());
     }
     Ok(crate::data::material(id))
+}
+
+/// BlockUtils.processMeta: command text or the shulker's list of legacy item maps.
+/// This legacy representation does not retain empty slot positions; pack contents in source order.
+pub fn block(bytes: &[u8], material: &str) -> Result<String> {
+    let root = j::read(bytes)?;
+    let meta = j::list(&root)?;
+    if material.ends_with(":command_block")
+        || material.ends_with(":chain_command_block")
+        || material.ends_with(":repeating_command_block")
+    {
+        if meta.len() != 1 {
+            return Err("unsupported command block metadata".into());
+        }
+        return Ok(format!(
+            "{{id:\"minecraft:command_block\",Command:{}}}",
+            quote(j::string(&meta[0])?)
+        ));
+    }
+    if material.ends_with("shulker_box") {
+        if meta.len() > 27 {
+            return Err("historical shulker exceeds capacity".into());
+        }
+        let mut items = Vec::new();
+        for (slot, value) in meta.iter().enumerate() {
+            let pairs = j::pairs(value)?;
+            if pairs.len() != 2 {
+                return Err("unsupported legacy item map".into());
+            }
+            let base = pairs
+                .iter()
+                .find(|(k, _)| j::integer(k) == Ok(0))
+                .map(|(_, v)| *v)
+                .ok_or("missing legacy item")?;
+            let metadata = pairs
+                .iter()
+                .find(|(k, _)| j::integer(k) == Ok(1))
+                .map(|(_, v)| *v)
+                .ok_or("missing legacy item metadata")?;
+            let (mut id, mut count) = (None, 1i64);
+            for (key, v) in j::map(base)? {
+                match key {
+                    "==" if matches!(
+                        j::string(v)?,
+                        "org.bukkit.inventory.ItemStack" | "ItemStack"
+                    ) => {}
+                    "v" | "DataVersion" | "schema_version" => {
+                        j::integer(v)?;
+                    }
+                    "id" | "type" => {
+                        if id.is_some() {
+                            return Err("duplicate item identity".into());
+                        }
+                        id = Some(crate::data::material(j::string(v)?));
+                    }
+                    "count" | "amount" => count = j::integer(v)?,
+                    "damage" if j::integer(v)? == 0 => {}
+                    _ => return Err(format!("unsupported legacy item base field: {key}")),
+                }
+            }
+            let id = id.ok_or("legacy item has no material")?;
+            if !(1..=99).contains(&count) {
+                return Err("invalid legacy stack count".into());
+            }
+            let stack = item_value(metadata, &id)?;
+            let fields = crate::snbt::fields(&stack);
+            items.push(format!(
+                "{{Slot:{slot}b,id:{},count:{count},components:{}}}",
+                quote(&id),
+                fields.get("components").unwrap_or(&"{}")
+            ));
+        }
+        return Ok(format!(
+            "{{id:\"minecraft:shulker_box\",Items:[{}]}}",
+            items.join(",")
+        ));
+    }
+    Err(format!("unsupported historical block metadata: {material}"))
 }
 
 /// EntityDeathListener's seven-element list. Historical UUIDs are not stored by Java;
@@ -331,6 +412,37 @@ mod tests {
         assert_ne!(
             entity_uuid("world", 1, 42, "minecraft:sheep"),
             entity_uuid("world", 2, 42, "minecraft:sheep")
+        );
+    }
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+    #[test]
+    fn converts_command_text_and_nested_shulker_inventory() {
+        assert_eq!(
+            block(
+                include_bytes!("../tests/fixtures/command-block.bin"),
+                "minecraft:command_block"
+            )
+            .unwrap(),
+            r#"{id:"minecraft:command_block",Command:"say fixture"}"#
+        );
+        assert_eq!(
+            block(
+                include_bytes!("../tests/fixtures/shulker.bin"),
+                "minecraft:blue_shulker_box"
+            )
+            .unwrap(),
+            r#"{id:"minecraft:shulker_box",Items:[{Slot:0b,id:"minecraft:paper",count:5,components:{}}]}"#
+        );
+        assert!(
+            block(
+                include_bytes!("../tests/fixtures/shulker.bin"),
+                "minecraft:white_banner"
+            )
+            .is_err()
         );
     }
 }

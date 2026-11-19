@@ -657,7 +657,7 @@ fn query(
         let metadata = match table {
             "container" => "CASE WHEN length(v.metadata)<=1048576 THEN v.metadata END",
             "item" => "CASE WHEN length(v.data)<=1048576 THEN v.data END",
-            "block" => "CASE WHEN v.action=3 THEN (SELECT CASE WHEN length(e.data)<=1048576 THEN e.data END FROM ENTITY_TABLE e WHERE e.id=v.data) END",
+            "block" => "CASE WHEN v.action=3 THEN (SELECT CASE WHEN length(e.data)<=1048576 THEN e.data END FROM ENTITY_TABLE e WHERE e.id=v.data) ELSE CASE WHEN length(v.meta)<=1048576 THEN v.meta END END",
             _ => "NULL",
         }.replace("ENTITY_TABLE", &format!("{p}entity"));
         let mut sql = format!(
@@ -895,6 +895,7 @@ fn query(
             if record.change.is_none() && table == "block" && record.action < 2 {
                 let bytes: Option<Vec<u8>> = r.get(11).map_err(err)?;
                 let mut state = record.material.clone();
+                let mut state_mappable = true;
                 if let Some(bytes) = bytes {
                     let text = std::str::from_utf8(&bytes).map_err(err)?;
                     let mut pairs = Vec::new();
@@ -915,6 +916,7 @@ fn query(
                         };
                         if !pair.contains('=') {
                             record.opaque_metadata = true;
+                            state_mappable = false;
                         }
                         pairs.push(pair);
                     }
@@ -922,7 +924,25 @@ fn query(
                         state = format!("{state}[{}]", pairs.join(","));
                     }
                 }
-                let block = Block { state, nbt: None };
+                let mut block = Block { state, nbt: None };
+                if record.opaque_metadata {
+                    let bytes: Option<Vec<u8>> = r.get(15).map_err(err)?;
+                    match bytes
+                        .as_deref()
+                        .ok_or("missing/oversized block metadata")
+                        .map_err(str::to_owned)
+                        .and_then(|b| crate::legacy::block(b, &record.material))
+                    {
+                        Ok(nbt) if state_mappable => {
+                            block.nbt = Some(nbt);
+                            record.opaque_metadata = false;
+                        }
+                        Ok(_) => {}
+                        Err(reason) => record
+                            .detail
+                            .push_str(&format!(" [metadata retained: {reason}]")),
+                    }
+                }
                 record.change = Some(if record.action == 0 {
                     Change::Block {
                         before: block,

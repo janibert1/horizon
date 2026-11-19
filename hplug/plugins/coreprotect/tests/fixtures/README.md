@@ -5,3 +5,6 @@ Run `python3 tools/generate_legacy_fixtures.py tests/fixtures` from the plugin f
 The item fixture follows ItemMetaHandler's nested-list/map contract; the sheep fixture follows
 EntityDeathListener's seven-field contract, including an enum and a Double attribute base.
 Unknown item metadata and a cyclic object graph exercise explicit refusal.
+
+Command-block and shulker fixtures follow BlockUtils.processMeta, including Integer map keys and a
+nested legacy base ItemStack plus ItemMetaHandler list. Shulker empty slot positions were not stored.

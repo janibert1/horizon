@@ -392,12 +392,12 @@ fn field<'a>(o: &'a Obj, name: &str) -> Res<&'a V> {
         .map(|(_, v)| v)
         .ok_or_else(|| format!("missing field {name}"))
 }
-pub fn map(v: &V) -> Res<Vec<(&str, &V)>> {
+pub fn pairs(v: &V) -> Res<Vec<(&V, &V)>> {
     let V::Obj(o) = v else {
         return Err("expected Java map".into());
     };
     if o.class == "org.bukkit.util.io.Wrapper" {
-        return map(field(o, "map")?);
+        return pairs(field(o, "map")?);
     }
     if o.class.ends_with("ImmutableMap$SerializedForm") {
         let keys = list(field(o, "keys")?)?;
@@ -405,11 +405,7 @@ pub fn map(v: &V) -> Res<Vec<(&str, &V)>> {
         if keys.len() != values.len() {
             return Err("map length mismatch".into());
         }
-        return keys
-            .iter()
-            .zip(values)
-            .map(|(k, v)| Ok((string(k)?, v)))
-            .collect();
+        return Ok(keys.iter().zip(values).collect());
     }
     if matches!(
         o.class.as_str(),
@@ -418,16 +414,18 @@ pub fn map(v: &V) -> Res<Vec<(&str, &V)>> {
         if o.extra.len() % 2 != 0 {
             return Err("invalid map entries".into());
         }
-        return o
-            .extra
-            .chunks_exact(2)
-            .map(|p| Ok((string(&p[0])?, &p[1])))
-            .collect();
+        return Ok(o.extra.chunks_exact(2).map(|p| (&p[0], &p[1])).collect());
     }
     if o.class.starts_with("java.util.Collections$EmptyMap") {
         return Ok(vec![]);
     }
     Err(format!("unsupported map {}", o.class))
+}
+pub fn map(v: &V) -> Res<Vec<(&str, &V)>> {
+    pairs(v)?
+        .into_iter()
+        .map(|(k, v)| Ok((string(k)?, v)))
+        .collect()
 }
 pub fn string(v: &V) -> Res<&str> {
     if let V::Str(v) = v {

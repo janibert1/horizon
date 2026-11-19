@@ -77,8 +77,9 @@ Tamed-owner name migration, attribute modifiers, villagers/trades, horses/equipm
 payloads are refused. Bukkit did not save the original entity UUID here; a stable world/record/time/type
 derived replacement UUID makes repeated rollback/restore idempotent. It cannot recreate the original UUID.
 The reader caps BLOB bytes, nesting, arrays, fields and reference expansion; cycles/externalizable classes
-are refused and no Java classes execute. Historical blocks with opaque block-entity metadata still refuse
-rollback. Plain historical container transactions can be planned atomically without overwriting custom
+are refused and no Java classes execute. Historical command-block text and shulker inventories are also converted from BlockUtils metadata.
+Java's shulker representation omits empty slot positions, so restored legacy contents are packed in source
+order. Unknown block metadata (including banners) still refuses rollback. Plain historical container transactions can be planned atomically without overwriting custom
 items; native slot CAS checks the entire physical container before applying the plan. Cross-half legacy
 chest capacity needs further work. This is compatible storage/read-path work, not a claim that Java can
 recreate every new Horizon extension record.

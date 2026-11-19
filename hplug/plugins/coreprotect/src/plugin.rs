@@ -45,6 +45,7 @@ struct Runtime {
     config: RwLock<Config>,
     players: RwLock<HashMap<u128, Location>>,
     subscription: Mutex<Option<audit::Subscription>>,
+    stopping: std::sync::atomic::AtomicBool,
 }
 impl Runtime {
     fn new() -> Arc<Self> {
@@ -54,6 +55,7 @@ impl Runtime {
             config: RwLock::new(Config::default()),
             players: RwLock::new(HashMap::new()),
             subscription: Mutex::new(None),
+            stopping: std::sync::atomic::AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&this);
         *this.subscription.lock().unwrap() = Some(audit::subscribe(move |e| {
@@ -110,6 +112,9 @@ impl Runtime {
             })
     }
     fn log(&self, ctx: &Ctx, change: Change, key: &str) {
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
         if self.start(ctx).is_err() {
             return;
         }
@@ -1216,8 +1221,31 @@ pub fn plugin() -> Plugin {
         false
     })
     .every(1, move |ctx| tick.tick(ctx))
-    .on_stop(move |_| {
+    .on_stop(move |ctx| {
+        stop.stopping.store(true, Ordering::Release);
         stop.subscription.lock().unwrap().take();
+        // The engine invokes this hook before disconnecting its online players.
+        for p in ctx.online() {
+            if stop
+                .config
+                .read()
+                .unwrap()
+                .enabled(&p.dimension, "player-sessions")
+            {
+                if let Err(error) = stop.queue(Request::Log(Entry {
+                    time: now(),
+                    actor: Actor {
+                        name: p.name,
+                        uuid: Some(hplug::uuid_dashed(p.uuid)),
+                    },
+                    world: p.dimension,
+                    pos: p.position.map(|v| v.floor() as i32),
+                    change: Change::Session(false),
+                })) {
+                    ctx.log(error);
+                }
+            }
+        }
         if let Some(worker) = stop.state.lock().unwrap().worker.as_mut() {
             let _ = worker.shutdown();
         }
