@@ -25,6 +25,7 @@ use horizon_client::mod_api::{
     ServerTickEvent, ServerTickPhase, SignChangedEvent, Text, UseItemEvent, UseItemOnEvent,
     serde_json::{self, Map, Value},
 };
+pub mod audit;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
