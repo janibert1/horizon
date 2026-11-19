@@ -1,0 +1,5 @@
+{
+  "combat-tag-duration": 6,
+  "combat-log-despawn-time": 30,
+  "allowed-commands": ["tell", "msg", "r", "w", "me", "chat", "c"]
+}
