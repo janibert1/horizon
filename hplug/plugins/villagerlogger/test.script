@@ -1,0 +1,28 @@
+# Record a villager killed by a player, restore it with its trades; negative controls: no killer = no record.
+cmd gamemode creative
+cmd summon minecraft:villager ~ ~ ~ {NoAI:1b,Xp:15,VillagerData:{profession:"minecraft:librarian",type:"minecraft:plains",level:2},Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:3},sell:{id:"minecraft:bookshelf",count:1},maxUses:7,xp:4,uses:2,rewardExp:1b}]},Tags:["vl_a"]}
+wait 1
+cmd damage @e[type=minecraft:villager,tag=vl_a,limit=1] 100 minecraft:player_attack by Tester
+wait 2
+cmd execute if entity @e[type=minecraft:villager,tag=vl_a]
+expect Test failed
+cmd vill
+expect Usage: /vill <player> <time>
+cmd vill Tester 5x
+expect Invalid time format. Use: 30s, 5m, 2h, 1d
+cmd vill Nobody 1h
+expect No unrestored villager kills found for Nobody in the last 1h.
+cmd vill Tester 1h
+expect Restoring 1 villager(s)...
+expect Restored 1 villager(s) killed by Tester in the last 1h.
+cmd execute if entity @e[type=minecraft:villager,tag=vl_a,nbt={Offers:{Recipes:[{maxUses:7,uses:2}]},Xp:15}]
+expect Test passed
+cmd vill Tester 1h
+expect No unrestored villager kills found for Tester in the last 1h.
+# negative control: a villager killed with /kill has no player killer -> no record
+cmd summon minecraft:villager ~ ~ ~ {NoAI:1b,Tags:["vl_b"]}
+wait 1
+cmd kill @e[type=minecraft:villager,tag=vl_b]
+wait 2
+cmd vill Tester 1h
+expect No unrestored villager kills found for Tester in the last 1h.

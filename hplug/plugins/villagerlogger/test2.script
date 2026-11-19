@@ -1,0 +1,10 @@
+# Records from the live Paper file (Java-serialized stacks, with a bow's enchantment component) restore: one near
+# spawn, one in a chunk nobody has loaded (force-loaded, summoned a few ticks later).
+cmd vill OldKiller 1d
+expect Restoring 2 villager(s)...
+expect Restored 1 villager(s) killed by OldKiller in the last 1d.
+cmd execute if entity @e[type=minecraft:villager,distance=..40,nbt={VillagerData:{profession:"minecraft:toolsmith"},Offers:{Recipes:[{maxUses:9,uses:3,sell:{id:"minecraft:bow",components:{"minecraft:enchantments":{"minecraft:power":1}}}}]}}]
+expect Test passed
+wait 3
+cmd vill OldKiller 1d
+expect No unrestored villager kills found for OldKiller in the last 1d.
