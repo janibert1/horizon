@@ -25,8 +25,12 @@ use horizon_client::mod_api::{
     ServerTickEvent, ServerTickPhase, SignChangedEvent, Text, UseItemEvent, UseItemOnEvent,
     serde_json::{self, Map, Value},
 };
-use horizon_client::mod_api::AnticheatFlagEvent;
+use horizon_client::mod_api::{
+    AnticheatFlagEvent, ChunkLoadEvent, LivingDeathEvent, ServerStoppingEvent,
+};
 pub mod audit;
+use horizon_client::mod_api::ChunkGenerateEvent;
+pub use horizon_world::worldgen::native_generate::{NativeGenerate, NativeProtoChunk};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -192,6 +196,36 @@ pub struct Fire<'a> {
     pub player: Option<u128>,
 }
 type FireFn = Box<dyn Fn(&Fire) -> bool + Send + Sync>;
+/// A mob or player about to die, for [`Plugin::on_mob_death`] (engine hook `living_death`).
+pub struct MobDeath<'a> {
+    /// Entity id of the dying mob or player.
+    pub entity: u32,
+    /// Its type, `minecraft:villager`, `minecraft:player`, ...
+    pub kind: &'a str,
+    /// The last blow's damage type (`minecraft:player_attack`).
+    pub damage_type: &'a str,
+    /// The entity id of the attacker (a mob, or a player's entity id); 0 when unknown.
+    pub attacker: u32,
+    /// The attacker as an online player, from hplug's entity-id table (`attacker` when it is a player).
+    pub attacker_player: Option<u128>,
+}
+type MobDeathFn = Box<dyn Fn(&mut Ctx, &MobDeath) -> bool + Send + Sync>;
+/// (dimension, chunk x/z, freshly generated)
+type ChunkLoadFn = Box<dyn Fn(&mut Ctx, &str, [i32; 2], bool) + Send + Sync>;
+type StopFn = Box<dyn Fn(&mut Ctx) + Send + Sync>;
+/// A chunk about to get its terrain, for [`Plugin::on_chunk_generate`] (hook `chunk_generate`).
+pub struct ChunkGenerate<'a, 'b> {
+    pub dimension: &'a str,
+    pub chunk: [i32; 2],
+    pub seed: i64,
+    pub flat: bool,
+    /// Set blocks, biomes, clear structures (all air until set).
+    pub chunk_out: &'a mut NativeProtoChunk<'b>,
+    /// Leave `Vanilla`, or set `NativeGenerate::Replaced { .. }` after setting blocks.
+    pub generate: &'a mut NativeGenerate,
+}
+type ChunkGenFn = Box<dyn Fn(&mut ChunkGenerate) + Send + Sync>;
+type AnticheatFlagFn = Box<dyn Fn(&mut Ctx, &AnticheatFlag) + Send + Sync>;
 fn dim_id(d: LevelDimension) -> &'static str {
     match d {
         LevelDimension::Nether => "minecraft:the_nether",
@@ -246,8 +280,6 @@ struct Shared {
     store: Option<Map<String, Value>>,
 }
 
-type AnticheatFlagFn = Box<dyn Fn(&mut Ctx, &AnticheatFlag) + Send + Sync>;
-
 /// One flag of the server's native anticheat (engine hook `anticheat_flag`, docs/anticheat.md).
 pub struct AnticheatFlag<'a> {
     pub player: u128,
@@ -285,6 +317,11 @@ pub struct Plugin {
     craft: Vec<CraftFn>,
     teleport: Vec<TeleportFn>,
     fire: Vec<FireFn>,
+    mob_death: Vec<MobDeathFn>,
+    chunk_load: Vec<ChunkLoadFn>,
+    stop: Vec<StopFn>,
+    chunk_gen: Vec<ChunkGenFn>,
+    anticheat_flag: Vec<AnticheatFlagFn>,
     plugin_msg: Vec<PluginMessageFn>,
     trade_offer: Vec<TradeOfferFn>,
     advancement: Vec<AdvancementFn>,
@@ -296,7 +333,6 @@ pub struct Plugin {
     explosion_source: Vec<region_rules::ExplosionSourceFn>,
     cmd_filter: Vec<CommandFilterFn>,
     every: Vec<(u64, TickFn)>,
-    anticheat_flag: Vec<AnticheatFlagFn>,
     shared: Mutex<Shared>,
 }
 
@@ -323,6 +359,11 @@ impl Plugin {
             craft: vec![],
             teleport: vec![],
             fire: vec![],
+            mob_death: vec![],
+            chunk_load: vec![],
+            stop: vec![],
+            chunk_gen: vec![],
+            anticheat_flag: vec![],
             plugin_msg: vec![],
             trade_offer: vec![],
             advancement: vec![],
@@ -334,7 +375,6 @@ impl Plugin {
             explosion_source: vec![],
             cmd_filter: vec![],
             every: vec![],
-            anticheat_flag: vec![],
             shared: Default::default(),
         }
     }
@@ -434,25 +474,6 @@ impl Plugin {
         self.cmd_filter.push(Box::new(f));
         self
     }
-    /// Every flag of Horizon's native anticheat (engine hook `anticheat_flag`), for alert and log plugins
-    /// (GrimAC's `Flag`/`FlagEvent`). It only hears: the check's own thresholds decide what the engine does.
-    pub fn on_anticheat_flag(
-        mut self,
-        f: impl Fn(&mut Ctx, &AnticheatFlag) + Send + Sync + 'static,
-    ) -> Self {
-        self.anticheat_flag.push(Box::new(f));
-        self
-    }
-    /// Paper: `ChunkGenerator.generateNoise` / `shouldGenerate*` (hook `chunk_generate`): runs on the generation
-    /// workers, several chunks at once, never on the server thread: no `Ctx`, keep state `Sync`, and answer the
-    /// same every time a chunk is asked.
-    pub fn on_chunk_generate(
-        mut self,
-        f: impl Fn(&mut ChunkGenerate) + Send + Sync + 'static,
-    ) -> Self {
-        self.chunk_gen.push(Box::new(f));
-        self
-    }
     /// Paper: `PlayerDeathEvent`. `cause` is the damage type id when known.
     pub fn on_death(mut self, f: impl Fn(&mut Ctx, Option<&str>) + Send + Sync + 'static) -> Self {
         self.death.push(Box::new(f));
@@ -503,6 +524,50 @@ impl Plugin {
         f: impl Fn(&mut TeleportCtx, &Teleport) -> bool + Send + Sync + 'static,
     ) -> Self {
         self.teleport.push(Box::new(f));
+        self
+    }
+    /// Paper: `EntityDeathEvent` (before the loot): a mob or player is about to die (hook `living_death`).
+    /// Return true to keep it alive at 1 health. `ctx` has no acting player. NPC-style plugins use it to hear
+    /// that their own summoned entity died (compare `entity` with the id `Host::summon` returned).
+    pub fn on_mob_death(
+        mut self,
+        f: impl Fn(&mut Ctx, &MobDeath) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.mob_death.push(Box::new(f));
+        self
+    }
+    /// Paper: `ChunkLoadEvent` (`isNewChunk`) / `ChunkPopulateEvent`: `(ctx, dimension, [chunk_x, chunk_z], new)`.
+    /// `new` is true when the chunk was just generated. Its blocks are there, but the engine asks to change
+    /// the world from a later tick: queue the chunk and edit it from [`Plugin::every`].
+    pub fn on_chunk_load(
+        mut self,
+        f: impl Fn(&mut Ctx, &str, [i32; 2], bool) + Send + Sync + 'static,
+    ) -> Self {
+        self.chunk_load.push(Box::new(f));
+        self
+    }
+    /// Every flag of Horizon's native anticheat (engine hook `anticheat_flag`), for alert and log plugins
+    /// (GrimAC's `Flag`/`FlagEvent`). It only hears: the check's own thresholds decide what the engine does.
+    pub fn on_anticheat_flag(
+        mut self,
+        f: impl Fn(&mut Ctx, &AnticheatFlag) + Send + Sync + 'static,
+    ) -> Self {
+        self.anticheat_flag.push(Box::new(f));
+        self
+    }
+    /// Paper: `ChunkGenerator.generateNoise` / `shouldGenerate*` (hook `chunk_generate`): runs on the generation
+    /// workers, several chunks at once, never on the server thread: no `Ctx`, keep state `Sync`, and answer the
+    /// same every time a chunk is asked.
+    pub fn on_chunk_generate(
+        mut self,
+        f: impl Fn(&mut ChunkGenerate) + Send + Sync + 'static,
+    ) -> Self {
+        self.chunk_gen.push(Box::new(f));
+        self
+    }
+    /// Paper: `onDisable()` when the server stops (hook `server_stopping`). Players are still online then.
+    pub fn on_stop(mut self, f: impl Fn(&mut Ctx) + Send + Sync + 'static) -> Self {
+        self.stop.push(Box::new(f));
         self
     }
     /// Paper: `BlockIgniteEvent` + `BlockBurnEvent`: return true to stop the fire there (no fire placed / the block
@@ -1933,6 +1998,115 @@ impl Hooks for Plugin {
         self.region_rule(RegionRule {dimension:&p.dimension,pos:e.pos,flag:"block-place",player:Some(e.player),detail:&e.stack.item})
     }
 
+    fn living_death(&self, host: &mut dyn Host, event: &mut LivingDeathEvent<'_>) -> Flow {
+        guard(&self.id, "living_death", Flow::Continue, || {
+            if self.mob_death.is_empty() {
+                return Flow::Continue;
+            }
+            let attacker_player = {
+                let s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+                s.players
+                    .iter()
+                    .find(|(e, _)| *e != 0 && *e as u32 == event.attacker)
+                    .map(|(_, u)| *u)
+            };
+            let d = MobDeath {
+                entity: event.entity,
+                kind: event.kind,
+                damage_type: event.damage_type,
+                attacker: event.attacker,
+                attacker_player,
+            };
+            let mut cancel = false;
+            for f in &self.mob_death {
+                cancel |= f(
+                    &mut Ctx {
+                        host,
+                        uuid: None,
+                        player: None,
+                        plugin_id: &self.id,
+                        shared: &self.shared,
+                    },
+                    &d,
+                );
+            }
+            if cancel { Flow::Cancel } else { Flow::Continue }
+        })
+    }
+
+    fn chunk_generate(&self, event: &mut ChunkGenerateEvent<'_, '_>) {
+        guard(&self.id, "chunk_generate", (), || {
+            for f in &self.chunk_gen {
+                f(&mut ChunkGenerate {
+                    dimension: event.dimension,
+                    chunk: event.chunk,
+                    seed: event.seed,
+                    flat: event.flat,
+                    chunk_out: &mut *event.chunk_out,
+                    generate: &mut *event.generate,
+                });
+            }
+        })
+    }
+
+    fn chunk_load(&self, host: &mut dyn Host, event: &mut ChunkLoadEvent<'_>) {
+        guard(&self.id, "chunk_load", (), || {
+            for f in &self.chunk_load {
+                f(
+                    &mut Ctx {
+                        host,
+                        uuid: None,
+                        player: None,
+                        plugin_id: &self.id,
+                        shared: &self.shared,
+                    },
+                    event.dimension,
+                    event.chunk,
+                    event.new,
+                );
+            }
+        })
+    }
+
+    fn anticheat_flag(&self, host: &mut dyn Host, event: &mut AnticheatFlagEvent<'_>) {
+        guard(&self.id, "anticheat_flag", (), || {
+            let flag = AnticheatFlag {
+                player: event.player,
+                name: event.name,
+                check: event.check,
+                vl: event.vl,
+                detail: event.detail,
+                action: event.action,
+            };
+            for f in &self.anticheat_flag {
+                f(
+                    &mut Ctx {
+                        host,
+                        uuid: Some(event.player),
+                        player: None,
+                        plugin_id: &self.id,
+                        shared: &self.shared,
+                    },
+                    &flag,
+                );
+            }
+        })
+    }
+
+    fn server_stopping(&self, host: &mut dyn Host, _event: &mut ServerStoppingEvent) {
+        guard(&self.id, "server_stopping", (), || {
+            for f in &self.stop {
+                f(&mut Ctx {
+                    host,
+                    uuid: None,
+                    player: None,
+                    plugin_id: &self.id,
+                    shared: &self.shared,
+                });
+            }
+        })
+    }
+
     fn register_commands(&self, _host: &mut dyn Host, event: &mut RegisterCommandsEvent<'_>) {
         guard(&self.id, "register_commands", (), || {
             for c in &self.commands {
@@ -2040,31 +2214,6 @@ impl Hooks for Plugin {
                 }
             }
             Flow::Continue
-        })
-    }
-
-    fn anticheat_flag(&self, host: &mut dyn Host, event: &mut AnticheatFlagEvent<'_>) {
-        guard(&self.id, "anticheat_flag", (), || {
-            let flag = AnticheatFlag {
-                player: event.player,
-                name: event.name,
-                check: event.check,
-                vl: event.vl,
-                detail: event.detail,
-                action: event.action,
-            };
-            for f in &self.anticheat_flag {
-                f(
-                    &mut Ctx {
-                        host,
-                        uuid: Some(event.player),
-                        player: None,
-                        plugin_id: &self.id,
-                        shared: &self.shared,
-                    },
-                    &flag,
-                );
-            }
         })
     }
 
