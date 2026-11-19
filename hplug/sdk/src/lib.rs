@@ -1387,6 +1387,20 @@ pub fn discord_post(token: &str, channel: &str, text: &str) {
     });
 }
 
+/// Choose the hashed world seed each player is told in the login, respawn and level-change packets: `f(uuid)` returns
+/// the number to send, or `None` for the real hash. Paper: a PacketEvents `JOIN_GAME`/`RESPAWN` listener calling
+/// `setHashedSeed` (AntiSeedCracker). Call it once, from `plugin()`; false when another plugin already installed one.
+pub fn set_hashed_seed_provider(f: impl Fn(u128) -> Option<i64> + Send + Sync + 'static) -> bool {
+    horizon_client::lan::hashed_seed::install(Box::new(f))
+}
+
+/// Choose where a player's thrown eye of ender flies: `f(uuid, [x, y, z] of the real stronghold target)` returns the
+/// block position to fly to instead, or `None` for the real one. Paper: AntiSeedCracker's `ProjectileLaunchEvent`
+/// (`EnderSignal.setTargetLocation`). Call it once, from `plugin()`.
+pub fn set_eye_target_provider(f: impl Fn(u128, [f64; 3]) -> Option<[f64; 3]> + Send + Sync + 'static) -> bool {
+    horizon_client::lan::hashed_seed::install_eye_target(Box::new(f))
+}
+
 /// Milliseconds since the Unix epoch. Paper: `System.currentTimeMillis()`.
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()

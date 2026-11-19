@@ -167,6 +167,8 @@ struct State {
     state_id: i32,
     /// position of the last sign whose editor the server opened (for `expect-sign-editor` / `sign`)
     sign_editor: Option<[i32; 3]>,
+    /// the hashed world seed of every login / respawn packet seen: (packet, seed)
+    seeds: Vec<(&'static str, i64)>,
 }
 
 /// Pump packets for up to `d`, answering the server; returns early when `stop` says so.
@@ -212,6 +214,16 @@ fn pump(
                     let hex: String = r.rest().iter().map(|b| format!("{b:02x}")).collect();
                     println!("PLUGIN {channel} {hex}");
                     std::io::stdout().flush().map_err(e)?;
+                }
+            }
+            cb::LOGIN => {
+                if let Ok(play::Clientbound::Login(p)) = play::Clientbound::decode(id, &body) {
+                    st.seeds.push(("login", p.spawn.seed));
+                }
+            }
+            cb::RESPAWN => {
+                if let Ok(play::Clientbound::Respawn(p)) = play::Clientbound::decode(id, &body) {
+                    st.seeds.push(("respawn", p.spawn.seed));
                 }
             }
             cb::KEEP_ALIVE => {
@@ -433,6 +445,7 @@ fn main() {
                 container: 0,
                 state_id: 0,
                 sign_editor: None,
+                seeds: vec![],
             };
             let r = pump(&mut c, &mut st, Duration::from_secs(8), &|_| false);
             let ok = matches!(&r, Err(m) if m.contains(t.as_str()));
@@ -470,6 +483,7 @@ fn main() {
         container: 0,
         state_id: 0,
         sign_editor: None,
+        seeds: vec![],
     };
     if let Some(seconds) = arg("--plugin-stdio") {
         let result = plugin_bridge(&mut c, &mut st, seconds.parse().unwrap_or(120.0));
@@ -775,6 +789,25 @@ fn main() {
                     }
                     r
                 }
+            }
+            // the hashed world seed the server told us (login, then every respawn / level change)
+            "seed-dump" => {
+                for (k, v) in &st.seeds {
+                    println!("SEED {k} {v}");
+                }
+                Ok(())
+            }
+            "expect-seed" | "expect-seed-not" => {
+                let want: i64 = rest.trim().parse().unwrap_or(0);
+                let last = st.seeds.last().map(|x| x.1);
+                let equal = last == Some(want);
+                if equal == (verb == "expect-seed") && last.is_some() {
+                    println!("PASS {verb} {rest}");
+                } else {
+                    println!("FAIL {verb} {rest} (last seed seen: {last:?})");
+                    failed += 1;
+                }
+                Ok(())
             }
             "expect-none" => {
                 // nothing containing TEXT may arrive in the next 3 seconds
