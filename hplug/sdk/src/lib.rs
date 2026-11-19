@@ -1998,7 +1998,45 @@ impl Hooks for Plugin {
         self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.piston.x,e.piston.y,e.piston.z],flag:"pistons",player:None,detail:""})
     }
     fn block_grow(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockGrowEvent<'_>) -> Flow {
-        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"crop-growth",player:None,detail:e.from})
+        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:region_rules::growth_flag(e.from,e.to),player:None,detail:e.from})
+    }
+    fn leaves_decay(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::LeavesDecayEvent) -> Flow {
+        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag:"leaf-decay",player:None,detail:""})
+    }
+    fn entity_change_block_v3(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityChangeBlockV3Event<'_>) -> Flow {
+        let flag=match e.kind {"minecraft:enderman"=>"enderman-grief","minecraft:ravager"=>"ravager-grief","minecraft:snow_golem"=>"snowman-trails","minecraft:wither"=>"wither-damage","minecraft:ender_dragon"=>"enderdragon-block-damage",_=>"mob-griefing"};
+        self.region_rule(RegionRule {dimension:host.dimension(),pos:e.pos,flag,player:None,detail:e.kind})
+    }
+    fn trample(&self, e: &mut horizon_client::mod_api::TrampleEvent<'_>) -> Flow {
+        let player=self.shared.lock().unwrap_or_else(|e|e.into_inner()).cache.iter().find(|p|p.entity_id==e.entity).map(|p|p.uuid);
+        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"block-trampling",player,detail:e.kind})
+    }
+    fn living_heal(&self, e: &mut horizon_client::mod_api::LivingHealEvent) -> Flow {
+        self.cached_region_rule(e.entity as i32,"health-regen")
+    }
+    fn food_level_changed(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::FoodLevelChangedEvent<'_>) -> Flow {
+        if e.to>=e.from {return Flow::Continue;}
+        let Some(p)=host.server_players().into_iter().find(|p|p.uuid==e.player) else{return Flow::Continue;};
+        self.region_rule(RegionRule {dimension:&p.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"natural-hunger-drain",player:Some(p.uuid),detail:""})
+    }
+    fn can_player_sleep(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::CanPlayerSleepEvent<'_>) {
+        let dim=host.acting_player().filter(|p|p.uuid==e.player).map(|p|p.dimension).unwrap_or_else(||host.dimension().into());
+        if matches!(self.region_rule(RegionRule {dimension:&dim,pos:e.pos,flag:"sleep",player:Some(e.player),detail:""}),Flow::Cancel) {*e.problem=Some("other_problem".into());}
+    }
+    fn entity_mount(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityMountEvent<'_>) -> Flow {
+        if !e.mounting {return Flow::Continue;}
+        let Some(p)=host.server_players().into_iter().find(|p|p.entity_id==e.entity as i32) else{return Flow::Continue;};
+        self.region_rule(RegionRule {dimension:e.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"ride",player:Some(p.uuid),detail:e.vehicle_kind})
+    }
+    fn entity_join_level(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityJoinLevelEvent<'_>) -> Flow {
+        if e.loaded_from_disk || e.kind=="minecraft:player" {return Flow::Continue;}
+        let pos=e.pos.map(|v|v.floor() as i32);
+        let player=host.acting_player().map(|p|p.uuid);
+        let living=host.entity(e.entity).and_then(|r|host.living(r)).is_some();
+        let flag=if living {"mob-spawning"}else if e.kind.contains("boat")||e.kind.contains("minecart"){"vehicle-place"}else if e.kind=="minecraft:tnt"{"tnt"}else{return Flow::Continue;};
+        let result=self.region_rule(RegionRule {dimension:e.dimension,pos,flag,player,detail:e.kind});
+        if matches!(result,Flow::Cancel) {return result;}
+        if living {self.region_rule(RegionRule {dimension:e.dimension,pos,flag:"deny-spawn",player,detail:e.kind})}else{Flow::Continue}
     }
     fn potential_spawns(&self, _host: &dyn Host, e: &mut horizon_client::mod_api::PotentialSpawnsEvent<'_>) -> Flow {
         self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"mob-spawning",player:None,detail:e.category})
