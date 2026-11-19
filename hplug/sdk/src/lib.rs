@@ -25,6 +25,7 @@ use horizon_client::mod_api::{
     ServerTickEvent, ServerTickPhase, SignChangedEvent, Text, UseItemEvent, UseItemOnEvent,
     serde_json::{self, Map, Value},
 };
+use horizon_client::mod_api::AnticheatFlagEvent;
 pub mod audit;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -245,6 +246,24 @@ struct Shared {
     store: Option<Map<String, Value>>,
 }
 
+type AnticheatFlagFn = Box<dyn Fn(&mut Ctx, &AnticheatFlag) + Send + Sync>;
+
+/// One flag of the server's native anticheat (engine hook `anticheat_flag`, docs/anticheat.md).
+pub struct AnticheatFlag<'a> {
+    pub player: u128,
+    pub name: &'a str,
+    /// The check's name in `server.toml [anticheat]`: `timer`, `ground`, `prediction`, `combat`, `reach`,
+    /// `hitbox`, `aim`, `autoclicker`, `place`, `badpackets`.
+    pub check: &'a str,
+    /// The native violation level after this flag (0 when the player is exempt).
+    pub vl: f32,
+    /// What the check saw.
+    pub detail: &'a str,
+    /// What the anticheat did: "" (logged only), "alerted", "sent back", "attacks dropped", "claim dropped",
+    /// "kicked", "banned" or "exempt".
+    pub action: &'a str,
+}
+
 pub struct Plugin {
     id: String,
     region_rules: Vec<Box<dyn Fn(&RegionRule) -> bool + Send + Sync>>,
@@ -277,6 +296,7 @@ pub struct Plugin {
     explosion_source: Vec<region_rules::ExplosionSourceFn>,
     cmd_filter: Vec<CommandFilterFn>,
     every: Vec<(u64, TickFn)>,
+    anticheat_flag: Vec<AnticheatFlagFn>,
     shared: Mutex<Shared>,
 }
 
@@ -314,6 +334,7 @@ impl Plugin {
             explosion_source: vec![],
             cmd_filter: vec![],
             every: vec![],
+            anticheat_flag: vec![],
             shared: Default::default(),
         }
     }
@@ -411,6 +432,25 @@ impl Plugin {
         f: impl Fn(&mut Ctx, &str, &str) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         self.cmd_filter.push(Box::new(f));
+        self
+    }
+    /// Every flag of Horizon's native anticheat (engine hook `anticheat_flag`), for alert and log plugins
+    /// (GrimAC's `Flag`/`FlagEvent`). It only hears: the check's own thresholds decide what the engine does.
+    pub fn on_anticheat_flag(
+        mut self,
+        f: impl Fn(&mut Ctx, &AnticheatFlag) + Send + Sync + 'static,
+    ) -> Self {
+        self.anticheat_flag.push(Box::new(f));
+        self
+    }
+    /// Paper: `ChunkGenerator.generateNoise` / `shouldGenerate*` (hook `chunk_generate`): runs on the generation
+    /// workers, several chunks at once, never on the server thread: no `Ctx`, keep state `Sync`, and answer the
+    /// same every time a chunk is asked.
+    pub fn on_chunk_generate(
+        mut self,
+        f: impl Fn(&mut ChunkGenerate) + Send + Sync + 'static,
+    ) -> Self {
+        self.chunk_gen.push(Box::new(f));
         self
     }
     /// Paper: `PlayerDeathEvent`. `cause` is the damage type id when known.
@@ -2000,6 +2040,31 @@ impl Hooks for Plugin {
                 }
             }
             Flow::Continue
+        })
+    }
+
+    fn anticheat_flag(&self, host: &mut dyn Host, event: &mut AnticheatFlagEvent<'_>) {
+        guard(&self.id, "anticheat_flag", (), || {
+            let flag = AnticheatFlag {
+                player: event.player,
+                name: event.name,
+                check: event.check,
+                vl: event.vl,
+                detail: event.detail,
+                action: event.action,
+            };
+            for f in &self.anticheat_flag {
+                f(
+                    &mut Ctx {
+                        host,
+                        uuid: Some(event.player),
+                        player: None,
+                        plugin_id: &self.id,
+                        shared: &self.shared,
+                    },
+                    &flag,
+                );
+            }
         })
     }
 
