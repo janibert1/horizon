@@ -307,6 +307,10 @@ impl Runtime {
         if !state.inspect.contains(&uuid) {
             return false;
         }
+        if !permission(ctx, "coreprotect.inspect", false) {
+            state.inspect.remove(&uuid);
+            return false;
+        }
         if state.last_inspect.get(&uuid) == Some(&ctx.tick()) {
             return true;
         }
@@ -518,8 +522,11 @@ fn tell(ctx: &mut Ctx, owner: &str, text: &str) {
     }
 }
 fn permission(ctx: &Ctx, node: &str, default: bool) -> bool {
-    let Some(p) = ctx.try_player() else {
+    if ctx.player_uuid().is_none() {
         return true;
+    }
+    let Some(p) = ctx.try_player() else {
+        return false;
     };
     let permissions = hplug::read_permissions(ctx.host);
     let env = hplug::perm_env_for(ctx.host, &permissions, p.uuid);
