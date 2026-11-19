@@ -2,6 +2,7 @@ use crate::geometry::Pos;
 #[derive(Clone, Debug)]
 pub enum Mask {
     Any,
+    None,
     Existing,
     Solid,
     Surface,
@@ -68,7 +69,8 @@ pub fn state(s: &str) -> Result<String, String> {
         format!("minecraft:{s}")
     };
     let name = s.split('[').next().unwrap_or("");
-    if name.is_empty()
+    if name == "minecraft:"
+        || name.is_empty()
         || !name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_:/.-".contains(c))
@@ -135,7 +137,9 @@ impl Mask {
             ));
         }
         Ok(match s {
-            "*" => Self::Any,
+            "*" | "#true" | "#all" => Self::Any,
+            "#false" | "#none" => Self::None,
+            "#air" => Self::Not(Box::new(Self::Existing)),
             "#existing" | "#ex" => Self::Existing,
             "#solid" => Self::Solid,
             "#surface" => Self::Surface,
@@ -168,6 +172,7 @@ impl Mask {
         let b = || v.block(p).unwrap_or_default();
         match self {
             Self::Any => true,
+            Self::None => false,
             Self::Existing => !is_air(&b()),
             Self::Solid => v.solid(&b()),
             Self::Block(want) => block_matches(want, &b()),
@@ -242,6 +247,10 @@ pub enum Pattern {
 }
 impl Pattern {
     pub fn parse(s: &str) -> Result<Self, String> {
+        let s = s.trim();
+        if s.is_empty() {
+            return Err("Pattern required".into());
+        }
         let items = split(s, ',')?;
         if items.len() > 1 {
             let mut v = Vec::new();
@@ -258,6 +267,13 @@ impl Pattern {
                 v.push((w, Self::parse(p)?));
             }
             return Ok(Self::Weighted(v));
+        }
+        if let Some((n, p)) = s.split_once('%') {
+            let w: f64 = n.parse().map_err(|_| "Invalid pattern weight")?;
+            if !w.is_finite() || w <= 0.0 || p.contains('%') {
+                return Err("Invalid pattern weight".into());
+            }
+            return Ok(Self::Weighted(vec![(w, Self::parse(p)?)]));
         }
         Ok(match s {
             "#hand" => Self::Hand,
@@ -280,7 +296,7 @@ impl Pattern {
                 let mut x = r * total;
                 for (w, p) in v {
                     if x < *w {
-                        return p.choose(r, hand, clip);
+                        return p.choose((x / w).clamp(0.0, 1.0 - f64::EPSILON), hand, clip);
                     }
                     x -= w;
                 }
@@ -533,6 +549,15 @@ mod tests {
             "minecraft:oak_log[axis=x]"
         );
         assert!(Pattern::parse("0%stone,dirt").is_err());
+        assert_eq!(
+            Pattern::parse("50%stone")
+                .unwrap()
+                .choose(0.9, "", || None)
+                .as_deref(),
+            Some("minecraft:stone")
+        );
+        assert!(Pattern::parse("").is_err());
+        assert!(Mask::parse("#air").unwrap().matches(&V, [0, 0, 0], 0.5));
         let e = Expr::parse("x*x+y*y+z*z <= 1 && abs(y) < 0.5").unwrap();
         assert_eq!(e.eval([0.5, 0.1, 0.5]), 1.0);
         assert_eq!(e.eval([1.0, 1.0, 1.0]), 0.0);

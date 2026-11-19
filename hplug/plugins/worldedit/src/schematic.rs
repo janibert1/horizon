@@ -6,6 +6,11 @@ use std::collections::BTreeMap;
 
 pub const MAX_BLOCKS: usize = 8_000_000;
 #[derive(Clone, Debug, PartialEq)]
+pub struct BiomeClipboard {
+    pub palette: Vec<String>,
+    pub blocks: Vec<u32>,
+}
+#[derive(Clone, Debug, PartialEq)]
 pub struct Clipboard {
     pub size: [u32; 3],
     /// Minimum corner relative to the player's copy origin.
@@ -15,7 +20,7 @@ pub struct Clipboard {
     pub blocks: Vec<u32>,
     pub block_entities: BTreeMap<Pos, Nbt>,
     pub entities: Vec<Nbt>,
-    pub biomes: Option<Nbt>,
+    pub biomes: Option<BiomeClipboard>,
     pub data_version: i32,
 }
 impl Clipboard {
@@ -56,6 +61,9 @@ impl Clipboard {
                 let q = [old.size[2] as i32 - 1 - p[2], p[1], p[0]];
                 let i = self.index(q).unwrap();
                 self.blocks[i] = old.blocks[n];
+                if let (Some(b), Some(source)) = (&mut self.biomes, &old.biomes) {
+                    b.blocks[i] = source.blocks[n];
+                }
             }
             self.block_entities = old
                 .block_entities
@@ -88,6 +96,9 @@ impl Clipboard {
             p[axis] = old.size[axis] as i32 - 1 - p[axis];
             let i = self.index(p).unwrap();
             self.blocks[i] = old.blocks[n];
+            if let (Some(b), Some(source)) = (&mut self.biomes, &old.biomes) {
+                b.blocks[i] = source.blocks[n];
+            }
         }
         self.block_entities = old
             .block_entities
@@ -105,38 +116,48 @@ impl Clipboard {
         Ok(())
     }
 }
+fn direction(s: &str, axis: usize, flip: bool) -> &str {
+    if !flip {
+        match s {
+            "north" => "east",
+            "east" => "south",
+            "south" => "west",
+            "west" => "north",
+            x => x,
+        }
+    } else {
+        match (axis, s) {
+            (0, "east") => "west",
+            (0, "west") => "east",
+            (1, "up") => "down",
+            (1, "down") => "up",
+            (2, "north") => "south",
+            (2, "south") => "north",
+            (_, x) => x,
+        }
+    }
+}
 fn transform_state(s: &str, axis: usize, flip: bool) -> String {
     let Some((name, props)) = s.split_once('[') else {
         return s.into();
     };
-    let mut m: BTreeMap<&str, String> = props
+    let mut m: BTreeMap<String, String> = props
         .trim_end_matches(']')
         .split(',')
         .filter_map(|p| p.split_once('='))
-        .map(|(k, v)| (k, v.to_owned()))
+        .map(|(k, v)| (k.into(), v.into()))
         .collect();
     if let Some(v) = m.get_mut("facing") {
-        *v = if !flip {
-            match v.as_str() {
-                "north" => "east",
-                "east" => "south",
-                "south" => "west",
-                "west" => "north",
-                x => x,
-            }
-            .into()
-        } else {
-            match (axis, v.as_str()) {
-                (0, "east") => "west",
-                (0, "west") => "east",
-                (1, "up") => "down",
-                (1, "down") => "up",
-                (2, "north") => "south",
-                (2, "south") => "north",
-                (_, x) => x,
-            }
-            .into()
-        };
+        *v = direction(v, axis, flip).into();
+    }
+    // Fences, walls, vines, redstone wire and mushroom faces store connections
+    // in property names, rather than in a single facing property.
+    let connections: Vec<_> = ["north", "east", "south", "west", "up", "down"]
+        .into_iter()
+        .filter_map(|k| m.remove(k).map(|v| (k, v)))
+        .collect();
+    for (k, v) in connections {
+        m.insert(direction(k, axis, flip).into(), v);
     }
     if !flip && let Some(v) = m.get_mut("axis") {
         *v = match v.as_str() {
@@ -160,6 +181,77 @@ fn transform_state(s: &str, axis: usize, flip: bool) -> String {
         }
         .to_string();
     }
+    if flip && axis == 1 {
+        for key in ["half", "type"] {
+            if let Some(v) = m.get_mut(key) {
+                *v = match v.as_str() {
+                    "top" => "bottom",
+                    "bottom" => "top",
+                    x => x,
+                }
+                .into();
+            }
+        }
+        if let Some(v) = m.get_mut("face") {
+            *v = match v.as_str() {
+                "floor" => "ceiling",
+                "ceiling" => "floor",
+                x => x,
+            }
+            .into();
+        }
+    }
+    if flip
+        && axis != 1
+        && let Some(v) = m.get_mut("hinge")
+    {
+        *v = match v.as_str() {
+            "left" => "right",
+            "right" => "left",
+            x => x,
+        }
+        .into();
+    }
+    if let Some(v) = m.get_mut("shape") {
+        if name.ends_with("_stairs") {
+            if flip && axis != 1 {
+                *v = match v.as_str() {
+                    "inner_left" => "inner_right",
+                    "inner_right" => "inner_left",
+                    "outer_left" => "outer_right",
+                    "outer_right" => "outer_left",
+                    x => x,
+                }
+                .into();
+            }
+        } else if name.ends_with("rail") {
+            if let Some(d) = v.strip_prefix("ascending_") {
+                let mut d = direction(d, axis, flip).to_owned();
+                if flip && axis == 1 {
+                    d = direction(&d, if d == "east" || d == "west" { 0 } else { 2 }, true).into();
+                }
+                *v = format!("ascending_{d}");
+            } else if let Some((a, b)) = v.split_once('_') {
+                let a = direction(a, axis, flip);
+                let b = direction(b, axis, flip);
+                let has = |n| a == n || b == n;
+                *v = if has("north") && has("south") {
+                    "north_south"
+                } else if has("east") && has("west") {
+                    "east_west"
+                } else if has("north") && has("east") {
+                    "north_east"
+                } else if has("north") && has("west") {
+                    "north_west"
+                } else if has("south") && has("east") {
+                    "south_east"
+                } else {
+                    "south_west"
+                }
+                .into();
+            }
+        }
+    }
     format!(
         "{name}[{}]",
         m.into_iter()
@@ -168,6 +260,7 @@ fn transform_state(s: &str, axis: usize, flip: bool) -> String {
             .join(",")
     )
 }
+
 fn integer(t: &Nbt, k: &str) -> Result<i32, String> {
     t.get(k)
         .and_then(Nbt::int)
@@ -265,7 +358,8 @@ pub fn load_with_legacy(
     }
     let offset = vector(root.get("Offset")).unwrap_or([0; 3]);
     let metadata = root.get("Metadata");
-    // v2 WEOffset describes min-origin. v3 Offset is absolute min, Origin is WE copy origin.
+    // Both versions store min-origin. V3 Metadata.WorldEdit.Origin restores
+    // the absolute clipboard origin; it must not be subtracted a second time.
     let offset = if version == 2 {
         if let Some(m) = metadata {
             match (
@@ -280,13 +374,7 @@ pub fn load_with_legacy(
             offset
         }
     } else {
-        let origin = vector(
-            metadata
-                .and_then(|m| m.get("WorldEdit"))
-                .and_then(|m| m.get("Origin")),
-        )
-        .unwrap_or([0; 3]);
-        std::array::from_fn(|i| offset[i].saturating_sub(origin[i]))
+        offset
     };
     let mut c = Clipboard {
         size,
@@ -295,7 +383,7 @@ pub fn load_with_legacy(
         blocks,
         block_entities: BTreeMap::new(),
         entities: vec![],
-        biomes: root.get("Biomes").cloned(),
+        biomes: read_biomes(root, version, size)?,
         data_version: root.get("DataVersion").and_then(Nbt::int).unwrap_or(0),
     };
     if let Some(Nbt::List(_, list)) = section.get("BlockEntities") {
@@ -316,7 +404,7 @@ pub fn load_with_legacy(
         }
     }
     if let Some(Nbt::List(_, v)) = root.get("Entities") {
-        c.entities = v.clone();
+        c.entities = v.iter().map(normalize_entity).collect::<Result<_, _>>()?;
     }
     Ok(c)
 }
@@ -386,7 +474,16 @@ pub fn save(c: &Clipboard, version: i32) -> Result<Vec<u8>, String> {
         ("Height".into(), Nbt::Short(c.size[1] as i16)),
         ("Length".into(), Nbt::Short(c.size[2] as i16)),
         ("Offset".into(), Nbt::Ints(c.offset.to_vec())),
-        ("Entities".into(), Nbt::List(10, c.entities.clone())),
+        (
+            "Entities".into(),
+            Nbt::List(
+                10,
+                c.entities
+                    .iter()
+                    .map(|e| encode_entity(e, version))
+                    .collect::<Result<_, _>>()?,
+            ),
+        ),
     ]);
     if version == 3 {
         root.insert(
@@ -398,13 +495,23 @@ pub fn save(c: &Clipboard, version: i32) -> Result<Vec<u8>, String> {
             ]),
         );
         if let Some(b) = &c.biomes {
-            root.insert("Biomes".into(), b.clone());
+            root.insert("Biomes".into(), biome_section(b, &b.blocks)?);
         }
     } else {
         root.insert("PaletteMax".into(), Nbt::Int(c.palette.len() as i32));
         root.insert("Palette".into(), palette);
         root.insert("BlockData".into(), Nbt::Bytes(data));
         root.insert("BlockEntities".into(), entities);
+        if let Some(b) = &c.biomes {
+            let columns = &b.blocks[..(c.size[0] as usize * c.size[2] as usize)];
+            let section = biome_section(b, columns)?;
+            root.insert(
+                "BiomePalette".into(),
+                section.get("Palette").unwrap().clone(),
+            );
+            root.insert("BiomePaletteMax".into(), Nbt::Int(b.palette.len() as i32));
+            root.insert("BiomeData".into(), section.get("Data").unwrap().clone());
+        }
     }
     if version == 3 {
         nbt::write(
@@ -416,6 +523,145 @@ pub fn save(c: &Clipboard, version: i32) -> Result<Vec<u8>, String> {
         nbt::write("Schematic", &Nbt::Compound(root), true)
     }
 }
+fn normalize_entity(e: &Nbt) -> Result<Nbt, String> {
+    let mut data = e.get("Data").cloned().unwrap_or_else(|| e.clone());
+    let id = e
+        .get("Id")
+        .or_else(|| e.get("id"))
+        .or_else(|| data.get("id"))
+        .cloned()
+        .ok_or("Entity type is missing")?;
+    let pos = e
+        .get("Pos")
+        .or_else(|| data.get("Pos"))
+        .cloned()
+        .ok_or("Entity position is missing")?;
+    let Nbt::Compound(m) = &mut data else {
+        return Err("Entity data must be a compound".into());
+    };
+    m.remove("Id");
+    m.insert("id".into(), id);
+    m.insert("Pos".into(), pos);
+    Ok(data)
+}
+fn encode_entity(e: &Nbt, version: i32) -> Result<Nbt, String> {
+    let Nbt::Compound(mut m) = e.clone() else {
+        return Err("Entity compound required".into());
+    };
+    let id = m.remove("id").ok_or("Entity ID required")?;
+    if version == 2 {
+        m.insert("Id".into(), id);
+        Ok(Nbt::Compound(m))
+    } else {
+        let pos = m.remove("Pos").ok_or("Entity position required")?;
+        Ok(Nbt::compound([
+            ("Id", id),
+            ("Pos", pos),
+            ("Data", Nbt::Compound(m)),
+        ]))
+    }
+}
+
+fn read_biomes(root: &Nbt, version: i32, size: [u32; 3]) -> Result<Option<BiomeClipboard>, String> {
+    let section;
+    let t = if version == 3 {
+        let Some(t) = root.get("Biomes") else {
+            return Ok(None);
+        };
+        t
+    } else {
+        let Some(palette) = root.get("BiomePalette") else {
+            return Ok(None);
+        };
+        let data = root.get("BiomeData").ok_or("Missing BiomeData")?;
+        section = Nbt::compound([("Palette", palette.clone()), ("Data", data.clone())]);
+        &section
+    };
+    let Some(Nbt::Compound(palette)) = t.get("Palette") else {
+        return Err("Missing biome palette".into());
+    };
+    if palette.is_empty() {
+        return Err("Empty biome palette".into());
+    }
+    let mut names = vec![String::new(); palette.len()];
+    for (name, id) in palette {
+        let i = id.int().ok_or("Invalid biome ID")?;
+        if i < 0 || i as usize >= names.len() || !names[i as usize].is_empty() {
+            return Err("Duplicate/noncontiguous biome ID".into());
+        }
+        names[i as usize] = name.clone();
+    }
+    let Some(Nbt::Bytes(data)) = t.get("Data") else {
+        return Err("Missing biome data".into());
+    };
+    let count = if version == 3 {
+        volume(size)?
+    } else {
+        size[0] as usize * size[2] as usize
+    };
+    let mut blocks = Vec::with_capacity(volume(size)?);
+    let mut at = 0;
+    for _ in 0..count {
+        let mut v = 0u32;
+        let mut end = false;
+        for shift in (0..35).step_by(7) {
+            let b = *data.get(at).ok_or("Truncated biome data")?;
+            at += 1;
+            if shift == 28 && b > 15 {
+                return Err("Biome VarInt overflow".into());
+            }
+            v |= u32::from(b & 127) << shift;
+            if b & 128 == 0 {
+                end = true;
+                break;
+            }
+        }
+        if !end || v as usize >= names.len() {
+            return Err("Invalid biome palette index".into());
+        }
+        blocks.push(v);
+    }
+    if at != data.len() {
+        return Err("Trailing biome data".into());
+    }
+    if version == 2 {
+        for _ in 1..size[1] {
+            blocks.extend_from_within(..count);
+        }
+    }
+    Ok(Some(BiomeClipboard {
+        palette: names,
+        blocks,
+    }))
+}
+fn biome_section(b: &BiomeClipboard, blocks: &[u32]) -> Result<Nbt, String> {
+    let palette = Nbt::compound(
+        b.palette
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.clone(), Nbt::Int(i as i32))),
+    );
+    let mut data = Vec::new();
+    for &index in blocks {
+        if index as usize >= b.palette.len() {
+            return Err("Invalid clipboard biome index".into());
+        }
+        let mut x = index;
+        loop {
+            let byte = (x & 127) as u8;
+            x >>= 7;
+            data.push(byte | if x == 0 { 0 } else { 128 });
+            if x == 0 {
+                break;
+            }
+        }
+    }
+    Ok(Nbt::compound([
+        ("Palette", palette),
+        ("Data", Nbt::Bytes(data)),
+    ]))
+}
+
 fn legacy(
     t: &Nbt,
     size: [u32; 3],
@@ -675,5 +921,64 @@ mod tests {
         assert_eq!(c.palette[0], "minecraft:oak_stairs[facing=east]");
         c.flip(2).unwrap();
         assert_eq!(c.offset, [-2, 0, 0]);
+        assert_eq!(
+            transform_state(
+                "minecraft:redstone_wire[east=side,north=up,south=none,west=none]",
+                0,
+                false
+            ),
+            "minecraft:redstone_wire[east=up,north=none,south=side,west=none]"
+        );
+        assert_eq!(
+            transform_state("minecraft:rail[shape=north_east]", 0, false),
+            "minecraft:rail[shape=south_east]"
+        );
+        assert_eq!(
+            transform_state(
+                "minecraft:oak_stairs[facing=east,half=bottom,shape=inner_left]",
+                0,
+                true
+            ),
+            "minecraft:oak_stairs[facing=west,half=bottom,shape=inner_right]"
+        );
+        assert_eq!(
+            transform_state("minecraft:stone_slab[type=top,waterlogged=false]", 1, true),
+            "minecraft:stone_slab[type=bottom,waterlogged=false]"
+        );
+    }
+    #[test]
+    fn sponge_offset_metadata_and_biomes() {
+        let mut c = Clipboard {
+            size: [2, 2, 1],
+            offset: [-3, 4, 5],
+            palette: vec!["minecraft:stone".into()],
+            blocks: vec![0; 4],
+            block_entities: BTreeMap::new(),
+            entities: vec![],
+            biomes: Some(BiomeClipboard {
+                palette: vec!["minecraft:plains".into(), "minecraft:desert".into()],
+                blocks: vec![0, 1, 0, 1],
+            }),
+            data_version: 3465,
+        };
+        let bytes = save(&c, 3).unwrap();
+        let (_, mut tag) = nbt::read(&bytes).unwrap();
+        if let Nbt::Compound(root) = &mut tag
+            && let Some(Nbt::Compound(root)) = root.get_mut("Schematic")
+        {
+            root.insert(
+                "Metadata".into(),
+                Nbt::compound([(
+                    "WorldEdit",
+                    Nbt::compound([("Origin", Nbt::Ints(vec![100, 70, -40]))]),
+                )]),
+            );
+        }
+        assert_eq!(load(&nbt::write("", &tag, true).unwrap()).unwrap(), c);
+        assert_eq!(load(&save(&c, 2).unwrap()).unwrap(), c);
+        c.rotate_y(1).unwrap();
+        assert_eq!(c.biomes.as_ref().unwrap().blocks, vec![0, 1, 0, 1]);
+        c.flip(2).unwrap();
+        assert_eq!(c.biomes.as_ref().unwrap().blocks, vec![1, 0, 1, 0]);
     }
 }

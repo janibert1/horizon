@@ -5,5 +5,6 @@ pub mod schematic;
 #[cfg(feature = "plugin")]
 mod server;
 pub mod syntax;
+pub mod terrain;
 #[cfg(feature = "plugin")]
 pub use server::{install_build_check, plugin, selection, set_selection};
