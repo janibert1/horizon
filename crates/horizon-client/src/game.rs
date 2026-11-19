@@ -270,6 +270,7 @@ pub mod native_block_entity_draw;
 mod native_block_sprites;
 mod native_bots;
 mod native_chunk_snapshot;
+mod native_pristine_chunk;
 mod native_chunk_tickets;
 mod native_claimed_items;
 mod native_client_entities;
@@ -1150,6 +1151,21 @@ impl LevelAccess for GameLevel<'_> {
         if self.native_authoritative {
             self.native_fluid_level_change(self.dimension, pos, fluid, from, to, &mut cancel);
         }
+        if !cancel {
+            horizon_client::audit::hint(
+                [pos.x, pos.y, pos.z],
+                if fluid.contains("lava") {
+                    "#lava"
+                } else {
+                    "#water"
+                },
+                if fluid.contains("lava") {
+                    "lava-flow"
+                } else {
+                    "water-flow"
+                },
+            );
+        }
         !cancel
     }
     fn allow_block_ignite(&self, pos: BlockPos, cause: &'static str) -> bool {
@@ -1176,6 +1192,9 @@ impl LevelAccess for GameLevel<'_> {
         let mut cancel = false;
         if self.native_authoritative {
             self.native_leaves_decay(self.dimension, pos, &mut cancel);
+        }
+        if !cancel {
+            horizon_client::audit::hint([pos.x, pos.y, pos.z], "#decay", "leaf-decay");
         }
         !cancel
     }
@@ -1366,6 +1385,17 @@ impl LevelAccess for GameLevel<'_> {
                 &to,
                 cancel,
             );
+        }
+        if !*cancel && horizon_client::audit::active() {
+            let name = self.facts.get(to).name.as_ref();
+            let cause = if name.contains("vine") {
+                "vine-growth"
+            } else if name.contains("mushroom") {
+                "mushroom-growth"
+            } else {
+                "tree-growth"
+            };
+            horizon_client::audit::hint([pos.x, pos.y, pos.z], "#growth", cause);
         }
     }
     fn before_tick_block(

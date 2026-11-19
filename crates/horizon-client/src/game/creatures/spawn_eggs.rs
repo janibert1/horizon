@@ -48,6 +48,7 @@ impl Game<'_> {
                 horizon_client::mobs::fox::add_trusted_entity(child, spawner);
             }
         }
+        self.audit_mob_placed(id);
         self.trigger_item_entity("minecraft:player_interacted_with_entity", &stack, &target);
         self.consume_held();
         true
@@ -136,6 +137,7 @@ impl Game<'_> {
             horizon_client::entity_nbt::apply_item_components(m, stack);
         }
         self.apply_spawn_egg_entity_data(id, stack);
+        self.audit_mob_placed(id);
         self.post_block_game_event("minecraft:entity_place", p, Some(Who::Player), None);
         self.award_stat("used", &stack.item, 1);
         self.swing_arm();

@@ -7,7 +7,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -34,6 +34,12 @@ pub enum Mutation {
         after: Option<String>,
     },
     EntityKilled {
+        kind: String,
+        uuid: String,
+        nbt: String,
+    },
+    /// A committed spawn egg placement, after its item/entity data has been applied.
+    EntityPlaced {
         kind: String,
         uuid: String,
         nbt: String,
@@ -143,11 +149,38 @@ pub fn actor_scope(actor: Actor) -> ActorScope {
         std::marker::PhantomData,
     )
 }
+/// Cumulative cost of the actual canonical state + block-entity SNBT formatter.
+/// Index 0 contains plain blocks; index 1 contains snapshots with block-entity data.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SnapshotMetrics {
+    pub samples: u64,
+    pub total_ns: u64,
+    pub max_ns: u64,
+}
+static SNAPSHOTS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static SNAPSHOT_NS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static SNAPSHOT_MAX: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+pub fn snapshot_metrics() -> [SnapshotMetrics; 2] {
+    std::array::from_fn(|i| SnapshotMetrics {
+        samples: SNAPSHOTS[i].load(Ordering::Relaxed),
+        total_ns: SNAPSHOT_NS[i].load(Ordering::Relaxed),
+        max_ns: SNAPSHOT_MAX[i].load(Ordering::Relaxed),
+    })
+}
 pub fn capture(world: &World, pos: [i32; 3], state: u32) -> Option<BlockSnapshot> {
     if !active() {
         return None;
     }
-    CONTEXT.with(|c| c.borrow().as_ref().map(|c| (c.capture)(world, pos, state)))
+    let started = std::time::Instant::now();
+    let snapshot = CONTEXT.with(|c| c.borrow().as_ref().map(|c| (c.capture)(world, pos, state)));
+    if let Some(s) = snapshot.as_ref() {
+        let i = usize::from(s.nbt.is_some());
+        let ns = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        SNAPSHOTS[i].fetch_add(1, Ordering::Relaxed);
+        SNAPSHOT_NS[i].fetch_add(ns, Ordering::Relaxed);
+        SNAPSHOT_MAX[i].fetch_max(ns, Ordering::Relaxed);
+    }
+    snapshot
 }
 pub fn block(world: &World, pos: [i32; 3], before: BlockSnapshot, state: u32) {
     let Some(after) = capture(world, pos, state) else {

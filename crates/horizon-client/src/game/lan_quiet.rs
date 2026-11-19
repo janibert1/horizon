@@ -149,6 +149,20 @@ impl Game<'_> {
         if canceled {
             return false;
         }
+        if horizon_client::audit::enabled() {
+            if let Some(g) = self.lan.as_ref().and_then(|h| h.hub.guest(conn)) {
+                horizon_client::audit::emit(horizon_client::audit::Event {
+                    dimension: g.dimension.clone(),
+                    pos: g.position.map(|v| v.floor() as i32),
+                    actor: horizon_client::audit::Actor {
+                        uuid: Some(uuid),
+                        name,
+                        cause: "command".into(),
+                    },
+                    mutation: horizon_client::audit::Mutation::Command(command.into()),
+                });
+            }
+        }
         self.run_guest_command(GuestCommand {
             conn,
             command: command.to_owned(),

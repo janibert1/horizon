@@ -118,6 +118,33 @@ impl Game<'_> {
             },
         });
     }
+    pub(super) fn audit_mob_placed(&mut self, id: u32) {
+        if !audit::enabled() || !self.native_authoritative() {
+            return;
+        }
+        let Some(index) = self.mobs.iter().position(|m| m.id == id) else {
+            return;
+        };
+        let m = &self.mobs[index];
+        let pos = [
+            m.position.x.floor() as i32,
+            m.position.y.floor() as i32,
+            m.position.z.floor() as i32,
+        ];
+        let kind = m.kind.id.to_string();
+        let tag = self.mob_tree_nbt(index);
+        let uuid = self.uuid_for(id);
+        audit::emit(Event {
+            dimension: self.dim.id().into(),
+            pos,
+            actor: audit::current_actor(),
+            mutation: Mutation::EntityPlaced {
+                kind,
+                uuid: format!("{:032x}", horizon_client::lan::playerdata::ints_uuid(uuid)),
+                nbt: horizon_client::snbt::to_snbt(&tag),
+            },
+        });
+    }
     pub(super) fn audit_mob_death(&mut self, m: &Mob) {
         if !audit::enabled() || !self.native_authoritative() {
             return;
@@ -206,6 +233,7 @@ impl Game<'_> {
             }
             *target = replacement.clone();
             g.container_changed(key);
+            g.audit_slot(pos, slot, expected, replacement, "plugin");
             true
         })
         .unwrap_or(false)
@@ -232,6 +260,9 @@ impl Game<'_> {
             }
             slots.clone_from_slice(replacement);
             g.container_changed(key);
+            for (slot, (before, after)) in expected.iter().zip(replacement).enumerate() {
+                g.audit_slot(pos, slot, before, after, "plugin");
+            }
             true
         })
         .unwrap_or(false)
