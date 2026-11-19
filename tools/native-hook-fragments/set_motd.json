@@ -1,0 +1,18 @@
+{
+  "hooks": [],
+  "helpers": [
+    {
+      "name": "set_motd",
+      "target": "horizon_client::game::native_server::Game<'_>::native_set_motd"
+    },
+    {
+      "name": "set_ping_extras",
+      "target": "horizon_client::game::native_server::Game<'_>::native_set_ping_extras"
+    }
+  ],
+  "rust_summary": "change the server's motd, version text and player hover lines in the list ping while it runs (`native_set_motd`, `native_set_ping_extras`).",
+  "doc_summary": "`native_set_motd(motd)` sets the server's motd for the server list: pings show it at once; `server.properties` is not written, so a restart shows the saved motd again. False with no server. Maintenance-mode ports use it. API @API:set_motd@. `native_set_ping_extras(version, sample)` sets the version text (the client shows it where the player count is; the protocol becomes -1, so the entry is greyed out) and the lines of the players' hover list; `None` and an empty list put the usual ones back (Paper's `PaperServerListPingEvent.setVersion`, `getListedPlayers`). API @API:set_motd@.",
+  "comments": [
+    "crates/horizon-client/src/game/native_server.rs"
+  ]
+}

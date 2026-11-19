@@ -437,6 +437,8 @@ pub struct Shared {
     pub events: Sender<NetEvent>,
     pub config: NetConfig,
     motd: Mutex<String>,
+    /// A mod's list-ping extras: the version text (with protocol -1) and the hover lines (`set_ping_extras`).
+    ping_extras: Mutex<(Option<String>, Vec<String>)>,
     max_players: AtomicUsize,
     hide_online_players: AtomicBool,
     enable_status: AtomicBool,
@@ -538,6 +540,12 @@ impl Shared {
     pub fn set_motd(&self, motd: String) {
         *self.motd.lock().unwrap() = motd;
     }
+    /// A mod's list-ping extras (a maintenance mode's "Maintenance" in the player-count corner and its hover
+    /// lines): `version` replaces the version name and makes the protocol -1, `sample` replaces the players'
+    /// hover list. `None` and empty put the usual ones back.
+    pub fn set_ping_extras(&self, version: Option<String>, sample: Vec<String>) {
+        *self.ping_extras.lock().unwrap() = (version, sample);
+    }
     pub fn max_players(&self) -> usize {
         self.max_players.load(Ordering::Relaxed)
     }
@@ -622,14 +630,36 @@ impl Shared {
                 ),
             ));
         }
+        let (extra_version, extra_sample) = self.ping_extras.lock().unwrap().clone();
+        if !extra_sample.is_empty() {
+            players.retain(|(k, _)| k != "sample");
+            players.push((
+                "sample".to_owned(),
+                Json::Array(
+                    extra_sample
+                        .into_iter()
+                        .map(|name| {
+                            Json::Object(vec![
+                                ("id".to_owned(), Json::String(uuid_string(0))),
+                                ("name".to_owned(), Json::String(name)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ));
+        }
+        let (version_name, version_protocol) = match extra_version {
+            Some(v) => (v, -1),
+            None => (GAME_VERSION.to_owned(), protocol),
+        };
         let mut status = vec![
             ("description".to_owned(), Json::String(motd)),
             ("players".to_owned(), Json::Object(players)),
             (
                 "version".to_owned(),
                 Json::Object(vec![
-                    ("name".to_owned(), Json::String(GAME_VERSION.to_owned())),
-                    ("protocol".to_owned(), Json::Number(protocol.to_string())),
+                    ("name".to_owned(), Json::String(version_name)),
+                    ("protocol".to_owned(), Json::Number(version_protocol.to_string())),
                 ]),
             ),
         ];
@@ -704,6 +734,7 @@ impl Lan {
             sync: Mutex::new(sync),
             events: tx,
             motd: Mutex::new(config.motd.clone()),
+            ping_extras: Mutex::new((None, Vec::new())),
             max_players: AtomicUsize::new(config.max_players),
             hide_online_players: AtomicBool::new(hide_online_players),
             enable_status: AtomicBool::new(enable_status),

@@ -790,6 +790,23 @@ impl Game<'_> {
             .map(|lan| lan.hub.lan.shared.motd())
             .unwrap_or_default()
     }
+    /// Sets the server's motd while it runs, for the list ping (the way `serversettings/motd/set` does, but
+    /// `server.properties` is not written: a mod that changes it every few seconds, a maintenance timer, leaves
+    /// the saved motd alone and a restart shows it again). False with no server running.
+    /// API @API:set_motd@.
+    pub(super) fn native_set_motd(&mut self, motd: &str) -> bool {
+        let Some(lan) = &self.lan else { return false };
+        lan.hub.lan.shared.set_motd(motd.to_owned());
+        true
+    }
+    /// The list ping's version text and players' hover lines, for a mod (`Shared::set_ping_extras`): `version`
+    /// shows where the count is and makes the protocol -1; `sample` replaces the hover list. `None` and an empty
+    /// list put the usual ones back. False with no server running. API @API:set_motd@.
+    pub(super) fn native_set_ping_extras(&mut self, version: Option<&str>, sample: &[String]) -> bool {
+        let Some(lan) = &self.lan else { return false };
+        lan.hub.lan.shared.set_ping_extras(version.map(str::to_owned), sample.to_vec());
+        true
+    }
     /// Whether the dedicated server runs in online mode (`online-mode` of server.properties):
     /// its players sign in with their accounts. None off a dedicated server and before it listens.
     /// API @API:server_settings@.
