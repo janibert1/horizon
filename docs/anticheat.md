@@ -31,6 +31,8 @@ ban_after = 0              # the kick (counting this check's earlier ones) that 
 | `timer` | no, logs only | 2, 5, 20 |
 | `ground` | yes: 10, 15, 30, and `ban_after = 2`. On the official server's first two hours (67 players, log only), every player not flying or walking on water peaked at level 7; those who were, at 113 to 3749 | |
 | `prediction` | no, logs only | 5, 15, 60 |
+| `reach`, `hitbox` | no, logs only | none set yet |
+| `aim`, `autoclicker`, `place`, `badpackets` | no, logs only | none set yet |
 
 It lives in the server for now, in its own crate (`horizon-anticheat`) plus one file of the hub
 (`lan/anticheat.rs`), because the native mod API ([native-mods.md](native-mods.md)) has no hooks yet for a
@@ -85,7 +87,20 @@ there.
 | `prediction` | speed, step, fly, jesus: any move vanilla's movement can't make from the player's own keys | each client tick (the packets between two ServerboundClientTickEndPackets: keys, sprinting, rotation, the move) is recorded, and every server tick ends with a ping so the server knows from which client tick on what it changed (a push, a teleport, an effect) was in effect. Each tick is then played again with the client's own movement code, from where the last one ended (it starts at a teleport the client accepted), and compared with where the client said it went; the replay then goes on from the client's position. What the server sent the player that changes its movement (a velocity, an explosion's knockback, attributes, effects, the sprinting flag) is applied on the first client tick that had seen it, so a client that ignores a push (anti-knockback) is off too. The keys and sprinting are the client's own (its sprint commands, not the server's player, whose sprint a hit stops), so they are never guessed; a sprint the server stopped that the client says goes on is played only if vanilla's client starts it again (the sprint key held, or forward pressed again); what the server can't know is tried (the ground on the first tick after a teleport, the item use on the tick the server's changed). Not played: riding, sleeping, dead, spectators. A move that lands farther than `tolerance` (0.03 blocks) from the replay flags, weighing its offset in tolerances (at most 5 a tick); the setback puts the player back where its moves last agreed. What the replay can't play yet excuses the tick, and the ticks after it until the moves agree again (2 seconds at most): another entity or player within 3 blocks (a push, a boat or shulker to stand on, a firework to fly with), an entity within 4 blocks that the server removed and the client hadn't heard of yet, a block change within 4 blocks the client hadn't seen or the server hasn't sent yet, abilities (a game mode, flight, a glider put on) the client hadn't seen, a moving piston, a chunk around the player the client doesn't have, a riptide launch, a teleport that keeps the player's motion (an End gateway's). Around a fast player (an elytra) these distances grow by two ticks of its speed, as what the server has around it is a tick or so behind. Under an excuse the replay takes the client's velocity, so it agrees again within a few ticks. It costs one ping and one replayed tick a tick per player. |
 | `combat` | a kill aura: attacks a vanilla client can't send | vanilla's client attacks from one place only (`Minecraft.startAttack`, once a client tick, with no screen open): the entity under the crosshair, picked once a tick, then it swings (ServerboundPunchPacket) at once. An attack with no swing before the next attack or the tick's end (a kill aura hiding its swing), or a second entity attacked in the same client tick (a multi-target aura), flags once. From `setback` (2) on the player's attacks are dropped until the level decays below it (`decay` 0.5 a second); `kick` is 20. It costs nothing until a player attacks. |
 
-More checks (aim, world, anti-xray) come in their own pull requests; this table lists the
+| `reach` | an attack on a target farther from the eyes than the weapon reaches (the entity interaction range, or the held item's `attack_range`) plus `margin` (0.5) and the player's last move | vanilla's server only drops an attack beyond the reach plus 3 blocks. Judged in `guest_attack` before that check. Logs only: lag moves targets; `margin` is a guess until real players show it |
+| `hitbox` | an attack whose look direction misses the target's box grown by `margin` (0.3) and the player's last move | the client picks its target along the view ray, so a hit with a look that misses is an aim assist, aura or hitbox expander |
+| `aim` | pitch changes that fit no mouse step | a vanilla mouse turns by whole steps of 0.0096 to 0.614 degrees (`Entity.turn`); 24 changes with no common step of at least 0.0086 flag. A controller, touch or Bedrock client turns smoothly: expect flags from them (`bedrock_exempt`) |
+| `autoclicker` | more than `max_per_second` (22) attacks in 20 client ticks | counted in the client's own ticks (tick-end packets), so lag bursts don't count |
+| `place` | more than `max_per_second` (24) block uses in 20 client ticks | rate only: the geometry of a scaffold (look at the face, reach) is not judged |
+| `badpackets` | a rotation a vanilla client can't send (pitch beyond 90, not a number) | vanilla's server already kicks non-finite values; this also flags a pitch of 120 |
+
+Players whose name starts with `bedrock_prefix` (`.` behind Geyser and Floodgate; empty by default) are
+forgiven the checks named in `bedrock_exempt`: their flags are logged as `(exempt)` and cost nothing.
+
+Every flag, whatever its thresholds do, is also told to the native mods (`anticheat_flag`), which is how the
+`grimcompat` plugin gives GrimAC's alerts, `/grim` commands and history ([lanes/grimac.md](lanes/grimac.md)).
+
+More checks (world, anti-xray) come in their own pull requests; this table lists the
 ones in this version.
 
 ## Writing a check
