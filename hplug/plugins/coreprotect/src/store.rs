@@ -935,6 +935,14 @@ fn query(
                     }
                 });
             }
+            owned_bytes =
+                owned_bytes.saturating_add(record.change.as_ref().map_or(0, Change::bytes));
+            if owned_bytes > 33_554_432 {
+                return Err("decoded result byte limit reached; narrow parameters".into());
+            }
+            if Instant::now() >= deadline {
+                return Err("metadata decoding deadline reached; narrow parameters".into());
+            }
             rows.push(record);
         }
     }

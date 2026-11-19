@@ -34,7 +34,7 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 | near | Cuboid nearby lookup, default 5 horizontal/vertical | Parser implemented; real game proof pending |
 | status / stats / version | Worker ready, queue, writes, rejection/failure counts and pause state | Counters exercised by queue test |
 | consumer | Console-only pause/resume with aliases; status/flush extension | FIFO test; long pauses can exhaust bounded buffers |
-| reload / help | YAML config reload; original keys retained; translated-message foundation | New DB path/prefix requires restart; MySQL explicitly rejected |
+| reload / help | YAML config reload; original keys retained; translated-message foundation | DB path/prefix/history changes refused on reload and require restart; MySQL explicitly rejected |
 | `u: t: r: a: i: e: world: c:` | Users/UUIDs/exclusions, compound times/ranges, xyz radii, global/world/named-world/WE forms, action aliases, includes/excludes | Parser test + parameter binding negative control; not a complete command-parser parity suite |
 | `#count`, `#sum`, `#preview`, verbose/silent | Deadline-bounded counts; textual operation preview | Preview ghost blocks and apply/cancel lifecycle not complete |
 | `r:#we` | SDK selection callback -> inclusive cuboid bounds, no WorldEdit crate dependency | Requires WorldEdit to install the provider; non-cuboid precision not supported |
@@ -49,6 +49,7 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 | item drops/pickups | Actual accepted amount with full item SNBT and CoreProtect drop/pickup action codes | Post-event engine path added; item rollback/player-inventory rollback incomplete |
 | username changes | Join queues username observation independently of session logging; writer deduplicates consecutive names and preserves UUID/name identities | Synthetic rename/name-reuse test; cross-database renamed-name lookup should use UUID |
 | CoreProtect API / WorldEdit | Shared opt-in Rust observer bus, `for_plugin`, `log_block`, selection callback | Java/Bukkit API itself is not applicable; original api-enabled semantics need completion |
+| Interaction click records | Inspector cancellation and click lookup; ordinary interaction logging uses the existing SDK interaction callback | Cancellation by a later plugin can still suppress the action after this click record; needs a committed-interaction engine observation |
 | MySQL/network debug/update/donation integrations | Original configuration names retained; MySQL fails explicitly | Not implemented; not claimed equivalent |
 
 ## Storage, import and state mapping
@@ -88,7 +89,8 @@ are bound parameters. Hook callbacks enqueue only. A full/disconnected queue ret
 rejection counters and emits rate-limited stderr alerts. The tick never waits for writer capacity. Persistent
 write errors retain the batch up to the configured bound; exhausted buffers reject data visibly. Shutdown
 joins the worker outside the tick loop to flush preceding events. Admission also caps an individual event at 1 MiB and queued plus retained event payloads at approximately
-64 MiB without tick-thread serialization. This is bounded loss reporting, not a
+64 MiB without tick-thread serialization. At most 32 queries await replies and four mutation operations
+are pending; this prevents reply-channel loss and unbounded prepared plans. This is bounded loss reporting, not a
 promise of lossless logging during disk failure or unlimited bursts. A crash between a world write and its
 journal acknowledgement may require manual reconciliation; prepared steps are retained.
 
@@ -142,3 +144,15 @@ pagination/count and chunked purge, plus byte-limit reservation release. No prod
 microseconds from the actual engine formatter. This includes canonical state and block-entity SNBT
 encoding, but excludes observer dispatch, queue admission and database work. No subscribers means no
 formatting/timing work. Averages from the protocol fixture are not a representative full-server benchmark.
+
+## Configuration compatibility limits
+
+The original key names/defaults are shipped from the inspected live config. Event-enable keys are applied
+where the corresponding committed hook is available. `block-movement`, `entity-change`, `buckets`, `portals`,
+`liquid-tracking`, `skip-generic-data` and `api-enabled` do not yet have complete source-specific behavior;
+raw successful block writes can still be recorded under another category. Generic kill-cause suppression
+cannot exactly match Bukkit until damage-cause data is carried by the committed death observation.
+`verbose`/silent flags are parsed but detailed progress parity is incomplete. Donation, update checking,
+networking and language.yml translation behavior are not implemented. MySQL fails explicitly. YAML
+`worlds:` overrides are supported; Java's separate per-world-file loading is not implemented. These limits
+are part of the cutover blockers, rather than claims that retaining a setting implements its behavior.

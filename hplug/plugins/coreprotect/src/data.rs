@@ -146,8 +146,8 @@ pub fn dimension(s: &str) -> &str {
     }
 }
 
-impl Entry {
-    /// Approximate owned allocation size without serializing on the tick thread.
+impl Change {
+    /// Approximate owned payload allocation size without serialization.
     pub fn bytes(&self) -> usize {
         let strings = |v: &[Option<String>]| {
             v.iter()
@@ -155,7 +155,7 @@ impl Entry {
                 .map(String::len)
                 .sum::<usize>()
         };
-        let payload = match &self.change {
+        match self {
             Change::Block { before, after } => {
                 before.state.len()
                     + after.state.len()
@@ -184,11 +184,15 @@ impl Entry {
             Change::Item { stack, .. } => stack.len(),
             Change::Username { old, new } => old.len() + new.len(),
             Change::Session(_) => 0,
-        };
+        }
+    }
+}
+impl Entry {
+    pub fn bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.actor.name.len()
             + self.actor.uuid.as_ref().map_or(0, String::len)
             + self.world.len()
-            + payload
+            + self.change.bytes()
     }
 }

@@ -383,6 +383,13 @@ impl Runtime {
             .map(|w| w.replies.try_iter().take(16).collect::<Vec<_>>())
             .unwrap_or_default();
         for reply in replies {
+            if let Some((_, c)) = self.send.get() {
+                let _ = c
+                    .queries
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                        Some(v.saturating_sub(1))
+                    });
+            }
             match reply.answer {
                 Err(e) => {
                     state.pending.remove(&reply.owner);
@@ -663,6 +670,19 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
         "reload" => {
             let path = r.state.lock().unwrap().config_path.clone();
             let config = Config::load(&path)?;
+            let current = r.config.read().unwrap();
+            for (key, default) in [
+                ("table-prefix", "co_"),
+                ("horizon-database", "plugins/CoreProtect/database.db"),
+                ("horizon-history", ""),
+            ] {
+                if config.string(key, default) != current.string(key, default) {
+                    return Err(
+                        "database prefix/path/history changes require a server restart".into(),
+                    );
+                }
+            }
+            drop(current);
             r.queue(Request::Reload(config.clone()))?;
             *r.config.write().unwrap() = config;
             ctx.reply(message("reloaded", &[]));
@@ -670,7 +690,7 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
         "undo" => {
             require(ctx, "coreprotect.restore")?;
             let mut s = r.state.lock().unwrap();
-            if !s.pending.insert(me.clone()) {
+            if s.pending.len() >= 4 || !s.pending.insert(me.clone()) {
                 return Err(message("busy", &[]));
             }
             drop(s);
@@ -775,7 +795,7 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
                 }
             }
             let mut s = r.state.lock().unwrap();
-            if mutation && !s.pending.insert(me.clone()) {
+            if mutation && (s.pending.len() >= 4 || !s.pending.insert(me.clone())) {
                 return Err(message("busy", &[]));
             }
             if !mutation {

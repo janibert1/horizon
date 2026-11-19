@@ -19,6 +19,7 @@ use std::{
 pub struct Counters {
     pub queued: AtomicU64,
     pub buffered_bytes: AtomicU64,
+    pub queries: AtomicU64,
     pub written: AtomicU64,
     pub rejected: AtomicU64,
     pub failed: AtomicU64,
@@ -134,11 +135,33 @@ pub fn enqueue(sender: &SyncSender<Request>, counters: &Counters, request: Reque
         counters.rejected.fetch_add(1, Ordering::Relaxed);
         return Err("CoreProtect event/buffer byte limit reached; event refused".into());
     }
+    let query = matches!(
+        &request,
+        Request::Lookup { .. }
+            | Request::Plan { .. }
+            | Request::Purge { .. }
+            | Request::Undo { .. }
+    );
+    if query
+        && counters
+            .queries
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < 32).then_some(n + 1)
+            })
+            .is_err()
+    {
+        counters.buffered_bytes.fetch_sub(bytes, Ordering::Relaxed);
+        counters.rejected.fetch_add(1, Ordering::Relaxed);
+        return Err("CoreProtect has too many outstanding queries; retry later".into());
+    }
     counters.queued.fetch_add(1, Ordering::Relaxed);
     match sender.try_send(request) {
         Ok(()) => Ok(()),
         Err(e) => {
             counters.queued.fetch_sub(1, Ordering::Relaxed);
+            if query {
+                counters.queries.fetch_sub(1, Ordering::Relaxed);
+            }
             counters.buffered_bytes.fetch_sub(bytes, Ordering::Relaxed);
             counters.rejected.fetch_add(1, Ordering::Relaxed);
             Err(match e {
@@ -250,6 +273,13 @@ fn run(
             _ => "CONSOLE".into(),
         };
         let stop = matches!(request, Request::Stop);
+        let query = matches!(
+            &request,
+            Request::Lookup { .. }
+                | Request::Plan { .. }
+                | Request::Purge { .. }
+                | Request::Undo { .. }
+        );
         let result = (|| {
             if stats.paused.load(Ordering::Acquire)
                 && !matches!(request, Request::Reload(_) | Request::Stop)
@@ -357,10 +387,13 @@ fn run(
             Ok(None) => {}
             Err(e) => {
                 stats.failed.fetch_add(1, Ordering::Relaxed);
-                let _ = replies.try_send(Reply {
-                    owner,
-                    answer: Err(e),
-                });
+                eprintln!("[CoreProtect] request failed: {e}");
+                if query {
+                    let _ = replies.try_send(Reply {
+                        owner,
+                        answer: Err(e),
+                    });
+                }
             }
         }
         if stop {
@@ -471,5 +504,27 @@ mod byte_limit_tests {
         assert_eq!(c.buffered_bytes.load(Ordering::Relaxed), reserved);
         assert_eq!(c.queued.load(Ordering::Relaxed), 1);
         assert_eq!(c.rejected.load(Ordering::Relaxed), 2);
+    }
+}
+
+#[cfg(test)]
+mod query_admission_tests {
+    use super::*;
+    #[test]
+    fn outstanding_queries_are_bounded_before_reply_channel_can_fill() {
+        let (tx, _rx) = mpsc::sync_channel(64);
+        let c = Counters::default();
+        let request = || Request::Lookup {
+            owner: "fixture".into(),
+            filter: Filter::new(1, None, None),
+            page: 1,
+        };
+        for _ in 0..32 {
+            enqueue(&tx, &c, request()).unwrap();
+        }
+        assert!(enqueue(&tx, &c, request()).is_err());
+        assert_eq!(c.queries.load(Ordering::Relaxed), 32);
+        assert_eq!(c.queued.load(Ordering::Relaxed), 32);
+        assert_eq!(c.buffered_bytes.load(Ordering::Relaxed), 0);
     }
 }
