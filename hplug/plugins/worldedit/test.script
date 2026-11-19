@@ -1,0 +1,53 @@
+# Single op client; actual world edits and a real supplied Sponge schematic.
+wait 8
+cmd tp @s 94.5 148 -35.5
+cmd /fast on
+expect Fast mode: true
+cmd /pos1 96,145,-32
+expect First position set
+cmd /pos2 97,146,-31
+expect Second position set
+cmd /set stone
+expect Edit complete: 8 blocks changed
+cmd execute if block 96 145 -32 minecraft:stone
+expect conditional.pass
+cmd /replace stone dirt
+expect Edit complete: 8 blocks changed
+cmd /undo
+expect Edit complete: 8 blocks changed
+cmd execute if block 96 145 -32 minecraft:stone
+expect conditional.pass
+cmd /redo
+expect Edit complete: 8 blocks changed
+cmd execute if block 96 145 -32 minecraft:dirt
+expect conditional.pass
+cmd /copy
+expect Clipboard copied: 8 blocks
+cmd tp @s 100.5 148 -35.5
+cmd /paste
+expect Edit complete: 8 blocks changed
+cmd execute if block 102 145 -32 minecraft:dirt
+expect conditional.pass
+cmd /limit 1
+expect Block change limit: 1
+cmd /set gold_block
+expect Edit complete: 1 blocks changed
+cmd /count gold_block
+expect minecraft:gold_block: 1
+cmd /limit -1
+expect Block change limit: -1
+cmd /schem load medieval-house-astra
+expect Schematic loaded: medieval-house-astra (6120 blocks)
+cmd tp @s 80.5 160 -48.5
+cmd /paste -a
+expect Edit complete:
+# Independently decoded fixture index 19 = x2,y0,z1 = dirt. z floor is -49.
+cmd execute if block 82 160 -48 minecraft:dirt
+expect conditional.pass
+# A traversal filename must fail and retain the current clipboard.
+cmd /schem load ../outside
+expect Use a plain schematic filename
+cmd /schem save roundtrip sponge.3
+expect Schematic saved: roundtrip
+cmd /schem load roundtrip
+expect Schematic loaded: roundtrip
