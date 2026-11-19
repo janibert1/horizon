@@ -1,0 +1,10 @@
+# SeedProtector: config loaded, new chunks scrambled without errors, structure hook alive. (The scramble itself is
+# proved by the Java-oracle unit test; here we prove the Horizon glue runs on a real server.)
+cmd gamemode creative
+cmd tp @s 400 120 400
+wait 12
+cmd tp @s 0.5 100 0.5
+expect-pos 0.5 100 0.5 3
+wait 2
+cmd seedprotector
+expect active: yes

@@ -1,0 +1,6 @@
+{
+  "secret_salt": 1122334455667788,
+  "obscure_percentage": 0.5,
+  "exempt_structures": ["minecraft:stronghold"],
+  "included_structures": []
+}
