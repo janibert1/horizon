@@ -11,10 +11,10 @@ not full parity, not deployment-ready**. No live server writes/restarts occurred
 | `/rg define/redefine/remove/list/info/select` | Implemented; cuboid/polygon/global regions, WorldEdit selection bridge |
 | `/rg flag`, all standard persisted flag values | State/value flags and flag-groups implemented; imports preserve unknown flags too. Some standard flag names/value validation remain to audit |
 | add/remove member and owner | Names, UUIDs, `g:group`, inherited membership; known offline names use usercache, unknown names error |
-| setpriority/setparent | Implemented; explicit child values precede parent values, highest defined priority wins, deny wins state ties; missing/cyclic parents rejected |
+| setpriority/setparent | Implemented; explicit child values precede parent values, highest defined priority wins, deny wins state ties; build membership establishes its own priority barrier and same-priority children precede parents; missing/cyclic parents rejected |
 | teleport/move/load/save; `/wg reload/version` | Implemented; JSON persistence, region translation, stored/center teleport. Exact Java teleport safety and argument options are not complete |
 | `__global__` | Fallback flags when no local region supplies the queried flag; exhaustive BuildFlag edge-case parity is unproven |
-| Permissions | `worldguard.*` command/bypass checks; exhaustive own/member/per-region and flag-specific Java permission model is still incomplete |
+| Permissions | `worldguard.*` command/bypass checks; own/member/per-region and flag-specific nodes now follow the live RegionPermissionModel; exhaustive runtime permission coverage is pending |
 
 Claims is the **only `/rg` registrar**. When WorldGuard is linked, claims delegates
 its handler; without WorldGuard it keeps the original spawn-only behavior.
@@ -42,13 +42,15 @@ unchanged and must pass in the eventual combined hp run.
 | water-flow, lava-flow | Existing-fluid changes and initial spread; new read-only state-name helper distinguishes water from lava |
 | pistons | Cancellable piston hook checks moved, destroyed and destination positions |
 | snow-fall/melt, ice-form/melt, frosted-ice-form/melt, coral-fade, copper-fade | Cancellable block form/fade hooks classified by block names |
-| crop-growth | Existing cancellable block-grow hook; category-specific growth distinctions need review |
-| mob-spawning | Cancellable **natural** potential-spawn selection. Spawners, summon, breeding, reinforcements and every plugin spawn path are **not covered** |
+| crop-growth | Cancellable grow hook classifies grass/mycelium/vines/mushrooms/dripstone/amethyst/sculk/crops, plus leaf decay |
+| mob-spawning | Cancellable natural potential-spawn selection plus new entity-join checks for living types and deny-spawn. Loaded entities are excluded; some join callbacks occur between tick phases |
 | item-drop, item-pickup | Cancellable item-drop-v2 and pickup hooks |
 | entry, exit, exit-via-teleport | Teleports cancelled synchronously; walking uses next-tick correction because this API lacks a cancellable authoritative player-move callback |
 | greeting/farewell, game-mode, send-chat, blocked/allowed-cmds | Tick transitions, chat/command hooks; full titles/message formatting/options remain missing |
 | deny-message | Stored text used on denied actions |
-| remaining standard flags | Persisted/queryable but **not enforced**: receive-chat (no recipient filter), health/feed timers and natural regeneration/hunger settings (not wired), weather/time locks (not wired), deny-spawn sets for all spawn paths, sleep, vehicle flags, potion splash, item-frame rotation, anvil/dripleaf, trampling, rock/sculk/grass/mycelium/vine growth and leaf decay, several mob grief flags. Some hooks exist but adapters still need implementation; these are not all engine gaps |
+| sleep, ride, block-trampling, enderman/ravager/snow-golem/wither/dragon block changes, natural-hunger-drain | Existing native cancellable hooks now dispatch these rules; runtime coverage pending |
+| heal/feed delay, amount, minimum/maximum | Per-player wall-clock timers, native status setters and maximum-health attribute; zero delay selects the bound, negative amounts respect creative/invincible protection |
+| remaining standard flags | Persisted/queryable but **not enforced**: receive-chat (no recipient filter), exact natural regeneration cause (generic heal hook has no cause), weather/time locks (not wired), deny-spawn sets for all spawn paths, vehicle damage/destroy flags, potion splash, item-frame rotation, anvil/dripleaf, unclassified growth/mob grief categories. Some hooks exist but adapters still need implementation; these are not all engine gaps |
 
 The flags above marked implemented have compiled adapters, **not a blanket runtime
 proof**. WorldGuard's broader global config, blacklist/database loggers, protections,
@@ -101,3 +103,5 @@ true. No live player records or secrets were copied into tracked tests/docs.
   nc_hp.sh hp test worldedit worldguard claims`. No hp PASS result or PR is claimed
   before that run succeeds. Pure tests do not prove live protection coverage,
   every Java permission/flag default, movement correction or multiworld packets.
+
+Seven build-policy outcomes were independently obtained from the installed WorldGuard 7.0.19 jar using RegionResultSet.testState(subject, Flags.BUILD): local membership against global deny/allow, unclaimed global allow, higher implicit-region priority against a lower explicit allow, and child membership against its parent. Rust regression cases now pin those outputs; their execution is pending the shared build lock. Failed reload retains the last valid store; initial invalid storage fails region rules closed. Synthetic claims spawn regions retain claims' denial wording. Owner changes mirror to claims without silently promoting owners to members.

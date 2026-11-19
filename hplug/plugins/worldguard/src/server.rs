@@ -4,8 +4,13 @@ use hplug_plugin_worldedit::geometry::{Pos, Region};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
 };
+static LOAD_FAILED: AtomicBool = AtomicBool::new(true);
 static STORE: OnceLock<Mutex<Option<Store>>> = OnceLock::new();
 fn state() -> std::sync::MutexGuard<'static, Option<Store>> {
     STORE
@@ -18,6 +23,16 @@ struct Cached {
     subject: Subject,
     dimension: String,
     pos: [f64; 3],
+    last_heal: Option<Instant>,
+    last_feed: Option<Instant>,
+    original_mode: Option<i32>,
+}
+static CORRECTIONS: OnceLock<Mutex<HashMap<u128, (String, [f64; 3], Instant)>>> = OnceLock::new();
+fn corrections() -> std::sync::MutexGuard<'static, HashMap<u128, (String, [f64; 3], Instant)>> {
+    CORRECTIONS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 static PLAYERS: OnceLock<Mutex<HashMap<u128, Cached>>> = OnceLock::new();
 fn players() -> std::sync::MutexGuard<'static, HashMap<u128, Cached>> {
@@ -33,6 +48,7 @@ fn init(ctx: &Ctx) -> Result<(), String> {
     if state().is_some() {
         return Ok(());
     }
+    LOAD_FAILED.store(true, Ordering::Relaxed);
     let path = base(ctx)?.join("regions.json");
     let store = if path.exists() {
         serde_json::from_slice::<Store>(&std::fs::read(&path).map_err(|e| e.to_string())?)
@@ -44,6 +60,17 @@ fn init(ctx: &Ctx) -> Result<(), String> {
         w.validate()?;
     }
     *state() = Some(store);
+    LOAD_FAILED.store(false, Ordering::Relaxed);
+    Ok(())
+}
+fn reload(ctx: &Ctx) -> Result<(), String> {
+    let old = state().clone();
+    *state() = None;
+    if let Err(e) = init(ctx) {
+        LOAD_FAILED.store(old.is_none(), Ordering::Relaxed);
+        *state() = old;
+        return Err(e);
+    }
     Ok(())
 }
 fn save(ctx: &Ctx) -> Result<(), String> {
@@ -69,7 +96,19 @@ fn subject(ctx: &Ctx, uuid: u128, name: &str, dim: &str) -> Subject {
     let op_bypass = config["op-permissions"].as_bool().unwrap_or(true)
         && p.as_ref().is_some_and(|p| p.permission >= 2);
     let perms = hplug::read_permissions(ctx.host);
+    let world_name = match dim {
+        "minecraft:overworld" => "world",
+        "minecraft:the_nether" => "world_nether",
+        "minecraft:the_end" => "world_the_end",
+        _ => dim.strip_prefix("worlds:").unwrap_or(dim),
+    };
     let bypass = op_bypass
+        || hplug::permission_matches(
+            &perms,
+            uuid,
+            name,
+            &format!("worldguard.region.bypass.{world_name}"),
+        )
         || hplug::permission_matches(
             &perms,
             uuid,
@@ -85,7 +124,26 @@ fn subject(ctx: &Ctx, uuid: u128, name: &str, dim: &str) -> Subject {
     }
 }
 fn current_world(ctx: &Ctx, dim: &str) -> World {
-    let _ = init(ctx);
+    if init(ctx).is_err() {
+        let mut w = World::default();
+        w.regions.insert(
+            "__global__".into(),
+            ProtectedRegion {
+                id: "__global__".into(),
+                shape: Region::Global,
+                priority: 0,
+                parent: None,
+                members: Domain::default(),
+                owners: Domain::default(),
+                flags: STATE_FLAGS
+                    .split_whitespace()
+                    .map(|n| (n.into(), json::json!("deny")))
+                    .collect(),
+            },
+        );
+        return w;
+    }
+    hplug_plugin_claims::spawn_members(ctx);
     let mut w = state()
         .as_ref()
         .and_then(|s| s.world(dim))
@@ -104,11 +162,19 @@ fn current_world(ctx: &Ctx, dim: &str) -> World {
                 parent: None,
                 members: Domain::default(),
                 owners: Domain::default(),
-                flags: BTreeMap::new(),
+                flags: BTreeMap::from([(
+                    "deny-message".into(),
+                    json::json!("Only members can build at spawn."),
+                )]),
             });
-        r.members.uuids = hplug_plugin_claims::spawn_members(ctx)
-            .into_iter()
-            .collect();
+        let shared = hplug_plugin_claims::spawn_members(ctx);
+        // claims mirrors owners for SpawnStone, without promoting them to members.
+        r.members.uuids.retain(|u| shared.contains(u));
+        for u in shared {
+            if !r.owners.uuids.contains(&u) {
+                r.members.uuids.insert(u);
+            }
+        }
     }
     w
 }
@@ -117,17 +183,15 @@ fn build_check(ctx: &Ctx, uuid: u128, name: &str, dim: &str, p: Pos, action: &st
         .get(&uuid)
         .map(|p| p.subject.clone())
         .unwrap_or_else(|| subject(ctx, uuid, name, dim));
-    state().as_ref().and_then(|s| s.world(dim)).is_none_or(|w| {
-        w.allowed(
-            p,
-            &s,
-            if action == "break" {
-                "block-break"
-            } else {
-                "block-place"
-            },
-        )
-    })
+    current_world(ctx, dim).allowed(
+        p,
+        &s,
+        if action == "break" {
+            "block-break"
+        } else {
+            "block-place"
+        },
+    )
 }
 fn denied(ctx: &mut Ctx, p: Pos, flag: &str) -> bool {
     let Some(player) = ctx.try_player().cloned() else {
@@ -149,6 +213,24 @@ fn perm(ctx: &Ctx, node: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("Missing permission: {node}"))
+    }
+}
+fn region_perm(
+    ctx: &Ctx,
+    world: &World,
+    region: &ProtectedRegion,
+    action: &str,
+) -> Result<(), String> {
+    let Some(p) = ctx.try_player() else {
+        return Ok(());
+    };
+    let subject = subject(ctx, p.uuid, &p.name, &p.dimension);
+    let (member, owner) = world.association(region, &subject);
+    let nodes = permission_nodes(action, &region.id, member, owner);
+    if nodes.iter().any(|node| ctx.has_perm(p.uuid, &p.name, node)) {
+        Ok(())
+    } else {
+        Err(format!("Missing permission: {}", nodes.join(" or ")))
     }
 }
 fn target(ctx: &Ctx, s: &str) -> Result<String, String> {
@@ -242,6 +324,38 @@ fn flag_value(name: &str, s: &str, ctx: &Ctx) -> Result<json::Value, String> {
     if !VALUE_FLAGS.split_whitespace().any(|n| n == name) {
         return Err(format!("Unknown flag: {name}"));
     }
+    if [
+        "heal-delay",
+        "heal-amount",
+        "feed-delay",
+        "feed-amount",
+        "feed-min-hunger",
+        "feed-max-hunger",
+    ]
+    .contains(&name)
+    {
+        let n = s
+            .parse::<i32>()
+            .map_err(|_| "Integer flag value required")?;
+        if name.ends_with("delay") && n < 0 {
+            return Err("Delay must be nonnegative".into());
+        }
+        return Ok(json::json!(n));
+    }
+    if ["heal-min-health", "heal-max-health"].contains(&name) {
+        let n = s.parse::<f64>().map_err(|_| "Numeric health required")?;
+        if !n.is_finite() {
+            return Err("Finite health required".into());
+        }
+        return Ok(json::json!(n));
+    }
+    if ["notify-enter", "notify-leave", "exit-override"].contains(&name) {
+        return match s.to_ascii_lowercase().as_str() {
+            "true" => Ok(json::json!(true)),
+            "false" => Ok(json::json!(false)),
+            _ => Err("Boolean flag value required".into()),
+        };
+    }
     if matches!(name, "teleport" | "spawn") && s == "here" {
         let p = ctx.try_player().ok_or("Player required for here")?;
         return Ok(
@@ -267,6 +381,8 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
         "def" => "define",
         "del" | "delete" | "rem" => "remove",
         "i" => "info",
+        "tp" => "teleport",
+        "priority" => "setpriority",
         "am" | "addmem" => "addmember",
         "rmm" | "removemem" | "remmember" => "removemember",
         s => s,
@@ -275,15 +391,16 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
         ctx.reply("/rg define|redefine|remove|list|info|select|flag|addmember|removemember|addowner|removeowner|setpriority|setparent|teleport|move|load|save|import [-w world]");
         return Ok(());
     }
-    perm(ctx, &format!("worldguard.region.{sub}"))?;
+    if matches!(sub, "define" | "list" | "load" | "save" | "import") {
+        perm(ctx, &format!("worldguard.region.{sub}"))?;
+    }
     if sub == "import" {
         let count = import(ctx)?;
         ctx.reply(format!("Imported {count} WorldGuard regions."));
         return Ok(());
     }
     if sub == "load" {
-        *state() = None;
-        init(ctx)?;
+        reload(ctx)?;
         sync_spawn(ctx, &dim)?;
         ctx.reply("Regions loaded.");
         return Ok(());
@@ -314,6 +431,9 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
         }
         if sub == "redefine" && !w.regions.contains_key(&id) {
             return Err(format!("Could not find a region by that ID: {id}"));
+        }
+        if sub == "redefine" {
+            region_perm(ctx, &w, w.regions.get(&id).unwrap(), "redefine")?;
         }
         let shape = if id == "__global__" {
             Region::Global
@@ -367,6 +487,12 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
         .get(&id)
         .cloned()
         .ok_or_else(|| format!("Could not find a region by that ID: {id}"))?;
+    region_perm(
+        ctx,
+        &w,
+        &r,
+        if sub == "flag" { "flag.regions" } else { sub },
+    )?;
     match sub {
         "info" => {
             ctx.reply(format!("Region '{id}' in {dim}: {:?}; priority {}; parent {:?}; owners {:?}; members {:?}; flags {}",r.shape,r.priority,r.parent,r.owners,r.members,json::to_string(&r.flags).unwrap()));
@@ -423,6 +549,9 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
             if parent.as_ref().is_some_and(|s| !w.regions.contains_key(s)) {
                 return Err("Parent region not found".into());
             }
+            if let Some(parent) = parent.as_ref().and_then(|id| w.regions.get(id)) {
+                region_perm(ctx, &w, parent, "setparent")?;
+            }
             r.parent = parent;
             let mut test = w.clone();
             test.regions.insert(id.clone(), r.clone());
@@ -432,9 +561,13 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
             if a.len() < 3 {
                 return Err("Player, UUID or g:group required".into());
             }
+            let targets = a
+                .iter()
+                .skip(2)
+                .map(|name| target(ctx, name).map(|who| (name, who)))
+                .collect::<Result<Vec<_>, _>>()?;
             let mut names = Vec::new();
-            for name in a.iter().skip(2) {
-                let who = target(ctx, name)?;
+            for (name, who) in targets {
                 let domain = if sub.ends_with("owner") {
                     &mut r.owners
                 } else {
@@ -447,13 +580,6 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
                     domain.remove(&who);
                     domain.remove(name);
                 }
-                if id == "spawn"
-                    && !who.starts_with("g:")
-                    && !sub.ends_with("owner")
-                    && let Some(u) = hplug::parse_uuid(&who)
-                {
-                    hplug_plugin_claims::set_spawn_member(ctx, u, add)?;
-                }
                 names.push(name.clone());
             }
             state()
@@ -463,6 +589,9 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
                 .regions
                 .insert(id.clone(), r);
             save(ctx)?;
+            if id == "spawn" {
+                sync_spawn(ctx, &dim)?;
+            }
             let add = sub.starts_with("add");
             ctx.reply(format!(
                 "{} player {} {} region '{id}'.",
@@ -502,6 +631,30 @@ pub fn command(ctx: &mut Ctx, args: &Args) -> Result<(), String> {
                     .insert(format!("{name}-group"), json::json!(normalized));
             }
             let value = values.join(" ");
+            if !STATE_FLAGS
+                .split_whitespace()
+                .chain(VALUE_FLAGS.split_whitespace())
+                .any(|flag| flag == name)
+            {
+                return Err(format!("Unknown flag: {name}"));
+            }
+            let normalized_value = if value.is_empty() || value == "none" {
+                "unset".into()
+            } else {
+                value
+                    .to_lowercase()
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(20)
+                    .collect::<String>()
+            };
+            region_perm(ctx, &w, &r, &format!("flag.flags.{name}"))?;
+            region_perm(
+                ctx,
+                &w,
+                &r,
+                &format!("flag.flags.{name}.{normalized_value}"),
+            )?;
             if value.is_empty() || value == "none" {
                 r.flags.remove(&name);
             } else {
@@ -569,6 +722,94 @@ fn cached_allowed(uuid: u128, dim: &str, p: Pos, flag: &str) -> bool {
         .and_then(|s| s.world(dim))
         .is_none_or(|w| w.allowed(p, &s, flag))
 }
+fn numeric(world: &World, at: Pos, subject: &Subject, flag: &str) -> Option<f64> {
+    world
+        .value(at, subject, flag)
+        .and_then(|v| {
+            v.as_f64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .filter(|n| n.is_finite())
+}
+fn vitals(
+    ctx: &mut Ctx,
+    p: &hplug::Player,
+    world: &World,
+    subject: &Subject,
+    previous: Option<&Cached>,
+) -> (Option<Instant>, Option<Instant>) {
+    let at = p.position.map(|v| v.floor() as i32);
+    let mut last_heal = previous.and_then(|p| p.last_heal);
+    let mut last_feed = previous.and_then(|p| p.last_feed);
+    if p.health <= 0.0 {
+        return (last_heal, last_feed);
+    }
+    let invincible = world
+        .value(at, subject, "invincible")
+        .is_some_and(|v| v.as_str() == Some("allow"));
+    for kind in ["heal", "feed"] {
+        let (Some(amount), Some(delay)) = (
+            numeric(world, at, subject, &format!("{kind}-amount")),
+            numeric(world, at, subject, &format!("{kind}-delay")),
+        ) else {
+            continue;
+        };
+        if amount == 0.0
+            || delay < 0.0
+            || amount < 0.0 && (invincible || ![0, 2].contains(&p.game_mode))
+        {
+            continue;
+        }
+        let last = if kind == "heal" {
+            &mut last_heal
+        } else {
+            &mut last_feed
+        };
+        if last.is_some_and(|t| t.elapsed().as_secs_f64() < delay) {
+            continue;
+        }
+        if kind == "heal" {
+            let maximum = ctx
+                .host
+                .attribute(p.uuid, "minecraft:max_health")
+                .map(|(_, v)| v)
+                .unwrap_or(20.0);
+            let min = numeric(world, at, subject, "heal-min-health")
+                .unwrap_or(0.0)
+                .clamp(0.0, maximum);
+            let max = numeric(world, at, subject, "heal-max-health")
+                .unwrap_or(maximum)
+                .clamp(0.0, maximum);
+            let next = vital_change(f64::from(p.health), amount, min, max, delay == 0.0);
+            if next != f64::from(p.health)
+                && ctx
+                    .host
+                    .set_player_status(p.uuid, Some(next as f32), None, None)
+            {
+                *last = Some(Instant::now());
+            }
+        } else if let Some((food, saturation, exhaustion)) = ctx.host.player_food(p.uuid) {
+            let min = numeric(world, at, subject, "feed-min-hunger")
+                .unwrap_or(0.0)
+                .clamp(0.0, 20.0);
+            let max = numeric(world, at, subject, "feed-max-hunger")
+                .unwrap_or(20.0)
+                .clamp(0.0, 20.0);
+            let next = vital_change(f64::from(food), amount, min, max, delay == 0.0) as i32;
+            if next != food
+                && ctx.host.set_player_status(
+                    p.uuid,
+                    None,
+                    Some((next, saturation.min(next as f32), exhaustion)),
+                    None,
+                )
+            {
+                *last = Some(Instant::now());
+            }
+        }
+    }
+    (last_heal, last_feed)
+}
 fn tick(ctx: &mut Ctx) {
     if let Err(e) = init(ctx) {
         ctx.log(e);
@@ -585,6 +826,7 @@ fn tick(ctx: &mut Ctx) {
             }
         }
     }
+    hplug_plugin_claims::spawn_members(ctx);
     if let Some((dim, _, _, _, _)) = hplug_plugin_claims::spawn_box() {
         let w = current_world(ctx, &dim);
         state().as_mut().unwrap().worlds.insert(dim, w);
@@ -605,7 +847,13 @@ fn tick(ctx: &mut Ctx) {
                 .collect();
             let to: Vec<_> = world.applicable(at).iter().map(|r| r.id.clone()).collect();
             if from != to || old.dimension != p.dimension {
-                if !world.allowed(at, &s, "entry") || !source.allowed(old_at, &s, "exit") {
+                let exit_override = world
+                    .value(at, &s, "exit-override")
+                    .is_some_and(|v| v.as_bool() == Some(true));
+                if !world.allowed(at, &s, "entry")
+                    || !exit_override && !source.allowed(old_at, &s, "exit")
+                {
+                    corrections().insert(p.uuid, (old.dimension.clone(), old.pos, Instant::now()));
                     ctx.teleport_to(&p.name, &old.dimension, old.pos, None);
                     ctx.tell(
                         p.uuid,
@@ -616,35 +864,97 @@ fn tick(ctx: &mut Ctx) {
                     );
                     continue;
                 }
-                for id in from.iter().filter(|id| !to.contains(id)) {
-                    if let Some(r) = source.regions.get(id)
-                        && let Some(message) = r.flags.get("farewell").and_then(json::Value::as_str)
+                for (flag, previous_world, previous_at, next_world, next_at) in [
+                    ("farewell", &source, old_at, &world, at),
+                    ("greeting", &world, at, &source, old_at),
+                    ("farewell-title", &source, old_at, &world, at),
+                    ("greeting-title", &world, at, &source, old_at),
+                ] {
+                    let message = previous_world
+                        .value(previous_at, &s, flag)
+                        .and_then(|v| v.as_str().map(str::to_owned));
+                    let other = next_world
+                        .value(next_at, &s, flag)
+                        .and_then(|v| v.as_str().map(str::to_owned));
+                    if let Some(message) = message
+                        && Some(&message) != other.as_ref()
                     {
-                        ctx.tell(p.uuid, message.replace("%name%", &p.name));
+                        let text = message
+                            .replace("%name%", &p.name)
+                            .replace("%world%", &p.dimension);
+                        if flag.ends_with("-title") {
+                            let (title, subtitle) = text.split_once('\n').unwrap_or((&text, ""));
+                            ctx.host.title(
+                                p.uuid,
+                                &hplug::Message::literal(title),
+                                &hplug::Message::literal(subtitle),
+                                10,
+                                70,
+                                20,
+                            );
+                        } else {
+                            ctx.tell(p.uuid, text);
+                        }
                     }
                 }
-                for id in to.iter().filter(|id| !from.contains(id)) {
-                    if let Some(r) = world.regions.get(id)
-                        && let Some(message) = r.flags.get("greeting").and_then(json::Value::as_str)
+                for (flag, w, position, verb) in [
+                    ("notify-enter", &world, at, "entered"),
+                    ("notify-leave", &source, old_at, "left"),
+                ] {
+                    if w.value(position, &s, flag)
+                        .is_some_and(|v| v.as_bool() == Some(true))
                     {
-                        ctx.tell(p.uuid, message.replace("%name%", &p.name));
+                        for viewer in &all {
+                            if ctx.has_perm(viewer.uuid, &viewer.name, "worldguard.notify") {
+                                ctx.tell(
+                                    viewer.uuid,
+                                    format!(
+                                        "{} {verb} region(s): {}",
+                                        p.name,
+                                        if flag == "notify-enter" {
+                                            to.join(", ")
+                                        } else {
+                                            from.join(", ")
+                                        }
+                                    ),
+                                );
+                            }
+                        }
                     }
-                }
-                if let Some(mode) = world
-                    .value(at, &s, "game-mode")
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    && ["survival", "creative", "adventure", "spectator"].contains(&mode.as_str())
-                {
-                    ctx.console(format!("gamemode {mode} {}", p.name));
                 }
             }
         }
+        let mut original_mode = previous.as_ref().and_then(|p| p.original_mode);
+        let mode = world
+            .value(at, &s, "game-mode")
+            .and_then(|v| v.as_str().map(str::to_owned));
+        if let Some(mode) = mode
+            && let Some(index) = ["survival", "creative", "adventure", "spectator"]
+                .iter()
+                .position(|m| *m == mode)
+        {
+            if original_mode.is_none() {
+                original_mode = Some(p.game_mode);
+            }
+            if p.game_mode != index as i32 {
+                ctx.console(format!("gamemode {mode} {}", p.name));
+            }
+        } else if let Some(mode) = original_mode.take()
+            && let Some(mode) =
+                ["survival", "creative", "adventure", "spectator"].get(mode as usize)
+        {
+            ctx.console(format!("gamemode {mode} {}", p.name));
+        }
+        let (last_heal, last_feed) = vitals(ctx, p, &world, &s, previous.as_ref());
         players().insert(
             p.uuid,
             Cached {
                 subject: s,
                 dimension: p.dimension.clone(),
                 pos: p.position,
+                last_heal,
+                last_feed,
+                original_mode,
             },
         );
     }
@@ -663,8 +973,7 @@ pub fn plugin() -> Plugin {
                 }
                 "reload" => {
                     perm(ctx, "worldguard.reload")?;
-                    *state() = None;
-                    init(ctx)?;
+                    reload(ctx)?;
                     ctx.reply("WorldGuard reloaded.");
                 }
                 _ => return Err("/wg reload|version".into()),
@@ -672,6 +981,9 @@ pub fn plugin() -> Plugin {
             Ok(())
         })
         .on_region_rule(|r| {
+            if LOAD_FAILED.load(Ordering::Relaxed) {
+                return true;
+            }
             let s = r
                 .player
                 .and_then(|u| players().get(&u).map(|p| p.subject.clone()))
@@ -679,7 +991,25 @@ pub fn plugin() -> Plugin {
             state()
                 .as_ref()
                 .and_then(|s| s.world(r.dimension))
-                .is_some_and(|w| !w.allowed(r.pos, &s, r.flag))
+                .is_some_and(|w| {
+                    if r.flag == "deny-spawn" && !s.bypass {
+                        let value = w.value(r.pos, &s, "deny-spawn");
+                        let matches = |v: &json::Value| {
+                            v.as_str().is_some_and(|n| {
+                                n.trim_start_matches("minecraft:")
+                                    .eq_ignore_ascii_case(r.detail.trim_start_matches("minecraft:"))
+                            })
+                        };
+                        return value.as_ref().is_some_and(|v| {
+                            if let Some(a) = v.as_array() {
+                                a.iter().any(matches)
+                            } else {
+                                matches(v)
+                            }
+                        });
+                    }
+                    !w.allowed(r.pos, &s, r.flag)
+                })
         })
         .every(1, tick)
         .on_block_break(|ctx, p| denied(ctx, p, "block-break"))
@@ -829,6 +1159,21 @@ pub fn plugin() -> Plugin {
                         .is_some_and(|v| v.as_str() == Some("deny"))
         })
         .on_teleport(|ctx, t| {
+            let correction = {
+                let mut q = corrections();
+                q.retain(|_, (_, _, time)| time.elapsed().as_secs() < 5);
+                if q.get(&t.player).is_some_and(|(dim, pos, _)| {
+                    dim == t.to_dimension && (0..3).all(|i| (pos[i] - t.to[i]).abs() < 0.002)
+                }) {
+                    q.remove(&t.player);
+                    true
+                } else {
+                    false
+                }
+            };
+            if correction {
+                return false;
+            }
             let s = players()
                 .get(&t.player)
                 .map(|p| p.subject.clone())
@@ -836,16 +1181,36 @@ pub fn plugin() -> Plugin {
             let from = t.from.map(|v| v.floor() as i32);
             let to = t.to.map(|v| v.floor() as i32);
             let state = state();
-            let leave = state
-                .as_ref()
-                .and_then(|s| s.world(t.from_dimension))
-                .is_none_or(|w| {
+            let source = state.as_ref().and_then(|s| s.world(t.from_dimension));
+            let target = state.as_ref().and_then(|s| s.world(t.to_dimension));
+            let from_regions = source
+                .map(|w| {
+                    w.applicable(from)
+                        .into_iter()
+                        .map(|r| r.id.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let to_regions = target
+                .map(|w| {
+                    w.applicable(to)
+                        .into_iter()
+                        .map(|r| r.id.clone())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if t.from_dimension == t.to_dimension && from_regions == to_regions {
+                return false;
+            }
+            let exit_override = target.is_some_and(|w| {
+                w.value(to, &s, "exit-override")
+                    .is_some_and(|v| v.as_bool() == Some(true))
+            });
+            let leave = exit_override
+                || source.is_none_or(|w| {
                     w.allowed(from, &s, "exit-via-teleport") && w.allowed(from, &s, "exit")
                 });
-            let enter = state
-                .as_ref()
-                .and_then(|s| s.world(t.to_dimension))
-                .is_none_or(|w| w.allowed(to, &s, "entry"));
+            let enter = target.is_none_or(|w| w.allowed(to, &s, "entry"));
             if !leave || !enter {
                 ctx.tell(t.player, "You cannot teleport across this region boundary.");
                 true

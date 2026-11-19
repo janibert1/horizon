@@ -89,6 +89,42 @@ impl Store {
         self.worlds.entry(dimension.into()).or_default()
     }
 }
+/// The installed heal/feed handlers cap each change to the flag's bounds;
+/// a zero delay immediately selects the corresponding bound.
+pub fn vital_change(current: f64, amount: f64, min: f64, max: f64, immediate: bool) -> f64 {
+    if amount == 0.0 || min > max {
+        return current;
+    }
+    if amount > 0.0 {
+        if current >= max {
+            current
+        } else if immediate {
+            max
+        } else {
+            (current + amount).min(max)
+        }
+    } else if current <= min {
+        current
+    } else if immediate {
+        min
+    } else {
+        (current + amount).max(min)
+    }
+}
+/// Permission patterns used by the installed WorldGuard RegionPermissionModel.
+/// Owners may also use the member permission; outsiders use the unqualified node.
+pub fn permission_nodes(action: &str, id: &str, member: bool, owner: bool) -> Vec<String> {
+    if owner {
+        vec![
+            format!("worldguard.region.{action}.own.{id}"),
+            format!("worldguard.region.{action}.member.{id}"),
+        ]
+    } else if member {
+        vec![format!("worldguard.region.{action}.member.{id}")]
+    } else {
+        vec![format!("worldguard.region.{action}.{id}")]
+    }
+}
 impl World {
     pub fn validate(&self) -> Result<(), String> {
         for (id, r) in &self.regions {
@@ -178,7 +214,31 @@ impl World {
             .values()
             .filter(|r| r.shape.contains(p))
             .collect();
-        v.sort_by(|a, b| b.priority.cmp(&a.priority).then(a.id.cmp(&b.id)));
+        let ancestor = |a: &ProtectedRegion, b: &ProtectedRegion| {
+            let mut cur = b.parent.as_deref();
+            let mut seen = BTreeSet::new();
+            while let Some(id) = cur {
+                if id == a.id {
+                    return true;
+                }
+                if !seen.insert(id) {
+                    break;
+                }
+                cur = self.regions.get(id).and_then(|r| r.parent.as_deref());
+            }
+            false
+        };
+        v.sort_by(|a, b| {
+            b.priority.cmp(&a.priority).then_with(|| {
+                if ancestor(a, b) {
+                    std::cmp::Ordering::Greater
+                } else if ancestor(b, a) {
+                    std::cmp::Ordering::Less
+                } else {
+                    a.id.cmp(&b.id)
+                }
+            })
+        });
         v
     }
     /// Explicit values: child value before parent; highest defined priority; deny wins a state tie.
@@ -187,6 +247,7 @@ impl World {
         let applicable = self.applicable(p);
         let mut priority = None;
         let mut found = None;
+        let mut parents = BTreeSet::new();
         for r in applicable
             .iter()
             .copied()
@@ -194,6 +255,9 @@ impl World {
         {
             if priority.is_some_and(|n| r.priority < n) {
                 break;
+            }
+            if parents.contains(&r.id) {
+                continue;
             }
             if let Some((v, source)) = self.inherited(r, flag)
                 && self.group_applies(r, source, flag, s)
@@ -204,11 +268,27 @@ impl World {
                 }
                 found.get_or_insert_with(|| v.clone());
             }
+            let mut cur = r.parent.as_deref();
+            while let Some(id) = cur {
+                if !parents.insert(id.to_owned()) {
+                    break;
+                }
+                cur = self.regions.get(id).and_then(|r| r.parent.as_deref());
+            }
+            if flag == "build"
+                && !self.inherited(r, "passthrough").is_some_and(|(v, source)| {
+                    v.as_str() == Some("allow") && self.group_applies(r, source, "passthrough", s)
+                })
+            {
+                priority = Some(r.priority);
+            }
         }
         if found.is_none()
+            && priority.is_none()
             && let Some(r) = self.regions.get("__global__")
             && let Some((v, source)) = self.inherited(r, flag)
             && self.group_applies(r, source, flag, s)
+            && !(flag == "build" && v.as_str() == Some("allow"))
         {
             found = Some(v.clone());
         }
@@ -237,24 +317,50 @@ impl World {
         if flag != "build" {
             return true;
         }
-        let local: Vec<_> = self
+        let mut parents = BTreeSet::new();
+        let mut top = None;
+        for r in self
             .applicable(p)
             .into_iter()
-            .filter(|r| {
-                !matches!(r.shape, Region::Global)
-                    && !self
-                        .inherited(r, "passthrough")
-                        .is_some_and(|(v, _)| v.as_str() == Some("allow"))
-            })
-            .collect();
-        let Some(top) = local.first().map(|r| r.priority) else {
-            return true;
-        };
-        local
-            .into_iter()
-            .filter(|r| r.priority == top)
-            .all(|r| self.association(r, s).0)
+            .filter(|r| !matches!(r.shape, Region::Global))
+        {
+            if top.is_some_and(|priority| r.priority < priority) {
+                break;
+            }
+            if parents.contains(&r.id)
+                || self.inherited(r, "passthrough").is_some_and(|(v, source)| {
+                    v.as_str() == Some("allow") && self.group_applies(r, source, "passthrough", s)
+                })
+            {
+                continue;
+            }
+            top = Some(r.priority);
+            if !self.association(r, s).0 {
+                return false;
+            }
+            let mut cur = r.parent.as_deref();
+            while let Some(id) = cur {
+                if !parents.insert(id.to_owned()) {
+                    break;
+                }
+                cur = self.regions.get(id).and_then(|r| r.parent.as_deref());
+            }
+        }
+        if top.is_none()
+            && let Some(global) = self.regions.get("__global__")
+        {
+            let domains = [&global.members, &global.owners];
+            let has_members = domains
+                .iter()
+                .any(|d| !d.uuids.is_empty() || !d.players.is_empty() || !d.groups.is_empty());
+            let pass = global.flags.get("passthrough").and_then(Value::as_str);
+            if pass == Some("deny") || has_members && pass != Some("allow") {
+                return self.association(global, s).0;
+            }
+        }
+        true
     }
+
     pub fn denied_message(&self, p: Pos, s: &Subject) -> String {
         self.value(p, s, "deny-message")
             .and_then(|v| v.as_str().map(str::to_owned))
@@ -465,5 +571,78 @@ mod migration_tests {
                 .contains_key("__global__")
         );
         assert!(s.worlds["worlds:contest"].regions.contains_key("plot9"));
+    }
+}
+
+#[cfg(test)]
+mod policy_oracle_tests {
+    use super::*;
+    fn region(id: &str, priority: i32) -> ProtectedRegion {
+        ProtectedRegion {
+            id: id.into(),
+            shape: Region::cuboid([0; 3], [10; 3]),
+            priority,
+            parent: None,
+            members: Domain::default(),
+            owners: Domain::default(),
+            flags: BTreeMap::new(),
+        }
+    }
+    /// Expected outcomes were obtained from the installed 7.0.19 jar using
+    /// RegionResultSet.testState(subject, Flags.BUILD), 2026-11-19.
+    #[test]
+    fn build_membership_priority_and_parent_match_installed_worldguard() {
+        let stranger = Subject {
+            name: "Visitor".into(),
+            ..Default::default()
+        };
+        let mut global = region("__global__", 0);
+        global.shape = Region::Global;
+        global
+            .flags
+            .insert("build".into(), Value::String("deny".into()));
+        let mut local = region("local", 0);
+        local.members.add("Visitor");
+        let mut w = World {
+            regions: BTreeMap::from([("__global__".into(), global), ("local".into(), local)]),
+        };
+        assert!(w.allowed([1; 3], &stranger, "build"));
+        w.regions.get_mut("local").unwrap().members = Domain::default();
+        assert!(!w.allowed([1; 3], &stranger, "build"));
+        w.regions
+            .get_mut("__global__")
+            .unwrap()
+            .flags
+            .insert("build".into(), Value::String("allow".into()));
+        assert!(!w.allowed([1; 3], &stranger, "build"));
+        assert!(w.allowed([50; 3], &stranger, "build"));
+        let mut low = region("low", 0);
+        low.flags
+            .insert("build".into(), Value::String("allow".into()));
+        let high = region("high", 10);
+        w.regions = BTreeMap::from([("low".into(), low), ("high".into(), high)]);
+        assert!(!w.allowed([1; 3], &stranger, "build"));
+        w.regions.get_mut("high").unwrap().members.add("Visitor");
+        assert!(w.allowed([1; 3], &stranger, "build"));
+        let parent = region("aparent", 0);
+        let mut child = region("zchild", 0);
+        child.parent = Some("aparent".into());
+        child.members.add("Visitor");
+        w.regions = BTreeMap::from([("aparent".into(), parent), ("zchild".into(), child)]);
+        assert!(w.allowed([1; 3], &stranger, "build"));
+    }
+    #[test]
+    fn scoped_permission_and_vital_bounds() {
+        assert_eq!(
+            permission_nodes("addmember", "spawn", true, true),
+            vec![
+                "worldguard.region.addmember.own.spawn",
+                "worldguard.region.addmember.member.spawn"
+            ]
+        );
+        assert_eq!(vital_change(17.0, 5.0, 0.0, 20.0, false), 20.0);
+        assert_eq!(vital_change(6.0, -9.0, 2.0, 20.0, false), 2.0);
+        assert_eq!(vital_change(6.0, 1.0, 0.0, 18.0, true), 18.0);
+        assert_eq!(vital_change(20.0, 1.0, 0.0, 18.0, false), 20.0);
     }
 }
