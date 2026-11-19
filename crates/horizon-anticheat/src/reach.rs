@@ -176,9 +176,15 @@ mod tests {
         // The margin and the slack forgive a little.
         let near = blow(0.0, 0.0, [-0.3, 0.0, 3.4], MAX);
         assert_eq!(judge(&near, &limits(3.0, 0.0)), None);
-        assert_eq!(judge(&blow(0.0, 0.0, far_min, far_max), &limits(3.0, 1.0)), None);
+        assert_eq!(
+            judge(&blow(0.0, 0.0, far_min, far_max), &limits(3.0, 1.0)),
+            None
+        );
         // A longer weapon (a spear) reaches farther.
-        assert_eq!(judge(&blow(0.0, 0.0, far_min, far_max), &limits(4.5, 0.0)), None);
+        assert_eq!(
+            judge(&blow(0.0, 0.0, far_min, far_max), &limits(4.5, 0.0)),
+            None
+        );
     }
 
     #[test]

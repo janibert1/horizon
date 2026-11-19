@@ -478,14 +478,16 @@ mod tests {
 
     #[test]
     fn bedrock_players_are_forgiven_only_the_checks_named() {
-        let text = "[anticheat]\nbedrock_prefix = \".\"\nbedrock_exempt = [\"combat\", \"timer\"]\n";
+        let text =
+            "[anticheat]\nbedrock_prefix = \".\"\nbedrock_exempt = [\"combat\", \"timer\"]\n";
         let c = Config::from_server_toml(text).unwrap();
         assert!(c.exempt(".Steve", Check::Combat));
         assert!(c.exempt(".Steve", Check::Timer));
         assert!(!c.exempt(".Steve", Check::Ground));
         assert!(!c.exempt("Steve", Check::Combat));
         // Nothing is exempt until a prefix is set.
-        let none = Config::from_server_toml("[anticheat]\nbedrock_exempt = [\"combat\"]\n").unwrap();
+        let none =
+            Config::from_server_toml("[anticheat]\nbedrock_exempt = [\"combat\"]\n").unwrap();
         assert!(!none.exempt(".Steve", Check::Combat));
     }
 

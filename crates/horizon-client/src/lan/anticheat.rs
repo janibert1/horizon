@@ -313,7 +313,11 @@ impl Hub {
         const OFF: f64 = 1.0E6;
         let limits = Limits {
             allowed,
-            reach_margin: if reach_on { ac.config.reach.margin } else { OFF },
+            reach_margin: if reach_on {
+                ac.config.reach.margin
+            } else {
+                OFF
+            },
             hitbox_margin: if hitbox_on {
                 ac.config.hitbox.margin
             } else {
@@ -659,10 +663,7 @@ impl Hub {
         // A foreign client the owner forgave this check for (`bedrock_prefix`): logged and told to
         // the mods, but it costs no level and nothing is done.
         if ac.config.exempt(&name, check) {
-            let line = format!(
-                "{name} failed {} (exempt): {detail}",
-                check.name()
-            );
+            let line = format!("{name} failed {} (exempt): {detail}", check.name());
             ac.write_log(&line);
             events.push(HostEvent::AnticheatFlag {
                 uuid,

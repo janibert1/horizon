@@ -8996,7 +8996,16 @@ impl Game<'_> {
         detail: &str,
         action: &str,
     ) {
-        mod_api::dispatch_anticheat_flag(self, mod_api::mods(), player, name, check, vl, detail, action);
+        mod_api::dispatch_anticheat_flag(
+            self,
+            mod_api::mods(),
+            player,
+            name,
+            check,
+            vl,
+            detail,
+            action,
+        );
     }
     /// A new mob of `kind` joined `dimension` at `pos`: `natural` when the
     /// world's spawning made it, false when something else did (a breed, a

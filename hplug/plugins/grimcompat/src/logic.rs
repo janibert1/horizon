@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 /// `messages.yml`'s prefix. `»` is the double arrow.
 pub const PREFIX: &str = "&bGrim &8\u{bb}";
-pub const ALERTS_FORMAT: &str = "%prefix% &f%player% &bfailed &f%check_name%%experimental% &f(x&c%vl%&f) &7%verbose%";
+pub const ALERTS_FORMAT: &str =
+    "%prefix% &f%player% &bfailed &f%check_name%%experimental% &f(x&c%vl%&f) &7%verbose%";
 
 /// A line of a group's `commands:`: `"<threshold>:<interval> <command>"`. It runs when the group's
 /// violations reach the threshold, then every `interval` more (0: once).
@@ -53,7 +54,9 @@ pub struct Group {
 impl Group {
     pub fn matches(&self, check: &str) -> bool {
         let check = check.to_lowercase();
-        self.checks.iter().any(|c| check.starts_with(&c.to_lowercase()))
+        self.checks
+            .iter()
+            .any(|c| check.starts_with(&c.to_lowercase()))
     }
 }
 
@@ -149,7 +152,11 @@ impl Default for Config {
                     "150:0 kick %player% Unexpected movement detected. Please reconnect.",
                 ],
             ),
-            group("Knockback", &["Knockback", "Explosion"], &["5:5 [alert]", "5:5 [log]"]),
+            group(
+                "Knockback",
+                &["Knockback", "Explosion"],
+                &["5:5 [alert]", "5:5 [log]"],
+            ),
             group("Post", &["Post"], &["20:20 [alert]", "20:20 [log]"]),
             group(
                 "BadPackets",
@@ -173,8 +180,16 @@ impl Default for Config {
             group(
                 "Misc",
                 &[
-                    "Vehicle", "Sprint", "MultiActions", "Place", "Baritone", "Break",
-                    "TransactionOrder", "Elytra", "Chat", "Exploit",
+                    "Vehicle",
+                    "Sprint",
+                    "MultiActions",
+                    "Place",
+                    "Baritone",
+                    "Break",
+                    "TransactionOrder",
+                    "Elytra",
+                    "Chat",
+                    "Exploit",
                 ],
                 &[
                     "10:5 [alert]",
@@ -183,8 +198,16 @@ impl Default for Config {
                 ],
             ),
             group("NoSlow", &["NoSlow"], &["10:5 [alert]", "10:5 [log]"]),
-            group("Combat", &["Interact", "Aim"], &["20:40 [alert]", "20:40 [log]"]),
-            group("Autoclicker", &["Autoclicker"], &["20:40 [alert]", "20:40 [log]"]),
+            group(
+                "Combat",
+                &["Interact", "Aim"],
+                &["20:40 [alert]", "20:40 [log]"],
+            ),
+            group(
+                "Autoclicker",
+                &["Autoclicker"],
+                &["20:40 [alert]", "20:40 [log]"],
+            ),
         ];
         let check_names = [
             ("timer", "Timer"),
@@ -213,10 +236,17 @@ impl Default for Config {
             check_names,
             bedrock: Bedrock {
                 prefix: ".".to_owned(),
-                exempt: ["Timer", "MultiActions", "Hitboxes", "Autoclicker", "AimGcd", "PlaceRate"]
-                    .iter()
-                    .map(|s| (*s).to_owned())
-                    .collect(),
+                exempt: [
+                    "Timer",
+                    "MultiActions",
+                    "Hitboxes",
+                    "Autoclicker",
+                    "AimGcd",
+                    "PlaceRate",
+                ]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
                 tag_alerts: true,
             },
         }
@@ -224,7 +254,12 @@ impl Default for Config {
 }
 
 fn strings(v: &Value) -> Option<Vec<String>> {
-    Some(v.as_array()?.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect())
+    Some(
+        v.as_array()?
+            .iter()
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect(),
+    )
 }
 
 impl Config {
@@ -279,10 +314,18 @@ impl Config {
                 })
                 .collect();
         }
-        if let Some(b) = store.get("alerts").and_then(|a| a.get("print-to-console")).and_then(Value::as_bool) {
+        if let Some(b) = store
+            .get("alerts")
+            .and_then(|a| a.get("print-to-console"))
+            .and_then(Value::as_bool)
+        {
             c.print_alerts_to_console = b;
         }
-        if let Some(b) = store.get("verbose").and_then(|a| a.get("print-to-console")).and_then(Value::as_bool) {
+        if let Some(b) = store
+            .get("verbose")
+            .and_then(|a| a.get("print-to-console"))
+            .and_then(Value::as_bool)
+        {
             c.print_verbose_to_console = b;
         }
         if let Some(b) = store.get("execute-punishments").and_then(Value::as_bool) {
@@ -369,7 +412,12 @@ pub fn plain(s: &str) -> String {
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
         if c == '\u{a7}' || c == '&' {
-            if c == '&' && !chars.clone().next().is_some_and(|n| n.is_ascii_hexdigit() || "klmnor".contains(n)) {
+            if c == '&'
+                && !chars
+                    .clone()
+                    .next()
+                    .is_some_and(|n| n.is_ascii_hexdigit() || "klmnor".contains(n))
+            {
                 out.push(c);
                 continue;
             }
@@ -397,8 +445,14 @@ pub struct Violations {
 impl Violations {
     /// Record a flag of `check` at `now` and forget what no group's window holds any more.
     pub fn add(&mut self, check: &str, now: u64, groups: &[Group]) {
-        let longest = groups.iter().map(|g| g.remove_after_secs).max().unwrap_or(300) * 1000;
-        self.flags.retain(|f| now.saturating_sub(f.at_ms) <= longest);
+        let longest = groups
+            .iter()
+            .map(|g| g.remove_after_secs)
+            .max()
+            .unwrap_or(300)
+            * 1000;
+        self.flags
+            .retain(|f| now.saturating_sub(f.at_ms) <= longest);
         self.flags.push(Flag {
             check: check.to_owned(),
             at_ms: now,
@@ -417,7 +471,10 @@ impl Violations {
     pub fn of_group(&self, group: &Group, now: u64) -> u32 {
         self.flags
             .iter()
-            .filter(|f| group.matches(&f.check) && now.saturating_sub(f.at_ms) <= group.remove_after_secs * 1000)
+            .filter(|f| {
+                group.matches(&f.check)
+                    && now.saturating_sub(f.at_ms) <= group.remove_after_secs * 1000
+            })
             .count() as u32
     }
 }
@@ -478,11 +535,22 @@ pub fn timestamp(ms: u64) -> String {
 
 /// The log file's line for an alert: `[time] Name failed Check (xN) verbose`, no colours.
 pub fn log_line(now: u64, player: &str, check: &str, vl: u32, verbose: &str) -> String {
-    format!("[{}] {player} failed {check} (x{vl}) {verbose}", timestamp(now))
+    format!(
+        "[{}] {player} failed {check} (x{vl}) {verbose}",
+        timestamp(now)
+    )
 }
 
 /// The history file's lines are one JSON object each.
-pub fn history_flag(now: u64, uuid: u128, name: &str, session: u64, check: &str, vl: u32, verbose: &str) -> String {
+pub fn history_flag(
+    now: u64,
+    uuid: u128,
+    name: &str,
+    session: u64,
+    check: &str,
+    vl: u32,
+    verbose: &str,
+) -> String {
     json::json!({"e": "flag", "t": now, "u": format!("{uuid:032x}"), "n": name, "s": session, "c": check, "vl": vl, "v": verbose}).to_string()
 }
 
@@ -501,11 +569,16 @@ pub fn sessions(text: &str, uuid: u128) -> Vec<SessionSummary> {
     let key = format!("{uuid:032x}");
     let mut by_id: BTreeMap<u64, SessionSummary> = BTreeMap::new();
     for line in text.lines() {
-        let Ok(v) = json::from_str::<Value>(line) else { continue };
+        let Ok(v) = json::from_str::<Value>(line) else {
+            continue;
+        };
         if v.get("u").and_then(Value::as_str) != Some(&key) {
             continue;
         }
-        let (Some(s), Some(t)) = (v.get("s").and_then(Value::as_u64), v.get("t").and_then(Value::as_u64)) else {
+        let (Some(s), Some(t)) = (
+            v.get("s").and_then(Value::as_u64),
+            v.get("t").and_then(Value::as_u64),
+        ) else {
             continue;
         };
         let entry = by_id.entry(s).or_insert(SessionSummary {
@@ -539,13 +612,24 @@ mod tests {
     #[test]
     fn rules_fire_at_the_threshold_then_every_interval() {
         let r = Rule::parse("50:20 [alert]").unwrap();
-        assert_eq!((r.threshold, r.interval, r.command.as_str()), (50, 20, "[alert]"));
+        assert_eq!(
+            (r.threshold, r.interval, r.command.as_str()),
+            (50, 20, "[alert]")
+        );
         let fired: Vec<u32> = (0..=100).filter(|&n| r.fires(n)).collect();
         // The prod log shows Simulation alerts at x50, x70 and x90.
         assert_eq!(fired, vec![50, 70, 90]);
-        let once = Rule::parse("150:0 kick %player% Unexpected movement detected. Please reconnect.").unwrap();
-        assert_eq!((0..=400).filter(|&n| once.fires(n)).collect::<Vec<_>>(), vec![150]);
-        assert_eq!(once.command, "kick %player% Unexpected movement detected. Please reconnect.");
+        let once =
+            Rule::parse("150:0 kick %player% Unexpected movement detected. Please reconnect.")
+                .unwrap();
+        assert_eq!(
+            (0..=400).filter(|&n| once.fires(n)).collect::<Vec<_>>(),
+            vec![150]
+        );
+        assert_eq!(
+            once.command,
+            "kick %player% Unexpected movement detected. Please reconnect."
+        );
         assert!((0..20).all(|n| !Rule::parse("1:1 [alert]").unwrap().fires(n) || n >= 1));
         assert!(Rule::parse("bogus").is_none() && Rule::parse("x:1 y").is_none());
     }
@@ -557,9 +641,22 @@ mod tests {
         let sim = group_of(&c.groups, "Simulation").unwrap();
         assert_eq!(sim.name, "Simulation");
         assert_eq!(sim.remove_after_secs, 300);
-        assert_eq!(group_of(&c.groups, "GroundSpoof").unwrap().name, "Simulation");
-        assert_eq!(group_of(&c.groups, "BadPacketsN").unwrap().name, "BadPackets");
-        assert_eq!(group_of(&c.groups, "Reach").unwrap().rules[0], Rule { threshold: 1, interval: 1, command: "[alert]".into() });
+        assert_eq!(
+            group_of(&c.groups, "GroundSpoof").unwrap().name,
+            "Simulation"
+        );
+        assert_eq!(
+            group_of(&c.groups, "BadPacketsN").unwrap().name,
+            "BadPackets"
+        );
+        assert_eq!(
+            group_of(&c.groups, "Reach").unwrap().rules[0],
+            Rule {
+                threshold: 1,
+                interval: 1,
+                command: "[alert]".into()
+            }
+        );
         assert_eq!(group_of(&c.groups, "AimModulo360").unwrap().name, "Combat");
         assert_eq!(group_of(&c.groups, "MultiActionsC").unwrap().name, "Misc");
         assert!(group_of(&c.groups, "FastBreak").is_none());
@@ -569,10 +666,25 @@ mod tests {
     #[test]
     fn alert_lines_look_like_grims() {
         let c = Config::default();
-        let line = c.render(&c.alerts_format, &[("player", "Steve"), ("check_name", "Simulation"), ("experimental", ""), ("vl", "50"), ("verbose", ".018745 /gl 59")]);
-        assert_eq!(plain(&line), "Grim \u{bb} Steve failed Simulation (x50) .018745 /gl 59");
+        let line = c.render(
+            &c.alerts_format,
+            &[
+                ("player", "Steve"),
+                ("check_name", "Simulation"),
+                ("experimental", ""),
+                ("vl", "50"),
+                ("verbose", ".018745 /gl 59"),
+            ],
+        );
+        assert_eq!(
+            plain(&line),
+            "Grim \u{bb} Steve failed Simulation (x50) .018745 /gl 59"
+        );
         assert!(line.starts_with("\u{a7}bGrim \u{a7}8\u{bb} \u{a7}fSteve \u{a7}bfailed"));
-        assert_eq!(c.say("alerts-enabled", &[]), "\u{a7}bGrim \u{a7}8\u{bb} \u{a7}fAlerts enabled");
+        assert_eq!(
+            c.say("alerts-enabled", &[]),
+            "\u{a7}bGrim \u{a7}8\u{bb} \u{a7}fAlerts enabled"
+        );
     }
 
     #[test]
@@ -628,7 +740,10 @@ mod tests {
     #[test]
     fn colour_codes_and_dates() {
         assert_eq!(color("&aHi &&x &zz"), "\u{a7}aHi &x &zz");
-        assert_eq!(plain("\u{a7}bGrim \u{a7}8\u{bb} &fok & done"), "Grim \u{bb} ok & done");
+        assert_eq!(
+            plain("\u{a7}bGrim \u{a7}8\u{bb} &fok & done"),
+            "Grim \u{bb} ok & done"
+        );
         // 2026-11-19 14:33:33 UTC.
         assert_eq!(timestamp(1_795_098_813_000), "2026-11-19 14:33:33");
         assert_eq!(timestamp(0), "1970-01-01 00:00:00");
@@ -636,7 +751,10 @@ mod tests {
         assert_eq!(duration(59_000), "59s");
         assert_eq!(time_ago(7_300_000), "2 hours");
         assert_eq!(time_ago(1000), "1 second");
-        assert_eq!(log_line(0, "Steve", "Reach", 3, "x"), "[1970-01-01 00:00:00] Steve failed Reach (x3) x");
+        assert_eq!(
+            log_line(0, "Steve", "Reach", 3, "x"),
+            "[1970-01-01 00:00:00] Steve failed Reach (x3) x"
+        );
     }
 
     #[test]
@@ -656,7 +774,10 @@ mod tests {
         let s = sessions(&text, uuid);
         assert_eq!(s.len(), 2);
         assert_eq!((s[0].id, s[0].flags.len(), s[0].ended), (9000, 0, None));
-        assert_eq!((s[1].id, s[1].flags.len(), s[1].ended, s[1].protocol), (1000, 2, Some(2000), 777));
+        assert_eq!(
+            (s[1].id, s[1].flags.len(), s[1].ended, s[1].protocol),
+            (1000, 2, Some(2000), 777)
+        );
         assert_eq!(s[1].flags[1].1, "Reach");
     }
 }

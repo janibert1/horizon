@@ -118,7 +118,11 @@ fn append(path: &std::path::Path, lines: &[String]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let mut text = lines.join("\n");
         text.push('\n');
         let _ = f.write_all(text.as_bytes());
@@ -205,13 +209,7 @@ fn flagged(ctx: &mut Ctx, f: &AnticheatFlag) {
     };
     // Every flag goes to the history, as GrimAC's database holds them all.
     state().history.push(logic::history_flag(
-        now,
-        f.player,
-        f.name,
-        session,
-        &display,
-        check_vl,
-        &verbose,
+        now, f.player, f.name, session, &display, check_vl, &verbose,
     ));
     let vl = check_vl.to_string();
     let line = cfg.render(
@@ -346,7 +344,15 @@ fn grim(ctx: &mut Ctx, sub: Option<&str>, rest: &str) -> Result<(), String> {
             } else {
                 "unknown (Horizon native: no brand)"
             };
-            let subs = [("player", target.name.as_str()), ("ping", &ping), ("version", &version), ("brand", brand), ("h_sensitivity", "n/a"), ("v_sensitivity", "n/a"), ("fast_math", "n/a")];
+            let subs = [
+                ("player", target.name.as_str()),
+                ("ping", &ping),
+                ("version", &version),
+                ("brand", brand),
+                ("h_sensitivity", "n/a"),
+                ("v_sensitivity", "n/a"),
+                ("fast_math", "n/a"),
+            ];
             for line in [
                 "&7======================",
                 "%prefix% &bProfile for &f%player%",
@@ -489,13 +495,23 @@ fn history(ctx: &mut Ctx, cfg: &Config, words: &[&str]) {
             ("server_name".into(), SERVER_NAME.into()),
             ("client_version".into(), protocol_name(s.protocol as i32)),
             ("client_brand".into(), "unknown".into()),
-            ("duration".into(), logic::duration(end.saturating_sub(s.started))),
-            ("timeago".into(), logic::time_ago(now.saturating_sub(s.started))),
+            (
+                "duration".into(),
+                logic::duration(end.saturating_sub(s.started)),
+            ),
+            (
+                "timeago".into(),
+                logic::time_ago(now.saturating_sub(s.started)),
+            ),
             ("violations".into(), s.flags.len().to_string()),
             ("unique_checks".into(), unique.len().to_string()),
             (
                 "crashed_marker".into(),
-                if crashed { cfg.render(&cfg.message("grim-history-crashed-marker"), &[]) } else { String::new() },
+                if crashed {
+                    cfg.render(&cfg.message("grim-history-crashed-marker"), &[])
+                } else {
+                    String::new()
+                },
             ),
         ]
     };
@@ -505,11 +521,20 @@ fn history(ctx: &mut Ctx, cfg: &Config, words: &[&str]) {
             return ctx.reply("§cUsage: /grim history <player> session <n>");
         };
         let Some(s) = n.checked_sub(1).and_then(|i| sessions.get(i)) else {
-            return ctx.reply(cfg.say("grim-history-session-not-found", &[("player", &name), ("ordinal", &n.to_string())]));
+            return ctx.reply(cfg.say(
+                "grim-history-session-not-found",
+                &[("player", &name), ("ordinal", &n.to_string())],
+            ));
         };
         let subs = summary(s, n);
-        let sub_refs: Vec<(&str, &str)> = subs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        for key in ["grim-history-detail-header", "grim-history-detail-meta1", "grim-history-detail-meta2", "grim-history-detail-violations-header"] {
+        let sub_refs: Vec<(&str, &str)> =
+            subs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        for key in [
+            "grim-history-detail-header",
+            "grim-history-detail-meta1",
+            "grim-history-detail-meta2",
+            "grim-history-detail-violations-header",
+        ] {
             ctx.reply(cfg.say(key, &sub_refs));
         }
         if s.flags.is_empty() {
@@ -520,7 +545,12 @@ fn history(ctx: &mut Ctx, cfg: &Config, words: &[&str]) {
             let vl = vl.to_string();
             ctx.reply(cfg.say(
                 "grim-history-detail-entry",
-                &[("check", check), ("offset", &offset), ("vl", &vl), ("verbose", verbose)],
+                &[
+                    ("check", check),
+                    ("offset", &offset),
+                    ("vl", &vl),
+                    ("verbose", verbose),
+                ],
             ));
         }
         return;
@@ -532,10 +562,19 @@ fn history(ctx: &mut Ctx, cfg: &Config, words: &[&str]) {
         .unwrap_or(1)
         .clamp(1, pages);
     let (p, m) = (page.to_string(), pages.to_string());
-    ctx.reply(cfg.say("grim-history-header", &[("player", &name), ("page", &p), ("maxPages", &m)]));
-    for (i, s) in sessions.iter().enumerate().skip((page - 1) * PAGE).take(PAGE) {
+    ctx.reply(cfg.say(
+        "grim-history-header",
+        &[("player", &name), ("page", &p), ("maxPages", &m)],
+    ));
+    for (i, s) in sessions
+        .iter()
+        .enumerate()
+        .skip((page - 1) * PAGE)
+        .take(PAGE)
+    {
         let subs = refs(&summary(s, i + 1));
-        let sub_refs: Vec<(&str, &str)> = subs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let sub_refs: Vec<(&str, &str)> =
+            subs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         ctx.reply(cfg.say("grim-history-session", &sub_refs));
     }
 }
@@ -615,9 +654,10 @@ mod tests {
     #[test]
     fn the_help_has_the_prod_commands() {
         let help = HELP.join("\n");
-        for sub in ["alerts", "brands", "profile", "reload", "spectate", "verbose", "history"] {
+        for sub in [
+            "alerts", "brands", "profile", "reload", "spectate", "verbose", "history",
+        ] {
             assert!(help.contains(&format!("/grim {sub}")), "{sub}");
         }
     }
-
 }
