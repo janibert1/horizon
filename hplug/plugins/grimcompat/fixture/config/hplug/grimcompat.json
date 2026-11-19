@@ -1,0 +1,14 @@
+{
+  "punishments": {
+    "BadPackets": {
+      "remove-violations-after": 300,
+      "checks": ["BadPackets"],
+      "commands": ["1:1 [alert]", "1:1 [log]", "3:0 kick %player% Connection error. Please reconnect."]
+    },
+    "Misc": {
+      "remove-violations-after": 300,
+      "checks": ["Place"],
+      "commands": ["1:1 [alert]", "1:1 [log]"]
+    }
+  }
+}

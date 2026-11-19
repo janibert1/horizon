@@ -1,0 +1,4 @@
+# client: Steve
+# the same rotation from a Java-named player is counted (control for test2)
+rot 0 120
+wait 1

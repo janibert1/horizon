@@ -1,0 +1,5 @@
+# grimcompat replaces the native chat alerts; Bedrock (".") players are forgiven badpackets by the engine itself
+[anticheat]
+alerts = false
+bedrock_prefix = "."
+bedrock_exempt = ["badpackets"]

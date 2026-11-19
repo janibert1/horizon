@@ -1,0 +1,6 @@
+# client: .Alex
+# a Bedrock-prefixed player sends the same bad pitch: the engine forgives it (bedrock_exempt), nothing is counted
+rot 0 120
+wait 1
+rot 0 120
+wait 1

@@ -717,6 +717,65 @@ fn main() {
                 )
                 .map_err(e)
             }
+            // `rot YAW PITCH`: one move packet with that look (a pitch beyond 90 is one no vanilla client
+            // sends: the anticheat's `badpackets` check, grimcompat's test).
+            "rot" => {
+                let v: Vec<f32> = rest
+                    .split_whitespace()
+                    .filter_map(|x| x.parse().ok())
+                    .collect();
+                if v.len() != 2 {
+                    Err("rot YAW PITCH".into())
+                } else {
+                    println!("> rot {v:?}");
+                    c.send(
+                        &play::Serverbound::MovePlayerPosRot(play::MovePlayerPosRot {
+                            x: st.pos[0],
+                            y: st.pos[1],
+                            z: st.pos[2],
+                            yaw: v[0],
+                            pitch: v[1],
+                            flags: 0,
+                        })
+                        .encode(),
+                    )
+                    .map_err(e)
+                }
+            }
+            // `spam-use X Y Z N`: N block uses back to back (a client does not click this fast: the
+            // anticheat's `place` check counts them in the client's last second).
+            "spam-use" => {
+                let v: Vec<i32> = rest
+                    .split_whitespace()
+                    .filter_map(|x| x.parse().ok())
+                    .collect();
+                if v.len() != 4 {
+                    Err("spam-use X Y Z N".into())
+                } else {
+                    println!("> spam-use {v:?}");
+                    let mut r = Ok(());
+                    for n in 0..v[3] {
+                        r = c
+                            .send(
+                                &play::Serverbound::UseItemOn(play::UseItemOn {
+                                    hand: 0,
+                                    pos: [v[0], v[1], v[2]],
+                                    face: 1,
+                                    cursor: [0.5, 1.0, 0.5],
+                                    inside: false,
+                                    world_border: false,
+                                    sequence: 100 + n,
+                                })
+                                .encode(),
+                            )
+                            .map_err(e);
+                        if r.is_err() {
+                            break;
+                        }
+                    }
+                    r
+                }
+            }
             "expect-none" => {
                 // nothing containing TEXT may arrive in the next 3 seconds
                 let from = st.chat.len();

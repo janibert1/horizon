@@ -1,0 +1,5 @@
+# the history tells Alex (Bedrock, forgiven) from Steve (Java, counted)
+cmd grim history .Alex
+expect with 0 violations
+cmd grim history Steve
+expect with 1 violations

@@ -1,0 +1,39 @@
+# GrimAC compat layer on the native anticheat flags (Tester is op: alerts on at login, like grim.alerts.enable-on-join)
+cmd grim version
+expect GrimAC 2.3.74
+cmd grim alerts
+expect Alerts disabled
+cmd grim alerts
+expect Alerts enabled
+cmd grim verbose
+expect Verbose enabled
+# a pitch no vanilla client sends: native check badpackets flags, the plugin counts it as BadPacketsPitch (x1)
+rot 0 120
+expect failed BadPacketsPitch (x1)
+rot 0 120
+expect failed BadPacketsPitch (x2)
+# negative control: a legal rotation is no flag (the next flag must still be x3, not x4)
+rot 10 45
+wait 1
+expect-none (x4)
+# the group's kick rule (3:0 kick) is suppressed in monitor mode: the player stays and can still run commands
+rot 0 120
+expect failed BadPacketsPitch (x3)
+wait 2
+cmd grim profile Tester
+expect Profile for Tester
+# block uses faster than a hand can: the native `place` check -> PlaceRate
+spam-use 0 99 0 40
+expect failed PlaceRate
+cmd grim sendalert hello staff
+expect hello staff
+cmd grim history Tester
+expect Showing logs for Tester
+cmd grim history Tester session 1
+expect BadPacketsPitch
+cmd grim history Nobody
+expect Unknown player: Nobody
+cmd grim spectate Tester
+expect cannot run this command on yourself
+cmd grim stopspectating
+expect only do this after spectating
