@@ -299,6 +299,19 @@ impl Hub {
             native_chat_decorate(uuid, &name, &message.content, &mut decorated);
             message.decorate(decorated);
         }
+        if crate::audit::enabled() {
+            let g = &self.guests[i];
+            crate::audit::emit(crate::audit::Event {
+                dimension: g.dimension.clone(),
+                pos: g.position.map(|v| v.floor() as i32),
+                actor: crate::audit::Actor {
+                    uuid: Some(uuid),
+                    name: name.clone(),
+                    cause: "chat".into(),
+                },
+                mutation: crate::audit::Mutation::Chat(message.content.clone()),
+            });
+        }
         let bound = play::ChatTypeBound {
             chat_type: self.chat_type,
             name: self.player_display_name(uuid, &name),

@@ -3650,6 +3650,9 @@ impl Game<'_> {
         if canceled {
             return;
         }
+        if horizon_client::audit::enabled() { if let Some(g)=host.hub.guest(conn) {
+            horizon_client::audit::emit(horizon_client::audit::Event{dimension:g.dimension.clone(),pos:g.position.map(|v|v.floor() as i32),actor:horizon_client::audit::Actor{uuid:Some(g.uuid),name:g.name.clone(),cause:"command".into()},mutation:horizon_client::audit::Mutation::Command(command.into())});
+        }}
         if self.guest_message_command(host, conn, command, signed.as_ref()) {
             return;
         }
@@ -5759,10 +5762,12 @@ impl Game<'_> {
             let stack = self.dropped[i].stack.clone();
             let before = stack.count;
             let thrower = self.dropped[i].thrower;
+            let audit_stack=horizon_client::audit::enabled().then(||stack.clone());
             let rest = self.as_guest(host, conn, |g| g.give(stack)).flatten();
             match rest {
                 None => {
                     let item = self.remove_dropped(i);
+                    if let Some(stack)=&audit_stack {self.as_guest(host,conn,|g|g.audit_item(stack,before,true));}
                     if let Some(thrower) = thrower {
                         self.as_guest(host, conn, |g| {
                             g.trigger_thrown_picked_up_by_player(&item.stack, thrower);
@@ -5771,6 +5776,7 @@ impl Game<'_> {
                     taken.push((item_id, before));
                 }
                 Some(rest) if rest.count < before => {
+                    if let Some(stack)=&audit_stack {self.as_guest(host,conn,|g|g.audit_item(stack,before-rest.count,true));}
                     self.dropped[i].stack = rest;
                     if let Some(thrower) = thrower {
                         let left = self.dropped[i].stack.clone();

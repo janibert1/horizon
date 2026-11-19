@@ -38,6 +38,13 @@ pub enum Mutation {
         uuid: String,
         nbt: String,
     },
+    Chat(String),
+    Command(String),
+    Item {
+        picked_up: bool,
+        stack: String,
+        amount: u32,
+    },
     SignChanged {
         front: bool,
         lines: Vec<String>,

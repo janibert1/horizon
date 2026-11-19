@@ -71,7 +71,7 @@ impl Game<'_> {
                 .map(|s| horizon_client::snbt::to_snbt(&save::item_to_nbt(s)))
         };
         let mut actor = audit::current_actor();
-        if actor.name.is_empty() {
+        if actor.uuid.is_none() {
             actor.name = format!("#{cause}");
         }
         actor.cause = cause.into();
@@ -83,6 +83,38 @@ impl Game<'_> {
                 slot,
                 before: stack(before),
                 after: stack(after),
+            },
+        });
+    }
+    pub(super) fn audit_item(&mut self, stack: &ItemStack, amount: u32, picked_up: bool) {
+        if !audit::enabled() || !self.native_authoritative() || amount == 0 {
+            return;
+        }
+        let Some(p) = self.player.as_ref() else {
+            return;
+        };
+        let pos = [
+            p.position.x.floor() as i32,
+            p.position.y.floor() as i32,
+            p.position.z.floor() as i32,
+        ];
+        let actor = audit::Actor {
+            uuid: Some(self.native_acting_id()),
+            name: self.lan_acting_name.clone().unwrap_or_default(),
+            cause: "item".into(),
+        };
+        let stack = ItemStack {
+            count: amount,
+            ..stack.clone()
+        };
+        audit::emit(Event {
+            dimension: self.dim.id().into(),
+            pos,
+            actor,
+            mutation: Mutation::Item {
+                picked_up,
+                stack: horizon_client::snbt::to_snbt(&save::item_to_nbt(&stack)),
+                amount,
             },
         });
     }

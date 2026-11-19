@@ -3797,7 +3797,11 @@ impl Game<'_> {
             return;
         }
         self.native_item_dropped(player, &thrown.item, thrown.count);
+        let audit_stack = horizon_client::audit::enabled().then(|| thrown.clone());
         self.throw_from_eyes(thrown, eye, true);
+        if let Some(stack) = audit_stack {
+            self.audit_item(&stack, stack.count, false);
+        }
     }
     /// The UUID of the player acting: the guest whose turn it is, else the host.
     pub(super) fn acting_player_uuid(&mut self) -> [i32; 4] {

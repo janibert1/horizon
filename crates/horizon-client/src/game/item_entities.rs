@@ -269,6 +269,7 @@ impl Game<'_> {
                 let thrower = item.thrower;
                 match self.give(item.stack.clone()) {
                     None => {
+                        self.audit_item(&item.stack, before, true);
                         self.award_stat("picked_up", &kind, before as i32);
                         if let Some(thrower) = thrower {
                             self.trigger_thrown_picked_up_by_player(&item.stack, thrower);
@@ -293,6 +294,7 @@ impl Game<'_> {
                         // count the stack had before it (`take(this, count)`,
                         // `awardStat(..., count)`).
                         if rest.count < before {
+                            self.audit_item(&item.stack, before - rest.count, true);
                             self.award_stat("picked_up", &kind, before as i32);
                             if let Some(thrower) = thrower {
                                 self.trigger_thrown_picked_up_by_player(&rest, thrower);
