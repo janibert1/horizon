@@ -91,15 +91,15 @@ fn item_value(root: &V, material: &str) -> Result<String> {
 fn text(v: &V) -> Result<String> {
     let s = j::string(v)?;
     // Paper serializes rich text as JSON; SNBT accepts the JSON object/list/string form.
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(s) {
-        if matches!(
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(s)
+        && matches!(
             json,
             serde_json::Value::String(_)
                 | serde_json::Value::Object(_)
                 | serde_json::Value::Array(_)
-        ) {
-            return Ok(json.to_string());
-        }
+        )
+    {
+        return Ok(json.to_string());
     }
     Ok(quote(s))
 }

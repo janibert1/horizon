@@ -35,6 +35,7 @@ pub const TABLES: &[&str] = &[
     "world",
 ];
 const EXTRA:&str = "
+CREATE INDEX IF NOT EXISTS co_horizon_entity_reference ON co_block(data) WHERE action=3;
 CREATE TABLE IF NOT EXISTS co_horizon_history_flags(table_name TEXT, row_id INTEGER, rolled_back INTEGER, PRIMARY KEY(table_name,row_id));
 CREATE TABLE IF NOT EXISTS co_horizon_change(id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS co_horizon_link(table_name TEXT NOT NULL, row_id INTEGER NOT NULL, change_id INTEGER NOT NULL, PRIMARY KEY(table_name,row_id));
@@ -135,6 +136,15 @@ impl Store {
     }
     /// Every query has a SQLite VM instruction deadline, row limit and bounded material decoding.
     pub fn lookup(&mut self, f: &Filter, limit: usize, offset: usize) -> Result<Vec<Record>> {
+        self.lookup_mode(f, limit, offset, QueryMode::Records)
+    }
+    fn lookup_mode(
+        &mut self,
+        f: &Filter,
+        limit: usize,
+        offset: usize,
+        mode: QueryMode,
+    ) -> Result<Vec<Record>> {
         let n = limit.checked_add(offset).ok_or("result window overflow")?;
         if n > self.config.max_rows() + 1000 {
             return Err("result window too large".into());
@@ -147,7 +157,7 @@ impl Store {
             let deadline = Instant::now() + Duration::from_millis(self.config.timeout_ms());
             conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
                 .map_err(err)?;
-            let found = query(conn, &prefix, source, f, n, false, deadline);
+            let found = query(conn, &prefix, source, f, n, mode, deadline);
             conn.progress_handler(0, None::<fn() -> bool>)
                 .map_err(err)?;
             rows.extend(found?.0);
@@ -177,7 +187,7 @@ impl Store {
             let deadline = Instant::now() + Duration::from_millis(timeout);
             conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
                 .map_err(err)?;
-            let result = query(conn, &prefix, source, f, 0, true, deadline);
+            let result = query(conn, &prefix, source, f, 0, QueryMode::Count, deadline);
             conn.progress_handler(0, None::<fn() -> bool>)
                 .map_err(err)?;
             total += result?.1;
@@ -298,16 +308,29 @@ impl Store {
     }
     /// Chunked purge deletes links/snapshots only for rows actually deleted, never VACUUMs on tick.
     pub fn purge(&mut self, f: &Filter, chunk: usize) -> Result<(usize, bool)> {
-        let rows = self.lookup(f, chunk, 0)?;
+        let rows = self.lookup_mode(f, chunk, 0, QueryMode::Summary)?;
         let p = self.prefix();
         let tx = self.conn.unchecked_transaction().map_err(err)?;
         let mut deleted = 0;
+        let mut entities = HashSet::new();
         for r in &rows {
             if r.source != 0 {
                 return Err("purge cannot modify read-only history".into());
             }
             if !TABLES.contains(&r.table.as_str()) {
                 return Err("invalid table".into());
+            }
+            if r.table == "block" && r.action == 3 {
+                let id: Option<i64> = tx
+                    .query_row(
+                        &format!("SELECT data FROM {p}block WHERE rowid=?1"),
+                        [r.rowid],
+                        |r| r.get(0),
+                    )
+                    .map_err(err)?;
+                if let Some(id) = id {
+                    entities.insert(id);
+                }
             }
             deleted += tx
                 .execute(
@@ -320,6 +343,9 @@ impl Store {
                 params![r.table, r.rowid],
             )
             .map_err(err)?;
+        }
+        for id in entities {
+            tx.execute(&format!("DELETE FROM {p}entity WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM {p}block WHERE action=3 AND data=?1)"),[id]).map_err(err)?;
         }
         for id in rows
             .iter()
@@ -574,13 +600,19 @@ fn stack_count(s: &str) -> i64 {
     crate::snbt::count(s)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueryMode {
+    Records,
+    Summary,
+    Count,
+}
 fn query(
     c: &Connection,
     p: &str,
     source: usize,
     f: &Filter,
     limit: usize,
-    count_only: bool,
+    mode: QueryMode,
     deadline: Instant,
 ) -> Result<(Vec<Record>, usize)> {
     let extension = c
@@ -607,6 +639,9 @@ fn query(
         let username = table == "username_log";
         let has_action = matches!(table, "block" | "container" | "item" | "session" | "sign");
         let has_material = matches!(table, "block" | "container" | "item");
+        if !has_material && !f.include.is_empty() {
+            continue;
+        }
         let mat = if table == "block" {
             "COALESCE(CASE WHEN v.action=3 THEN em.entity ELSE m.material END,'')".to_owned()
         } else if has_material {
@@ -614,14 +649,18 @@ fn query(
         } else {
             "''".into()
         };
-        let detail = match table {
-            "chat" | "command" => "COALESCE(v.message,'')",
-            "container" => "CAST(COALESCE(v.amount,0) AS TEXT)",
-            "sign" => {
-                "COALESCE(v.line_1,'')||' | '||COALESCE(v.line_2,'')||' | '||COALESCE(v.line_3,'')||' | '||COALESCE(v.line_4,'')"
+        let detail = if mode == QueryMode::Summary {
+            "''"
+        } else {
+            match table {
+                "chat" | "command" => "COALESCE(v.message,'')",
+                "container" => "CAST(COALESCE(v.amount,0) AS TEXT)",
+                "sign" => {
+                    "COALESCE(v.line_1,'')||' | '||COALESCE(v.line_2,'')||' | '||COALESCE(v.line_3,'')||' | '||COALESCE(v.line_4,'')"
+                }
+                "username_log" => "COALESCE(v.uuid,'')",
+                _ => "''",
             }
-            "username_log" => "COALESCE(v.uuid,'')",
-            _ => "''",
         };
         let (world, coords) = if username {
             ("''", "0,0,0")
@@ -638,7 +677,7 @@ fn query(
         } else {
             "0"
         };
-        let data = if table == "block" {
+        let data = if table == "block" && mode == QueryMode::Records {
             "CAST(v.blockdata AS BLOB)"
         } else {
             "NULL"
@@ -649,17 +688,23 @@ fn query(
             "item" => "(v.data IS NOT NULL AND length(v.data)>0)",
             _ => "0",
         };
-        let extcols = if extension {
+        let extcols = if extension && mode == QueryMode::Records {
             "l.change_id,h.payload"
+        } else if extension {
+            "l.change_id,NULL"
         } else {
             "NULL,NULL"
         };
-        let metadata = match table {
+        let metadata = if mode != QueryMode::Records {
+            "NULL".to_owned()
+        } else {
+            match table {
             "container" => "CASE WHEN length(v.metadata)<=1048576 THEN v.metadata END",
             "item" => "CASE WHEN length(v.data)<=1048576 THEN v.data END",
             "block" => "CASE WHEN v.action=3 THEN (SELECT CASE WHEN length(e.data)<=1048576 THEN e.data END FROM ENTITY_TABLE e WHERE e.id=v.data) ELSE CASE WHEN length(v.meta)<=1048576 THEN v.meta END END",
             _ => "NULL",
-        }.replace("ENTITY_TABLE", &format!("{p}entity"));
+        }.replace("ENTITY_TABLE", &format!("{p}entity"))
+        };
         let mut sql = format!(
             "SELECT v.rowid,v.time,{}, {world},{coords},{action},{mat},{detail},{rolled},{data},{opaque},{extcols},{metadata} FROM {p}{table} v ",
             if username {
@@ -775,7 +820,7 @@ fn query(
                 values.extend(list.iter().cloned().map(Value::Text));
             }
         }
-        if count_only {
+        if mode == QueryMode::Count {
             count += c
                 .query_row(
                     &format!("SELECT COUNT(*) FROM ({sql})"),
@@ -833,6 +878,10 @@ fn query(
             record.change = payload
                 .map(|c| serde_json::from_str(&c).map_err(err))
                 .transpose()?;
+            if mode == QueryMode::Summary {
+                rows.push(record);
+                continue;
+            }
             if record.change.is_none() && table == "container" && !record.opaque_metadata {
                 let amount = record.detail.parse::<u32>().map_err(err)?;
                 record.change = Some(Change::ContainerDelta {
@@ -900,6 +949,9 @@ fn query(
                     let text = std::str::from_utf8(&bytes).map_err(err)?;
                     let mut pairs = Vec::new();
                     for id in text.split(',').filter(|s| !s.is_empty()) {
+                        if Instant::now() >= deadline {
+                            return Err("block-state mapping deadline reached".into());
+                        }
                         let id = id.parse::<i64>().map_err(err)?;
                         let pair = if let Some(pair) = props.get(&id) {
                             pair.clone()
@@ -1229,6 +1281,33 @@ mod rename_tests {
                     .get::<_, i64>(0))
                 .unwrap(),
             1
+        );
+    }
+}
+
+#[cfg(test)]
+mod purge_entity_tests {
+    use super::*;
+    #[test]
+    fn purge_preserves_shared_entity_metadata_until_its_final_reference_is_deleted() {
+        let mut db = Store::memory().unwrap();
+        db.conn.execute_batch("INSERT INTO co_user VALUES(1,0,'Fixture',''); INSERT INTO co_world VALUES(1,'world'); INSERT INTO co_entity_map VALUES(1,'minecraft:sheep'); INSERT INTO co_entity VALUES(77,1,X'010203'); INSERT INTO co_block VALUES(1,1,1,0,64,0,1,77,NULL,NULL,3,0); INSERT INTO co_block VALUES(9,1,1,1,64,0,1,77,NULL,NULL,3,0);").unwrap();
+        let mut f = Filter::new(3, None, None);
+        f.actions = vec![crate::params::action("kill").unwrap()];
+        assert_eq!(db.purge(&f, 100).unwrap(), (1, false));
+        assert_eq!(
+            db.conn
+                .query_row("SELECT COUNT(*) FROM co_entity", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        f.until = 10;
+        assert_eq!(db.purge(&f, 100).unwrap(), (1, false));
+        assert_eq!(
+            db.conn
+                .query_row("SELECT COUNT(*) FROM co_entity", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
         );
     }
 }

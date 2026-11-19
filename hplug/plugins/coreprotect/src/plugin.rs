@@ -136,6 +136,9 @@ impl Runtime {
         }));
     }
     fn observe(&self, event: &audit::Event) {
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
         let c = self.config.read().unwrap();
         let change = match &event.mutation {
             audit::Mutation::Block { before, after } => {
@@ -1247,7 +1250,9 @@ pub fn plugin() -> Plugin {
             }
         }
         if let Some(worker) = stop.state.lock().unwrap().worker.as_mut() {
-            let _ = worker.shutdown();
+            if let Err(error) = worker.shutdown() {
+                ctx.log(error);
+            }
         }
     })
 }

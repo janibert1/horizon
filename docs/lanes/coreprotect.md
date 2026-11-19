@@ -30,7 +30,7 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 | inspect toggle and click inspect | Cancels left/right interaction while enabled; exact block/container/sign lookup | Protocol script prepared; permission-revocation behaviour needs checking |
 | rollback / restore | Worker prepares durable operation journal; tick applies at most 64 steps / 5 ms; conflicts skipped | Store rollback-bit test; real world round trip pending |
 | undo | Persistent prior applied transitions, inverse operation and rollback-bit marking | Store journal round trip only; protocol proof pending |
-| purge | Old records in bounded chunks; indexed orphan-snapshot cleanup; no tick-thread SQLite | End-to-end purge proof pending; cannot purge read-only history |
+| purge | Old records in bounded summary-only chunks; indexed orphan snapshot/entity cleanup; no tick-thread SQLite | End-to-end purge proof pending; cannot purge read-only history |
 | near | Cuboid nearby lookup, default 5 horizontal/vertical | Parser implemented; real game proof pending |
 | status / stats / version | Worker ready, queue, writes, rejection/failure counts and pause state | Counters exercised by queue test |
 | consumer | Console-only pause/resume with aliases; status/flush extension | FIFO test; long pauses can exhaust bounded buffers |
@@ -157,3 +157,8 @@ cannot exactly match Bukkit until damage-cause data is carried by the committed 
 networking and language.yml translation behavior are not implemented. MySQL fails explicitly. YAML
 `worlds:` overrides are supported; Java's separate per-world-file loading is not implemented. These limits
 are part of the cutover blockers, rather than claims that retaining a setting implements its behavior.
+
+Purge reads summaries without deserializing historical payloads and deletes entity metadata only after its
+last kill-record reference is removed. A primary-only partial index on `co_block(data) WHERE action=3`
+bounds those reference checks. Creating that new index on a large writable legacy DB can take time;
+prefer building it during the offline streaming import. Read-only history is never indexed or modified.
