@@ -15,7 +15,10 @@ impl Hub {
         play::SpawnInfo {
             dimension_type: self.dimension_type,
             dimension: self.config.dimension.clone(),
-            seed: horizon_core::biome::obfuscate_seed(self.config.seed),
+            seed: crate::lan::hashed_seed::for_player(
+                g.uuid,
+                horizon_core::biome::obfuscate_seed(self.config.seed),
+            ),
             game_type: g.game_mode,
             previous_game_type: None,
             debug: self.debug_world,

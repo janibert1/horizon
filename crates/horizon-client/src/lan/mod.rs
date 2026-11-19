@@ -25,6 +25,7 @@ pub mod entity;
 pub mod far;
 pub mod forwarding;
 pub mod guest;
+pub mod hashed_seed;
 pub mod handoff;
 pub mod hub;
 pub mod import;
