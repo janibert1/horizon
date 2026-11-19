@@ -1,0 +1,13 @@
+# Back while the NPC still stands: it is removed, and the player is told they are still in combat.
+expect Your combat log NPC has been removed. You are still in combat for
+expect-none lost your items
+cmd execute if items entity @s container.* minecraft:diamond
+expect Test passed
+cmd execute if entity @e[type=minecraft:villager,tag=battlelock_npc]
+expect Test failed
+wait 7
+cmd battlelock killafter 20
+expect combat log NPCs are killed after 20 ticks
+cmd battlelock tag Tester
+expect You are now in combat!
+wait 1

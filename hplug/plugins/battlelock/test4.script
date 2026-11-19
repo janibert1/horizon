@@ -1,0 +1,7 @@
+# The NPC was killed while the player was away (the engine's own /kill after 20 ticks): items lost on return.
+expect Your combat log NPC was killed while you were offline. You have lost your items.
+wait 2
+cmd clear @s minecraft:diamond
+expect No items were found on player Tester
+cmd battlelock killafter 0
+expect never

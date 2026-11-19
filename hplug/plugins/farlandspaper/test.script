@@ -1,0 +1,31 @@
+# Real Far Lands coordinates (the jar's default line, x = 12,550,821): chunk (784427, 2) is built by the plugin.
+# Expected blocks come from the decompiled jar's own generator (lanes/mp/mp-small1/flo/src/Probe.java).
+cmd gamemode creative
+cmd tp @s 12550838 215 34
+wait 25
+cmd execute if block 12550833 210 34 minecraft:grass_block
+expect Test passed
+cmd execute if block 12550833 209 34 minecraft:dirt
+expect Test passed
+cmd execute if block 12550833 211 34 minecraft:air
+expect Test passed
+cmd execute if block 12550843 316 34 minecraft:grass_block
+expect Test passed
+cmd execute if block 12550835 -64 35 minecraft:bedrock
+expect Test passed
+cmd execute if block 12550835 -63 35 minecraft:bedrock
+expect Test passed
+cmd execute if block 12550835 -62 35 minecraft:deepslate
+expect Test passed
+cmd execute if block 12550835 0 35 minecraft:stone
+expect Test passed
+# negative controls: the same positions with other blocks fail
+cmd execute if block 12550833 210 34 minecraft:diamond_block
+expect Test failed
+cmd execute if block 12550835 -62 35 minecraft:bedrock
+expect Test failed
+# inside the line (x = 12,550,000) the terrain is vanilla: no grass at the plugin's surface height pattern, and vanilla bedrock is only the thin floor
+cmd tp @s 12550000 215 34
+wait 15
+cmd execute if block 12550000 -50 34 minecraft:bedrock
+expect Test failed

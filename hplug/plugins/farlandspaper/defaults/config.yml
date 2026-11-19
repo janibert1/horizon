@@ -1,0 +1,32 @@
+# FarLandsPaper for Paper 1.21.9
+# Цель: обычный Overworld до X/Z +/-12,550,821, затем Far Lands-подобная генерация.
+# Команд нет. Плагин только предоставляет генератор мира через bukkit.yml.
+# Уже сгенерированные чанки не меняются. Генератор работает только на новых чанках.
+
+generator:
+  # Seed для шума кастомных Far Lands-чанков.
+  # Обычная зона до farlands-start остаётся ванильной и использует seed самого мира.
+  seed: 8675309
+
+  # Far Lands начинаются с этой координаты по X или Z.
+  farlands-start: 12550821
+
+  # 0 = резкое начало прямо с farlands-start, как в Beta 1.7.3.
+  # Например 512 сделает мягкий переход, но это уже не классика.
+  transition-blocks: 0
+
+  sea-level: 63
+  min-terrain-y: 0
+  # Верх Far Lands. В Paper 1.21.x максимум Overworld = Y 319.
+  max-terrain-y: 319
+  wall-frequency: 19.0
+  chaos-scale: 1.0
+  water: true
+  caves: true
+  bedrock-floor: true
+
+  # До farlands-start Paper генерирует обычный ванильный Overworld.
+  vanilla-before-farlands:
+    structures: true
+    decorations: true
+    caves: true

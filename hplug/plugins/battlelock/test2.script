@@ -1,0 +1,8 @@
+# Quit while in combat: a combat log NPC stands in the player's place (the next script comes back to it).
+cmd tp @s 300.5 120 300.5
+wait 4
+cmd clear @s
+cmd give @s minecraft:diamond 3
+cmd battlelock tag Tester
+expect You are now in combat!
+wait 1

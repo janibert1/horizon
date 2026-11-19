@@ -252,7 +252,7 @@ fn remove_npc(ctx: &mut Ctx, uuid: u128, died: bool, killer: Option<String>) {
     if died {
         for stack in &npc.stacks {
             ctx.console(format!(
-                "execute in {} run summon minecraft:item {:.3} {:.3} {:.3} {{Item:{}}}",
+                "execute in {} run summon minecraft:item {:.3} {:.3} {:.3} {{PickupDelay:10s,Item:{}}}",
                 npc.dim, npc.pos[0], npc.pos[1], npc.pos[2], item_to_snbt(stack)
             ));
         }
@@ -343,6 +343,12 @@ fn admin(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
             let left = st(|s| time_left_at(&mut s.tagged, u, now));
             ctx.reply(format!("{n}: {} ({left}s left), NPCs standing: {}", if t { "IN COMBAT" } else { "free" }, st(|s| s.npcs.len())));
         }
+        "killafter" => {
+            // test hook: NPCs made from now on are killed (`/kill`) after N ticks; 0 = off
+            let n = args.get(1).and_then(|v| v.parse::<i64>().ok()).ok_or("Usage: /battlelock killafter <ticks>")?;
+            ctx.set("test-kill-npc-after-ticks", json::json!(n))?;
+            ctx.reply(format!("combat log NPCs are killed after {n} ticks (0 = never)"));
+        }
         "clearnpcs" => {
             let ids: Vec<u128> = st(|s| s.npcs.keys().copied().collect());
             for u in &ids {
@@ -350,7 +356,7 @@ fn admin(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
             }
             ctx.reply(format!("removed {} NPCs", ids.len()));
         }
-        _ => return Err("Usage: /battlelock <tag|untag|status|clearnpcs> [player]".into()),
+        _ => return Err("Usage: /battlelock <tag|untag|status|clearnpcs|killafter> [player|ticks]".into()),
     }
     Ok(())
 }
