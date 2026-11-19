@@ -619,6 +619,21 @@ impl Game<'_> {
         for (line, new) in side.lines.iter_mut().zip(&p.lines) {
             *line = horizon_client::clipboard::strip_formatting(new);
         }
+        if horizon_client::audit::enabled() {
+            horizon_client::audit::emit(horizon_client::audit::Event {
+                dimension: self.dim.id().into(),
+                pos: p.pos,
+                actor: horizon_client::audit::Actor {
+                    uuid: Some(uuid),
+                    name: name.clone(),
+                    cause: "sign".into(),
+                },
+                mutation: horizon_client::audit::Mutation::SignChanged {
+                    front: p.front,
+                    lines: p.lines.to_vec(),
+                },
+            });
+        }
         // `SignBlockEntity.updateSignText` releases the sign, then sends it.
         self.world.block_entities.set_sign_editor(key, None);
         self.mark_block_entity_updated(key);

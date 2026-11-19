@@ -1,0 +1,207 @@
+//! Authoritative audit context; the observer bus lives below gameplay so resident writes can report it.
+use super::*;
+use horizon_client::{
+    audit::{self, BlockSnapshot, Event, Mutation},
+    save,
+};
+
+impl Game<'_> {
+    pub(super) fn audit_scope(&self) -> Option<audit::Scope> {
+        if !audit::enabled() || !self.native_authoritative() {
+            return None;
+        }
+        let registry = self.pack.assets.registry;
+        let mut actor = audit::current_actor();
+        if let Some(uuid) = self.lan_acting_uuid.filter(|_| actor.cause.is_empty()) {
+            actor.uuid = Some(uuid);
+            actor.name = self.lan_acting_name.clone().unwrap_or_default();
+        }
+        if actor.name.is_empty() {
+            actor.name = "#environment".into();
+        }
+        Some(audit::scope(
+            self.dim.id(),
+            actor,
+            Arc::new(move |world, pos, state| {
+                let state = registry.state(BlockStateId(state));
+                let name = state.map_or("minecraft:air", |s| s.name.as_str());
+                let properties = state
+                    .map(|s| {
+                        s.properties
+                            .iter()
+                            .map(|(k, v)| format!("{k}={v}"))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let text = if properties.is_empty() {
+                    name.into()
+                } else {
+                    format!("{name}[{}]", properties.join(","))
+                };
+                let key = (pos[0], pos[1], pos[2]);
+                let nbt = world
+                    .block_entities
+                    .get(&key)
+                    .filter(|e| e.fits(name))
+                    .map(|e| {
+                        horizon_client::snbt::to_snbt(&save::block_entity_data(
+                            key,
+                            e,
+                            name,
+                            world.block_lock(key),
+                        ))
+                    });
+                BlockSnapshot { state: text, nbt }
+            }),
+        ))
+    }
+    pub(super) fn audit_slot(
+        &self,
+        pos: [i32; 3],
+        slot: usize,
+        before: &Option<ItemStack>,
+        after: &Option<ItemStack>,
+        cause: &str,
+    ) {
+        if !audit::enabled() || !self.native_authoritative() || before == after {
+            return;
+        }
+        let stack = |s: &Option<ItemStack>| {
+            s.as_ref()
+                .map(|s| horizon_client::snbt::to_snbt(&save::item_to_nbt(s)))
+        };
+        let mut actor = audit::current_actor();
+        if actor.name.is_empty() {
+            actor.name = format!("#{cause}");
+        }
+        actor.cause = cause.into();
+        audit::emit(Event {
+            dimension: self.dim.id().into(),
+            pos,
+            actor,
+            mutation: Mutation::Container {
+                slot,
+                before: stack(before),
+                after: stack(after),
+            },
+        });
+    }
+    pub(super) fn audit_mob_death(&mut self, m: &Mob) {
+        if !audit::enabled() || !self.native_authoritative() {
+            return;
+        }
+        let uuid = self.uuid_for(m.id);
+        let mut alive = m.clone();
+        alive.health = horizon_client::mobs::finalize::max_health(m);
+        alive.death_time = 0;
+        alive.removed = false;
+        let tag = horizon_client::entity_nbt::mob_to_nbt(
+            &alive,
+            uuid,
+            self.persist.raw.get(&m.id),
+            Some(self.pack.assets.registry),
+            |_| None,
+        );
+        let mut actor = audit::current_actor();
+        let killer = self.last_hurt_by_player.get(&m.id).copied();
+        if let Some(uuid) = killer.and_then(|conn| self.killer_uuid(conn)) {
+            if actor.uuid != Some(uuid) {
+                actor.name.clear();
+            }
+            actor.uuid = Some(uuid);
+        }
+        if actor.name.is_empty() && actor.uuid.is_none() {
+            actor.name = "#environment".into();
+        }
+        audit::emit(Event {
+            dimension: self.dim.id().into(),
+            pos: [
+                m.position.x.floor() as i32,
+                m.position.y.floor() as i32,
+                m.position.z.floor() as i32,
+            ],
+            actor,
+            mutation: Mutation::EntityKilled {
+                kind: m.kind.id.to_string(),
+                uuid: format!("{:032x}", horizon_client::lan::playerdata::ints_uuid(uuid)),
+                nbt: horizon_client::snbt::to_snbt(&tag),
+            },
+        });
+    }
+}
+
+#[allow(dead_code, reason = "native audit services")]
+impl Game<'_> {
+    /// Exact slots at one physical block, no double-chest aggregation. Authoritative loaded levels only.
+    pub(super) fn native_audit_container(
+        &mut self,
+        dimension: &str,
+        pos: [i32; 3],
+    ) -> Option<Vec<Option<ItemStack>>> {
+        self.npc_in_level(dimension, |g| {
+            if !g.native_authoritative() {
+                return None;
+            }
+            let e = g.world.block_entities.get(&(pos[0], pos[1], pos[2]))?;
+            Some(e.slots().to_vec())
+        })
+        .flatten()
+    }
+    /// Compare-and-set one slot; refuses conflicts instead of duplicating items during rollback.
+    pub(super) fn native_audit_replace_slot(
+        &mut self,
+        dimension: &str,
+        pos: [i32; 3],
+        slot: usize,
+        expected: &Option<ItemStack>,
+        replacement: &Option<ItemStack>,
+    ) -> bool {
+        self.npc_in_level(dimension, |g| {
+            if !g.native_authoritative() {
+                return false;
+            }
+            let key = (pos[0], pos[1], pos[2]);
+            let Some(target) = g
+                .world
+                .block_entities
+                .get_mut(&key)
+                .and_then(|e| e.slots_mut().get_mut(slot))
+            else {
+                return false;
+            };
+            if target != expected {
+                return false;
+            }
+            *target = replacement.clone();
+            g.container_changed(key);
+            true
+        })
+        .unwrap_or(false)
+    }
+    /// Compare the whole physical container before replacing it; no partial inventory transaction.
+    pub(super) fn native_audit_replace_container(
+        &mut self,
+        dimension: &str,
+        pos: [i32; 3],
+        expected: &[Option<ItemStack>],
+        replacement: &[Option<ItemStack>],
+    ) -> bool {
+        self.npc_in_level(dimension, |g| {
+            if !g.native_authoritative() {
+                return false;
+            }
+            let key = (pos[0], pos[1], pos[2]);
+            let Some(entity) = g.world.block_entities.get_mut(&key) else {
+                return false;
+            };
+            let slots = entity.slots_mut();
+            if slots != expected || slots.len() != replacement.len() {
+                return false;
+            }
+            slots.clone_from_slice(replacement);
+            g.container_changed(key);
+            true
+        })
+        .unwrap_or(false)
+    }
+}

@@ -57,6 +57,7 @@ impl Game<'_> {
     /// or filter past the end, or more than 65536 filters, and nothing is
     /// made.
     pub(super) fn edit_blocks(&mut self, edit: &BlockEdit) -> Result<u64, String> {
+        let _audit_scope = self.audit_scope();
         let parse = |name: &str, testing: bool| -> Result<BlockInput, String> {
             let mut reader = Reader::new(name);
             let b = block::parse(&mut reader, &self.ui.registries, testing)

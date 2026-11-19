@@ -782,6 +782,9 @@ impl Game<'_> {
         mut tag: horizon_world::nbt::Tag,
     ) -> bool {
         use horizon_world::nbt::Tag;
+        let _audit_scope = self.audit_scope();
+        let audit_state = self.world.block(pos[0], pos[1], pos[2]);
+        let audit_before = horizon_client::audit::capture(&self.world, pos, audit_state.0);
         if self.pot_data(pos).is_some() {
             return self.set_pot_data(pos, &tag).unwrap_or(false);
         }
@@ -832,6 +835,9 @@ impl Game<'_> {
         self.update_spawner_display(key);
         self.command_block_loaded(key, was_auto);
         self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
+        if let Some(before) = audit_before {
+            horizon_client::audit::block(&self.world, pos, before, audit_state.0);
+        }
         true
     }
     pub(in crate::game) fn data_block_name(&self, p: [i32; 3]) -> String {

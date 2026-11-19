@@ -606,6 +606,22 @@ impl Game<'_> {
         }
         for (i, stack) in after.into_iter().enumerate() {
             if let Some(g) = game_of[i] {
+                if !predicting && (300..500).contains(&g) && horizon_client::audit::enabled() {
+                    let mut slot = g - 300;
+                    for (pos, count) in self.container_parts() {
+                        if slot < count {
+                            self.audit_slot(
+                                [pos.0, pos.1, pos.2],
+                                slot,
+                                &before[i],
+                                &stack,
+                                "container",
+                            );
+                            break;
+                        }
+                        slot -= count;
+                    }
+                }
                 *self.slot_mut(g) = stack;
             }
         }

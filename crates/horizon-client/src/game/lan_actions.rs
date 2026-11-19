@@ -424,6 +424,7 @@ impl Game<'_> {
         f: impl FnOnce(&mut Self, &LanHost) -> R,
     ) -> Option<R> {
         let swap = self.enter_guest(host, conn, self.dim)?;
+        let _audit_scope = self.audit_scope();
         super::dedicated::crash_fixture("guest", || {
             host.hub.guests.iter().any(|g| g.conn == conn && g.placed)
         });

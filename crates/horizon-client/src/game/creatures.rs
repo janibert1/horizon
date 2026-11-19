@@ -1495,6 +1495,7 @@ impl Game<'_> {
         if self.mob_death_canceled(m) {
             return;
         }
+        self.audit_mob_death(m);
         // LivingEntity.die: a sleeper gets up, and its bed is free again.
         if let Some(bed) = horizon_client::mobs::villager::sleeping_pos(m) {
             self.wake_villager(m.id);
@@ -1737,7 +1738,7 @@ impl Game<'_> {
     /// The UUID of the player `last_hurt_by_player` keeps: the guest on
     /// connection `conn` (None once they left), else the player in place
     /// (None on a server, which has none of its own).
-    fn killer_uuid(&mut self, conn: Option<u32>) -> Option<u128> {
+    pub(super) fn killer_uuid(&mut self, conn: Option<u32>) -> Option<u128> {
         match conn {
             // During that guest's own turn, the hub is out of `lan`.
             Some(conn) if self.lan_acting != Some(conn) => {

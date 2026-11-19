@@ -264,6 +264,7 @@ mod moving_pistons;
 mod music;
 mod names;
 mod narrator;
+mod native_audit;
 mod native_biome_colors;
 pub mod native_block_entity_draw;
 mod native_block_sprites;
@@ -1118,6 +1119,24 @@ impl LevelAccess for GameLevel<'_> {
             };
             self.native_block_spread(self.dimension, kind, from, to, &mut canceled);
         }
+        if !canceled {
+            let (name, cause) = match kind {
+                horizon_world::level::Spread::Fire => ("#fire", "block-ignite"),
+                _ => {
+                    if self
+                        .facts
+                        .get(self.world.block(from.x, from.y, from.z))
+                        .name
+                        .contains("lava")
+                    {
+                        ("#lava", "lava-flow")
+                    } else {
+                        ("#water", "water-flow")
+                    }
+                }
+            };
+            horizon_client::audit::hint([to.x, to.y, to.z], name, cause);
+        }
         !canceled
     }
     fn allow_fluid_level_change(
@@ -1138,12 +1157,18 @@ impl LevelAccess for GameLevel<'_> {
         if self.native_authoritative {
             self.native_block_ignite(self.dimension, self.native_player, pos, cause, &mut cancel);
         }
+        if !cancel {
+            horizon_client::audit::hint([pos.x, pos.y, pos.z], "#fire", "block-ignite");
+        }
         !cancel
     }
     fn allow_block_burn(&self, pos: BlockPos) -> bool {
         let mut cancel = false;
         if self.native_authoritative {
             self.native_block_burn(self.dimension, pos, &mut cancel);
+        }
+        if !cancel {
+            horizon_client::audit::hint([pos.x, pos.y, pos.z], "#fire", "block-burn");
         }
         !cancel
     }
@@ -1252,6 +1277,17 @@ impl LevelAccess for GameLevel<'_> {
         if self.native_authoritative {
             let step = direction.normal();
             self.native_piston_move(self.dimension, piston, step, push, destroy, &mut canceled);
+        }
+        if !canceled {
+            let step = direction.normal();
+            for p in push.iter().chain(destroy) {
+                horizon_client::audit::hint([p.x, p.y, p.z], "#piston", "pistons");
+                horizon_client::audit::hint(
+                    [p.x + step[0], p.y + step[1], p.z + step[2]],
+                    "#piston",
+                    "pistons",
+                );
+            }
         }
         !canceled
     }
@@ -3804,6 +3840,7 @@ impl Game<'_> {
         &mut self,
         f: impl FnOnce(&Behaviours, &mut GameLevel<'_>, &mut Ticks) -> R,
     ) -> R {
+        let _audit_scope = self.audit_scope();
         self.ensure_stateful_entity_table();
         let darken = self.sky_darken();
         let (rain, thunder) = self.weather_levels(1.0);
@@ -5634,6 +5671,7 @@ impl Game<'_> {
     /// What the tick runs after the local player's own update: effects, the
     /// world's entities and blocks, and the network hub.
     fn tick_world(&mut self, running: bool) -> Result<()> {
+        let _audit_scope = self.audit_scope();
         // Entities added since the last tick join the level before it ticks.
         span("mods_joins_flush", || self.native_joins_flush(false, 0));
         span("share_spawn_conditions", || self.share_spawn_conditions());

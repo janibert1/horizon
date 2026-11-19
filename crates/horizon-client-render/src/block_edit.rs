@@ -69,6 +69,7 @@ impl World {
         mut tracked: impl FnMut(u32) -> bool,
     ) -> Outcome {
         let mut out = Outcome::default();
+        let auditing = crate::audit::active();
         // the runs of each chunk, in order, and the chunks in the order they were first named
         let mut by_chunk: FxHashMap<(i32, i32), Vec<u32>> = FxHashMap::default();
         let mut order = Vec::new();
@@ -101,6 +102,7 @@ impl World {
             values.clear();
             values.resize_with(sections, || None);
             let mut any = 0u64;
+            let mut audit = Vec::new();
             for &i in list {
                 let r = runs[i as usize];
                 let (lx, lz) = (r.x & 15, r.z & 15);
@@ -129,6 +131,11 @@ impl World {
                                 continue;
                             }
                         }
+                        if auditing {
+                            if let Some(before) = crate::audit::capture(self, [r.x, yy, r.z], old) {
+                                audit.push(([r.x, yy, r.z], before, r.state));
+                            }
+                        }
                         vals[at] = r.state;
                         changed[s] = true;
                         any += 1;
@@ -154,6 +161,9 @@ impl World {
                 {
                     chunk.replace_blocks(s, v);
                 }
+            }
+            for (pos, before, state) in audit {
+                crate::audit::block(self, pos, before, state);
             }
             self.revision = self.revision.wrapping_add(1);
             self.modified.insert(key);

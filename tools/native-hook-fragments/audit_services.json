@@ -1,0 +1,22 @@
+{
+  "hooks": [],
+  "helpers": [
+    {
+      "name": "audit_container",
+      "target": "horizon_client::game::native_audit::Game<'_>::native_audit_container"
+    },
+    {
+      "name": "audit_replace_slot",
+      "target": "horizon_client::game::native_audit::Game<'_>::native_audit_replace_slot"
+    },
+    {
+      "name": "audit_replace_container",
+      "target": "horizon_client::game::native_audit::Game<'_>::native_audit_replace_container"
+    }
+  ],
+  "rust_summary": "Exact physical container slots and compare-and-set slot replacement for audit rollback.",
+  "doc_summary": "audit_container(dimension,pos) reads one physical block; audit_replace_slot(dimension,pos,slot,expected,replacement) refuses conflicts and marks the container dirty. Both require an authoritative loaded level.",
+  "comments": [
+    "crates/horizon-client/src/game/native_audit.rs"
+  ]
+}

@@ -468,6 +468,7 @@ impl Game<'_> {
         {
             self.world.block_entities.insert(key, entity);
         }
+        let audit_before = horizon_client::audit::capture(&self.world, target, state.0);
         if self.world.block_entities.get(&key).is_some() {
             let game_master = self.can_use_game_master_blocks();
             self.apply_placed_item(target, &stack, game_master);
@@ -489,6 +490,9 @@ impl Game<'_> {
                 }
                 _ => {}
             }
+        }
+        if let Some(before) = audit_before {
+            horizon_client::audit::block(&self.world, target, before, state.0);
         }
         // BlockItem.place's SUCCESS: the client swings with its own prediction.
         self.swing_arm_predicted();

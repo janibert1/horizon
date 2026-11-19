@@ -333,6 +333,16 @@ impl World {
     /// section borders) for remeshing and the surrounding chunks for relighting.
     /// Neighbour updates, drops and block entities belong to the gameplay layer.
     pub fn set(&mut self, x: i32, y: i32, z: i32, state: BlockStateId) -> crate::Result<()> {
+        let audit_before = if crate::audit::active() {
+            let old = self.block(x, y, z);
+            if old != state {
+                crate::audit::capture(self, [x, y, z], old.0)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else {
             return Err("write outside resident chunks".into());
         };
@@ -347,6 +357,9 @@ impl World {
             let watches = |id: u32| self.watched.get(id as usize).copied().unwrap_or(false);
             if watches(previous) || watches(state.0) {
                 self.watched_writes.push(((x, y, z), previous, state.0));
+            }
+            if let Some(before) = audit_before {
+                crate::audit::block(self, [x, y, z], before, state.0);
             }
             self.revision = self.revision.wrapping_add(1);
             if let Some(log) = &mut self.block_log {

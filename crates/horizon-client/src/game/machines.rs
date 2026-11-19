@@ -62,6 +62,33 @@ impl HopperState {
 }
 
 impl Game<'_> {
+    fn audit_view_before(&self, views: &[&View]) -> Vec<([i32; 3], usize, Option<ItemStack>)> {
+        if !horizon_client::audit::enabled() || !self.native_authoritative() {
+            return Vec::new();
+        }
+        let c = self.containers();
+        views
+            .iter()
+            .flat_map(|v| {
+                (0..v.len()).filter_map(|slot| {
+                    let (p, local) = v.locate(slot)?;
+                    Some(([p.0, p.1, p.2], local, c.get(v, slot).cloned()))
+                })
+            })
+            .collect()
+    }
+    fn audit_view_after(&self, before: Vec<([i32; 3], usize, Option<ItemStack>)>) {
+        for (pos, slot, old) in before {
+            let new = self
+                .world
+                .block_entities
+                .get(&(pos[0], pos[1], pos[2]))
+                .and_then(|e| e.slots().get(slot))
+                .cloned()
+                .flatten();
+            self.audit_slot(pos, slot, &old, &new, "hopper");
+        }
+    }
     pub(super) fn hopper_cooldown(&self, pos: Pos) -> i32 {
         self.hoppers.get(&pos).map_or_else(
             || {
@@ -1305,6 +1332,7 @@ impl Game<'_> {
     }
     /// The rest of `HopperBlockEntity.ejectItems`: one item into `target`.
     fn eject_into(&mut self, pos: Pos, hopper: &View, target: &View, face: Direction) -> bool {
+        let audit_before = self.audit_view_before(&[hopper, target]);
         if self.containers().is_full(target, face) {
             return false;
         }
@@ -1318,6 +1346,7 @@ impl Game<'_> {
             match self.add_item(Some(pos), target, one, Some(face)) {
                 None => {
                     self.view_changed(target);
+                    self.audit_view_after(audit_before);
                     return true;
                 }
                 Some(rest) => self.put_back(hopper, slot, rest),
@@ -1437,6 +1466,7 @@ impl Game<'_> {
         source: &View,
         hopper: &View,
     ) -> bool {
+        let audit_before = self.audit_view_before(&[source, hopper]);
         for slot in source.slots_for_face_iter(Some(Direction::Down)) {
             {
                 let c = self.containers();
@@ -1462,6 +1492,7 @@ impl Game<'_> {
                         let (x, y, z) = source.parts[0].0;
                         self.jukebox_taken([x, y, z]);
                     }
+                    self.audit_view_after(audit_before);
                     return true;
                 }
                 Some(rest) => {
