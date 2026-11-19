@@ -1,0 +1,56 @@
+# One op client, bypass disabled in the fixture so protection is really exercised.
+wait 8
+cmd wg version
+expect reference 7.0.19
+cmd rg list -w contest
+expect plot9
+cmd tp @s 94.5 145 -34.5
+cmd /pos1 96,144,-32
+expect First position set
+cmd /pos2 99,147,-29
+expect Second position set
+cmd rg define guarded
+expect Region 'guarded' defined
+cmd rg flag guarded block-break deny
+expect Flag block-break updated
+cmd setblock 96 144 -32 minecraft:stone
+wait 1
+break 96 144 -32
+expect You don't have permission for this area
+cmd execute if block 96 144 -32 minecraft:stone
+expect conditional.pass
+cmd rg flag guarded block-break allow
+expect Flag block-break updated
+break 96 144 -32
+expect-none permission for this area
+wait 1
+cmd execute if block 96 144 -32 minecraft:air
+expect conditional.pass
+cmd rg flag guarded block-break none
+expect Flag block-break updated
+cmd rg flag guarded block-break deny -g nonmembers
+expect Flag block-break updated
+cmd setblock 96 144 -32 minecraft:stone
+break 96 144 -32
+expect You don't have permission for this area
+cmd rg addmember guarded Tester
+expect Added player Tester to region 'guarded'.
+break 96 144 -32
+expect-none permission for this area
+wait 1
+cmd execute if block 96 144 -32 minecraft:air
+expect conditional.pass
+cmd rg addmember -w world spawn Tester
+expect Added player Tester to region 'spawn'.
+cmd rg removemember -w world spawn Tester
+expect Removed player Tester from region 'spawn'.
+cmd rg addmember -w world nowhere Tester
+expect Could not find a region by that ID: nowhere
+cmd rg addmember -w world spawn NoSuchPlayer404
+expect Unknown player
+cmd rg save
+expect Regions saved
+cmd rg load
+expect Regions loaded
+cmd rg info guarded
+expect priority 0

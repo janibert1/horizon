@@ -2442,6 +2442,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hplug-plugin-worldguard"
+version = "0.1.0"
+dependencies = [
+ "hplug",
+ "hplug-plugin-claims",
+ "hplug-plugin-worldedit",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+]
+
+[[package]]
 name = "hplug-plugin-worlds"
 version = "0.1.0"
 dependencies = [

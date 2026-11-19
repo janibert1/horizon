@@ -1,0 +1,16 @@
+[package]
+name = "hplug-plugin-worldguard"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["plugin"]
+plugin = ["dep:hplug", "dep:hplug-plugin-claims", "hplug-plugin-worldedit/plugin"]
+
+[dependencies]
+hplug = { path = "../../sdk", optional = true }
+hplug-plugin-claims = { path = "../claims", optional = true }
+hplug-plugin-worldedit = { path = "../worldedit", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
