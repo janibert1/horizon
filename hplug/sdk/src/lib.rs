@@ -274,6 +274,7 @@ pub struct Plugin {
     chat: Vec<ChatFn>,
     action: Vec<ActionFn>,
     explosion: Vec<ExplosionFn>,
+    explosion_source: Vec<region_rules::ExplosionSourceFn>,
     cmd_filter: Vec<CommandFilterFn>,
     every: Vec<(u64, TickFn)>,
     shared: Mutex<Shared>,
@@ -310,6 +311,7 @@ impl Plugin {
             chat: vec![],
             action: vec![],
             explosion: vec![],
+            explosion_source: vec![],
             cmd_filter: vec![],
             every: vec![],
             shared: Default::default(),
@@ -400,6 +402,10 @@ impl Plugin {
     /// The server's player list is busy then, so `ctx.try_player()` is the record from the start of the tick. Return
     /// `Some(text)` to cancel it and tell the player `text` (empty: silently). Paper:
     /// `PlayerCommandPreprocessEvent`. The raw line (with arguments) is yours: do not log it.
+    /// Explosion block protection retaining the native source entity kind.
+    pub fn on_explosion_source(mut self, f: impl Fn(&mut Ctx, &str, [f64;3], Option<(u32,&str)>, &mut Vec<[i32;3]>) + Send + Sync + 'static) -> Self {
+        self.explosion_source.push(Box::new(f)); self
+    }
     pub fn on_command_line(
         mut self,
         f: impl Fn(&mut Ctx, &str, &str) -> Option<String> + Send + Sync + 'static,
@@ -1849,9 +1855,28 @@ impl Hooks for Plugin {
     fn fluid_level_change(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::FluidLevelChangeEvent<'_>) -> Flow {
         self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag:if e.fluid.contains("lava"){"lava-flow"}else{"water-flow"},player:None,detail:e.fluid})
     }
-    fn block_spread(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockSpreadEvent<'_>) -> Flow {
-        let flag=match e.kind {"grass"|"minecraft:grass_block"=>"grass-growth","mycelium"|"minecraft:mycelium"=>"mycelium-spread","vine"|"minecraft:vine"=>"vine-growth","sculk"|"minecraft:sculk"=>"sculk-growth",_=>return Flow::Continue};
+    fn block_spread(&self, level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockSpreadEvent<'_>) -> Flow {
+        let flag=match e.kind {
+            "fluid"=>if level.block_name(level.block_state([e.from.x,e.from.y,e.from.z])).is_some_and(|n|n.contains("lava")){"lava-flow"}else{"water-flow"},
+            "fire"=>"fire-spread",_=>return Flow::Continue,
+        };
         self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.to.x,e.to.y,e.to.z],flag,player:None,detail:e.kind})
+    }
+    fn block_fade(&self, level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockFadeEvent) -> Flow {
+        let Some(flag)=level.block_name(e.from).and_then(region_rules::fade_flag) else{return Flow::Continue;};
+        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag,player:None,detail:""})
+    }
+    fn block_form(&self, level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockFormEvent) -> Flow {
+        let Some(flag)=level.block_name(e.to).and_then(region_rules::form_flag) else{return Flow::Continue;};
+        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag,player:None,detail:""})
+    }
+    fn piston_move(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::PistonMoveEvent<'_>) -> Flow {
+        for p in e.push.iter().chain(e.destroy.iter()) {
+            for pos in [[p.x,p.y,p.z],[p.x+e.direction[0],p.y+e.direction[1],p.z+e.direction[2]]] {
+                if matches!(self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos,flag:"pistons",player:None,detail:""}),Flow::Cancel){return Flow::Cancel;}
+            }
+        }
+        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.piston.x,e.piston.y,e.piston.z],flag:"pistons",player:None,detail:""})
     }
     fn block_grow(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockGrowEvent<'_>) -> Flow {
         self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"crop-growth",player:None,detail:e.from})
@@ -2364,6 +2389,9 @@ impl Hooks for Plugin {
     }
     fn explosion_detonate(&self, host: &mut dyn Host, event: &mut ExplosionDetonateEvent<'_>) {
         guard(&self.id, "explosion_detonate", (), || {
+            for f in &self.explosion_source {
+                f(&mut Ctx{host,uuid:None,player:None,plugin_id:&self.id,shared:&self.shared},event.dimension,event.center,event.source,event.blocks);
+            }
             for f in &self.explosion {
                 f(
                     &mut Ctx {

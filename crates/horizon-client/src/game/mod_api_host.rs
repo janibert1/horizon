@@ -150,6 +150,9 @@ mod generated {
 }
 
 impl horizon_client::mod_api::LevelHost for super::GameLevel<'_> {
+    fn block_name(&self, state: BlockStateId) -> Option<&str> {
+        self.facts.states.get(state.0 as usize).map(|f| f.name.as_ref())
+    }
     fn block_state(&self, pos: [i32; 3]) -> BlockStateId {
         horizon_world::level::LevelAccess::block_state(self, BlockPos::new(pos[0], pos[1], pos[2]))
     }
