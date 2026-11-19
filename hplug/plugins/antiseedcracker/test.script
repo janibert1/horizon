@@ -1,0 +1,69 @@
+# AntiSeedCracker: the login/respawn hashed seed is hidden, seed commands are blocked, /locate is spoofed.
+# The test server's world seed is 12345; its real hashed seed (what vanilla sends) is 293737985876514017.
+cmd gamemode creative
+seed-dump
+expect-seed-not 293737985876514017
+cmd seed
+expect Access to world seed information is restricted.
+cmd say pad10
+cmd say pad11
+cmd say pad12
+cmd say pad13
+cmd say pad14
+cmd minecraft:seed
+expect Access to world seed information is restricted.
+cmd say pad20
+cmd say pad21
+cmd say pad22
+cmd say pad23
+cmd say pad24
+cmd execute as @s run seed
+expect Access to world seed information is restricted.
+cmd say pad30
+cmd say pad31
+cmd say pad32
+cmd say pad33
+cmd say pad34
+cmd seedfind
+expect Access to world seed information is restricted.
+# negative control: an ordinary command is not touched
+cmd list
+expect-none Access to world seed
+# /locate answers a fake place, with the jar's wording
+cmd locate structure minecraft:village
+expect The nearest Village is at [
+cmd say pad40
+cmd say pad41
+cmd say pad42
+cmd say pad43
+cmd say pad44
+cmd execute as @s run locate structure minecraft:stronghold
+expect The nearest Stronghold is at [
+# /asc
+cmd asc status
+expect Login Packet Intercept: ✔ enabled
+cmd asc toggle bogus
+expect Unknown feature 'bogus'
+cmd asc toggle locate false
+expect locate set to false
+cmd asc status
+expect /locate Spoof: ✘ disabled
+# negative control: with /locate spoofing off the real command answers
+cmd locate structure minecraft:village
+expect-none The nearest Village is at
+cmd asc toggle locate true
+expect locate set to true
+# the real hashed seed comes back when interception is off (a respawn / level change carries it)
+cmd asc toggle login false
+cmd asc toggle respawn false
+cmd execute in minecraft:the_nether run tp @s 0 100 0
+wait 3
+expect-seed 293737985876514017
+cmd asc toggle login true
+cmd asc toggle respawn true
+cmd execute in minecraft:overworld run tp @s 0.5 100 0.5
+wait 3
+expect-seed-not 293737985876514017
+seed-dump
+cmd asc stats
+expect Seed command blocked
