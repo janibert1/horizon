@@ -1,0 +1,3 @@
+# the op bypasses maintenance and switches it off; the stranger is let in again afterwards
+cmd maintenance off
+expect Maintenance mode is now deactivated.

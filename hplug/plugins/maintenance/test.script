@@ -1,0 +1,72 @@
+# Maintenance commands: whitelist, reason, motds, toggle, timers (fixture: plugins/Maintenance imported at first start)
+cmd maintenance status
+expect Maintenance mode is currently disabled.
+cmd mt whitelist
+expect Whitelisted players for maintenance:
+expect FixtureAlpha
+cmd maintenance add Tester
+expect Added Tester to the maintenance whitelist!
+cmd maintenance add Tester
+expect Tester already is in the maintenance whitelist!
+cmd maintenance remove Tester
+expect Removed Tester from the maintenance whitelist!
+cmd maintenance remove Tester
+expect This player is not in the maintenance whitelist!
+cmd maintenance add 11111111-2222-3333-4444-555555555555 FixtureBeta
+expect already is in the maintenance whitelist
+cmd maintenance add nobody-here
+expect There is no player online with that name.
+cmd maintenance setreason Server upgrade
+expect Set maintenance reason to: Server upgrade
+cmd maintenance motd
+expect List of your maintenance motds:
+expect Second fixture motd
+cmd maintenance setmotd 2 1 Changed first line
+expect Set line 1 of the 2. maintenance motd to Changed first line
+cmd maintenance setmotd 5 1 x
+expect You currently have 2 motds, so you have to pick a number between 1 and 3.
+cmd maintenance setmotd 2 3 x
+expect The second argument has to be the line number (1 or 2)!
+cmd maintenance removemotd 2
+expect Removed motd number 2.
+cmd maintenance removemotd 1
+expect You only have one motd, so you cannot remove any!
+cmd maintenance bogus
+expect /maintenance reload
+cmd maintenance help 9
+expect There is no page with that number!
+# timers
+cmd maintenance aborttimer
+expect There is currently no running timer.
+cmd maintenance endtimer 4s
+expect Maintenance is already disabled!
+cmd maintenance starttimer 30s
+expect Started timer: Maintenance mode will be activated in 30 seconds.
+cmd maintenance status
+expect disabled and will be enabled in
+cmd maintenance endtimer 5s
+expect There is already a timer scheduled!
+cmd maintenance aborttimer
+expect The current timer has been disabled.
+cmd maintenance starttimer 99999d
+expect The duration has to be less than 28 days!
+cmd maintenance starttimer 3s
+expect Started timer: Maintenance mode will be activated in 3 seconds.
+expect Maintenance mode will be enabled in 3 seconds.
+expect Maintenance mode is now activated.
+cmd maintenance status
+expect Maintenance mode is currently enabled.
+cmd maintenance on
+expect Maintenance is already enabled!
+# the server list follows maintenance (debug prints the motd the ping shows)
+cmd maintenance debug
+expect Currently under maintenance
+cmd maintenance debug
+cmd maintenance endtimer 3s
+expect Started timer: Maintenance mode will be deactivated in 3 seconds.
+expect Maintenance mode is now deactivated.
+cmd maintenance debug
+expect A Minecraft Server
+cmd maintenance debug
+cmd maintenance on
+expect Maintenance mode is now activated.

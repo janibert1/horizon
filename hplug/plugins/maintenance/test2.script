@@ -1,0 +1,3 @@
+# maintenance is on (test.script left it on): a stranger is refused at login
+# client: Stranger
+# expect-refused: The server is currently under maintenance!

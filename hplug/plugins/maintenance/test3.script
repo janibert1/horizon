@@ -1,0 +1,3 @@
+# a whitelisted name gets in during maintenance
+# client: Allowed
+wait 2
