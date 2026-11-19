@@ -1,0 +1,890 @@
+//! SQLite owns no game references. Every call below runs on the worker or offline importer.
+use crate::{
+    config::Config,
+    data::*,
+    params::{Action, Filter},
+};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params, types::Value};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::Path,
+    time::{Duration, Instant},
+};
+pub type Result<T> = std::result::Result<T, String>;
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+pub const TABLES: &[&str] = &[
+    "art_map",
+    "block",
+    "chat",
+    "command",
+    "container",
+    "item",
+    "database_lock",
+    "entity",
+    "entity_map",
+    "material_map",
+    "blockdata_map",
+    "session",
+    "sign",
+    "skull",
+    "user",
+    "username_log",
+    "version",
+    "world",
+];
+const EXTRA:&str = "
+CREATE TABLE IF NOT EXISTS co_horizon_history_flags(table_name TEXT, row_id INTEGER, rolled_back INTEGER, PRIMARY KEY(table_name,row_id));
+CREATE TABLE IF NOT EXISTS co_horizon_change(id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS co_horizon_link(table_name TEXT NOT NULL, row_id INTEGER NOT NULL, change_id INTEGER NOT NULL, PRIMARY KEY(table_name,row_id));
+CREATE INDEX IF NOT EXISTS co_horizon_link_change ON co_horizon_link(change_id);
+CREATE TABLE IF NOT EXISTS co_horizon_operations(id INTEGER PRIMARY KEY, owner TEXT, created INTEGER, mode TEXT, state TEXT);
+CREATE TABLE IF NOT EXISTS co_horizon_steps(operation INTEGER, sequence INTEGER, payload TEXT, applied INTEGER DEFAULT 0, PRIMARY KEY(operation,sequence));
+CREATE TABLE IF NOT EXISTS co_horizon_import(source TEXT, table_name TEXT, last_rowid INTEGER, complete INTEGER, PRIMARY KEY(source,table_name));
+";
+#[derive(Default)]
+struct Maps {
+    ids: HashMap<(String, String), i64>,
+}
+pub struct Store {
+    pub conn: Connection,
+    pub history: Option<Connection>,
+    pub config: Config,
+    maps: Maps,
+}
+pub fn initialize(conn: &Connection, prefix: &str) -> Result<()> {
+    conn.busy_timeout(Duration::from_millis(2000))
+        .map_err(err)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+    )
+    .map_err(err)?;
+    conn.execute_batch(&include_str!("../schema.sql").replace("co_", prefix))
+        .map_err(err)?;
+    conn.execute_batch(&EXTRA.replace("co_", prefix))
+        .map_err(err)?;
+    Ok(())
+}
+pub fn readonly(path: &Path) -> Result<Connection> {
+    let c = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(err)?;
+    c.busy_timeout(Duration::from_millis(250)).map_err(err)?;
+    c.execute_batch("PRAGMA query_only=ON;").map_err(err)?;
+    Ok(c)
+}
+impl Store {
+    pub fn open(path: &Path, history: Option<&Path>, config: Config) -> Result<Self> {
+        if let Some(p) = path.parent() {
+            std::fs::create_dir_all(p).map_err(err)?;
+        }
+        if history.is_some_and(|h| {
+            std::fs::canonicalize(h).ok() == std::fs::canonicalize(path).ok() && path.exists()
+        }) {
+            return Err("history must be a separate read-only database".into());
+        }
+        let conn = Connection::open(path).map_err(err)?;
+        initialize(&conn, &config.string("table-prefix", "co_"))?;
+        let history = history.map(readonly).transpose()?;
+        Ok(Self {
+            conn,
+            history,
+            config,
+            maps: Maps::default(),
+        })
+    }
+    pub fn memory() -> Result<Self> {
+        let c = Config::default();
+        let conn = Connection::open_in_memory().map_err(err)?;
+        initialize(&conn, "co_")?;
+        Ok(Self {
+            conn,
+            history: None,
+            config: c,
+            maps: Maps::default(),
+        })
+    }
+    fn prefix(&self) -> String {
+        self.config.string("table-prefix", "co_")
+    }
+    pub fn write_batch(&mut self, entries: &[Entry]) -> Result<usize> {
+        let p = self.prefix();
+        let tx = self.conn.transaction().map_err(err)?;
+        let result = (|| {
+            for e in entries {
+                insert(&tx, &p, &mut self.maps, e)?;
+            }
+            Ok(entries.len())
+        })();
+        match result {
+            Ok(n) => match tx.commit() {
+                Ok(()) => Ok(n),
+                Err(e) => {
+                    self.maps.ids.clear();
+                    Err(err(e))
+                }
+            },
+            Err(e) => {
+                self.maps.ids.clear();
+                Err(e)
+            }
+        }
+    }
+    /// Every query has a SQLite VM instruction deadline, row limit and bounded material decoding.
+    pub fn lookup(&mut self, f: &Filter, limit: usize, offset: usize) -> Result<Vec<Record>> {
+        let n = limit.checked_add(offset).ok_or("result window overflow")?;
+        if n > self.config.max_rows() + 1000 {
+            return Err("result window too large".into());
+        }
+        let mut rows = Vec::new();
+        let prefix = self.prefix();
+        for (source, conn) in
+            std::iter::once((0, &mut self.conn)).chain(self.history.as_mut().map(|c| (1, c)))
+        {
+            let deadline = Instant::now() + Duration::from_millis(self.config.timeout_ms());
+            conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
+                .map_err(err)?;
+            let found = query(conn, &prefix, source, f, n, false);
+            conn.progress_handler(0, None::<fn() -> bool>)
+                .map_err(err)?;
+            rows.extend(found?.0);
+        }
+        for row in rows.iter_mut().filter(|r| r.source == 1) {
+            let flag:Option<i64>=self.conn.query_row(&format!("SELECT rolled_back FROM {}horizon_history_flags WHERE table_name=?1 AND row_id=?2",self.prefix()),params![row.table,row.rowid],|r|r.get(0)).optional().map_err(err)?;
+            if let Some(flag) = flag {
+                row.rolled_back = (row.rolled_back & !1) | flag;
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.time
+                .cmp(&a.time)
+                .then_with(|| b.rowid.cmp(&a.rowid))
+                .then_with(|| a.source.cmp(&b.source))
+                .then_with(|| a.table.cmp(&b.table))
+        });
+        Ok(rows.into_iter().skip(offset).take(limit).collect())
+    }
+    pub fn count(&mut self, f: &Filter) -> Result<usize> {
+        let prefix = self.prefix();
+        let timeout = self.config.timeout_ms();
+        let mut total = 0;
+        for (source, conn) in
+            std::iter::once((0, &mut self.conn)).chain(self.history.as_mut().map(|c| (1, c)))
+        {
+            let deadline = Instant::now() + Duration::from_millis(timeout);
+            conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
+                .map_err(err)?;
+            let result = query(conn, &prefix, source, f, 0, true);
+            conn.progress_handler(0, None::<fn() -> bool>)
+                .map_err(err)?;
+            total += result?.1;
+        }
+        Ok(total)
+    }
+    pub fn plan(&mut self, f: &Filter, restore: bool) -> Result<Vec<Step>> {
+        let rows = self.lookup(f, self.config.max_rows() + 1, 0)?;
+        if rows.len() > self.config.max_rows() {
+            return Err("operation exceeds horizon-max-operation-rows; narrow t:/r:/u:".into());
+        }
+        let mut seen = HashSet::new();
+        let mut result = Vec::new();
+        for row in rows {
+            if !matches!(row.table.as_str(), "block" | "container" | "item" | "sign") {
+                continue;
+            }
+            if row.table == "block" && row.action == 2 {
+                continue;
+            }
+            if (row.rolled_back & 1 != 0) != restore {
+                continue;
+            }
+            let id = row
+                .change_id
+                .map(|id| format!("{}:{id}", row.source))
+                .unwrap_or_else(|| format!("{}:{}:{}", row.source, row.table, row.rowid));
+            if seen.insert(id) {
+                result.push(Step {
+                    record: row,
+                    reverse: !restore,
+                    mark_rolled: None,
+                });
+            }
+        }
+        if restore {
+            result.reverse();
+        }
+        Ok(result)
+    }
+    pub fn begin_operation(&self, owner: &str, mode: &str, steps: &[Step]) -> Result<i64> {
+        let p = self.prefix();
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        tx.execute(&format!("INSERT INTO {p}horizon_operations(owner,created,mode,state) VALUES(?1,?2,?3,'prepared')"),params![owner,now(),mode]).map_err(err)?;
+        let id = tx.last_insert_rowid();
+        for (n, step) in steps.iter().enumerate() {
+            tx.execute(
+                &format!(
+                    "INSERT INTO {p}horizon_steps(operation,sequence,payload) VALUES(?1,?2,?3)"
+                ),
+                params![id, n as i64, serde_json::to_string(step).map_err(err)?],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(id)
+    }
+    pub fn complete_step(&self, operation: i64, sequence: usize, applied: &Applied) -> Result<()> {
+        let p = self.prefix();
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        let r = &applied.step.record;
+        // A history source is immutable. Its rollback state is an overlay in the writable DB.
+        if r.source == 0 {
+            let value = i64::from(applied.step.mark_rolled.unwrap_or(applied.step.reverse));
+            if let Some(id) = r.change_id {
+                let mut q = tx
+                    .prepare(&format!(
+                        "SELECT table_name,row_id FROM {p}horizon_link WHERE change_id=?1"
+                    ))
+                    .map_err(err)?;
+                let links = q
+                    .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                    .map_err(err)?
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .map_err(err)?;
+                for (table, rowid) in links {
+                    if matches!(table.as_str(), "block" | "container" | "item") {
+                        tx.execute(&format!("UPDATE {p}{table} SET rolled_back=(rolled_back & ~1)|?1 WHERE rowid=?2"),params![value,rowid]).map_err(err)?;
+                    }
+                }
+            } else if matches!(r.table.as_str(), "block" | "container" | "item") {
+                tx.execute(
+                    &format!(
+                        "UPDATE {p}{} SET rolled_back=(rolled_back & ~1)|?1 WHERE rowid=?2",
+                        r.table
+                    ),
+                    params![value, r.rowid],
+                )
+                .map_err(err)?;
+            }
+        }
+        if r.source == 1 {
+            tx.execute(&format!("INSERT INTO {p}horizon_history_flags(table_name,row_id,rolled_back) VALUES(?1,?2,?3) ON CONFLICT(table_name,row_id) DO UPDATE SET rolled_back=excluded.rolled_back"),params![r.table,r.rowid,i64::from(applied.step.mark_rolled.unwrap_or(applied.step.reverse))]).map_err(err)?;
+        }
+        tx.execute(&format!("UPDATE {p}horizon_steps SET applied=1,payload=?1 WHERE operation=?2 AND sequence=?3"),params![serde_json::to_string(applied).map_err(err)?,operation,sequence as i64]).map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok(())
+    }
+    pub fn finish_operation(&self, id: i64) -> Result<()> {
+        self.conn
+            .execute(
+                &format!(
+                    "UPDATE {}horizon_operations SET state='completed' WHERE id=?1",
+                    self.prefix()
+                ),
+                [id],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+    pub fn undo(&self, owner: &str) -> Result<Vec<Applied>> {
+        let p = self.prefix();
+        let mut q=self.conn.prepare(&format!("SELECT payload FROM {p}horizon_steps WHERE applied=1 AND operation=(SELECT id FROM {p}horizon_operations WHERE owner=?1 AND state='completed' ORDER BY id DESC LIMIT 1) ORDER BY sequence DESC")).map_err(err)?;
+        q.query_map([owner], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .map(|r| serde_json::from_str(&r.map_err(err)?).map_err(err))
+            .collect()
+    }
+    /// Chunked purge deletes links/snapshots only for rows actually deleted, never VACUUMs on tick.
+    pub fn purge(&mut self, f: &Filter, chunk: usize) -> Result<(usize, bool)> {
+        let rows = self.lookup(f, chunk, 0)?;
+        let p = self.prefix();
+        let tx = self.conn.unchecked_transaction().map_err(err)?;
+        let mut deleted = 0;
+        for r in &rows {
+            if r.source != 0 {
+                return Err("purge cannot modify read-only history".into());
+            }
+            if !TABLES.contains(&r.table.as_str()) {
+                return Err("invalid table".into());
+            }
+            deleted += tx
+                .execute(
+                    &format!("DELETE FROM {p}{} WHERE rowid=?1", r.table),
+                    [r.rowid],
+                )
+                .map_err(err)?;
+            tx.execute(
+                &format!("DELETE FROM {p}horizon_link WHERE table_name=?1 AND row_id=?2"),
+                params![r.table, r.rowid],
+            )
+            .map_err(err)?;
+        }
+        for id in rows
+            .iter()
+            .filter_map(|r| r.change_id)
+            .collect::<HashSet<_>>()
+        {
+            tx.execute(&format!("DELETE FROM {p}horizon_change WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM {p}horizon_link WHERE change_id=?1)"),[id]).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok((deleted, rows.len() == chunk))
+    }
+}
+fn map_id(
+    c: &Connection,
+    p: &str,
+    m: &mut Maps,
+    table: &str,
+    column: &str,
+    value: &str,
+) -> Result<i64> {
+    let key = (table.to_owned(), value.to_owned());
+    if let Some(id) = m.ids.get(&key) {
+        return Ok(*id);
+    }
+    let existing = c
+        .query_row(
+            &format!("SELECT id FROM {p}{table} WHERE {column}=?1 LIMIT 1"),
+            [value],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let id = match existing {
+        Some(i) => i,
+        None => {
+            let id = c
+                .query_row(
+                    &format!("SELECT COALESCE(MAX(id),0)+1 FROM {p}{table}"),
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(err)?;
+            if table == "user" {
+                c.execute(
+                    &format!("INSERT INTO {p}user(id,time,user,uuid) VALUES(?1,?2,?3,'')"),
+                    params![id, now(), value],
+                )
+                .map_err(err)?;
+            } else {
+                c.execute(
+                    &format!("INSERT INTO {p}{table}(id,{column}) VALUES(?1,?2)"),
+                    params![id, value],
+                )
+                .map_err(err)?;
+            }
+            id
+        }
+    };
+    m.ids.insert(key, id);
+    Ok(id)
+}
+fn blockdata(c: &Connection, p: &str, m: &mut Maps, state: &str) -> Result<Option<Vec<u8>>> {
+    let Some((_, props)) = state.split_once('[') else {
+        return Ok(None);
+    };
+    let props = props.strip_suffix(']').ok_or("invalid block state")?;
+    let ids = props
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|v| map_id(c, p, m, "blockdata_map", "data", v).map(|id| id.to_string()))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Some(ids.join(",").into_bytes()))
+}
+fn insert(c: &Connection, p: &str, m: &mut Maps, e: &Entry) -> Result<()> {
+    let user = map_id(c, p, m, "user", "user", &e.actor.name)?;
+    if let Some(uuid) = &e.actor.uuid {
+        c.execute(
+            &format!("UPDATE {p}user SET uuid=?1 WHERE id=?2"),
+            params![uuid, user],
+        )
+        .map_err(err)?;
+    }
+    let world = map_id(c, p, m, "world", "world", world_alias(&e.world))?;
+    c.execute(
+        &format!("INSERT INTO {p}horizon_change(payload) VALUES(?1)"),
+        [serde_json::to_string(&e.change).map_err(err)?],
+    )
+    .map_err(err)?;
+    let id = c.last_insert_rowid();
+    let [x, y, z] = e.pos;
+    let link = |table: &str| -> Result<()> {
+        c.execute(
+            &format!("INSERT INTO {p}horizon_link(table_name,row_id,change_id) VALUES(?1,?2,?3)"),
+            params![table, c.last_insert_rowid(), id],
+        )
+        .map_err(err)?;
+        Ok(())
+    };
+    match &e.change {
+        Change::Block { before, after } => {
+            for (block, action) in [(before, 0), (after, 1)] {
+                if block.is_air() {
+                    continue;
+                }
+                let material = map_id(c, p, m, "material_map", "material", block.material())?;
+                let data = blockdata(c, p, m, &block.state)?;
+                c.execute(&format!("INSERT INTO {p}block(time,user,wid,x,y,z,type,data,meta,blockdata,action,rolled_back) VALUES(?1,?2,?3,?4,?5,?6,?7,0,NULL,?8,?9,0)"),params![e.time,user,world,x,y,z,material,data,action]).map_err(err)?;
+                link("block")?;
+            }
+        }
+        Change::Container { before, after, .. } => {
+            let mut deltas = Vec::new();
+            if let (Some(b), Some(a)) = (before, after) {
+                if crate::snbt::identity(b) == crate::snbt::identity(a) {
+                    let amount = stack_count(a) - stack_count(b);
+                    if amount != 0 {
+                        deltas.push((a, i64::from(amount > 0), amount.abs()));
+                    }
+                } else {
+                    deltas.push((b, 0, stack_count(b)));
+                    deltas.push((a, 1, stack_count(a)));
+                }
+            } else {
+                if let Some(b) = before {
+                    deltas.push((b, 0, stack_count(b)));
+                }
+                if let Some(a) = after {
+                    deltas.push((a, 1, stack_count(a)));
+                }
+            }
+            for (stack, action, amount) in deltas {
+                let item = stack_material(stack);
+                let material = map_id(c, p, m, "material_map", "material", &item)?;
+                c.execute(&format!("INSERT INTO {p}container(time,user,wid,x,y,z,type,data,amount,metadata,action,rolled_back) VALUES(?1,?2,?3,?4,?5,?6,?7,0,?8,NULL,?9,0)"),params![e.time,user,world,x,y,z,material,amount,action]).map_err(err)?;
+                link("container")?;
+            }
+        }
+        Change::ContainerDelta { .. } | Change::ContainerInventory { .. } => {
+            return Err("operation-only snapshot cannot be logged as a new event".into());
+        }
+        Change::Entity { kind, .. } => {
+            let t = map_id(c, p, m, "entity_map", "entity", kind)?;
+            c.execute(&format!("INSERT INTO {p}block(time,user,wid,x,y,z,type,data,meta,blockdata,action,rolled_back) VALUES(?1,?2,?3,?4,?5,?6,?7,0,NULL,NULL,3,0)"),params![e.time,user,world,x,y,z,t]).map_err(err)?;
+            link("block")?;
+        }
+        Change::Chat(text) | Change::Command(text) => {
+            let table = if matches!(e.change, Change::Chat(_)) {
+                "chat"
+            } else {
+                "command"
+            };
+            c.execute(&format!("INSERT INTO {p}{table}(time,user,wid,x,y,z,message) VALUES(?1,?2,?3,?4,?5,?6,?7)"),params![e.time,user,world,x,y,z,text]).map_err(err)?;
+            link(table)?;
+        }
+        Change::Session(login) => {
+            c.execute(&format!("INSERT INTO {p}session(time,user,wid,x,y,z,action) VALUES(?1,?2,?3,?4,?5,?6,?7)"),params![e.time,user,world,x,y,z,i64::from(*login)]).map_err(err)?;
+            link("session")?;
+        }
+        Change::Sign { front, lines } => {
+            let mut v = lines.clone();
+            v.resize(8, String::new());
+            c.execute(&format!("INSERT INTO {p}sign(time,user,wid,x,y,z,action,color,color_secondary,data,waxed,face,line_1,line_2,line_3,line_4,line_5,line_6,line_7,line_8) VALUES(?1,?2,?3,?4,?5,?6,1,0,0,0,0,?7,?8,?9,?10,?11,?12,?13,?14,?15)"),params![e.time,user,world,x,y,z,i64::from(!front),v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]]).map_err(err)?;
+            link("sign")?;
+        }
+        Change::Interaction(mat) => {
+            let t = map_id(c, p, m, "material_map", "material", mat)?;
+            c.execute(
+                &format!("INSERT INTO {p}block VALUES(?1,?2,?3,?4,?5,?6,?7,0,NULL,NULL,2,0)"),
+                params![e.time, user, world, x, y, z, t],
+            )
+            .map_err(err)?;
+            link("block")?;
+        }
+        Change::Item {
+            added,
+            stack,
+            amount,
+        } => {
+            let t = map_id(c, p, m, "material_map", "material", &stack_material(stack))?;
+            c.execute(
+                &format!("INSERT INTO {p}item VALUES(?1,?2,?3,?4,?5,?6,?7,NULL,?8,?9,0)"),
+                params![
+                    e.time,
+                    user,
+                    world,
+                    x,
+                    y,
+                    z,
+                    t,
+                    amount,
+                    if *added { 3i64 } else { 2i64 }
+                ],
+            )
+            .map_err(err)?;
+            link("item")?;
+        }
+        Change::Username { new, .. } => {
+            c.execute(
+                &format!("INSERT INTO {p}username_log(time,uuid,user) VALUES(?1,?2,?3)"),
+                params![e.time, e.actor.uuid.as_deref().unwrap_or(""), new],
+            )
+            .map_err(err)?;
+            link("username_log")?;
+        }
+    }
+    Ok(())
+}
+// SNBT strings are kept intact in the extension. These parsers only populate vanilla summary columns.
+fn stack_material(s: &str) -> String {
+    crate::snbt::item(s)
+}
+fn stack_count(s: &str) -> i64 {
+    crate::snbt::count(s)
+}
+
+fn query(
+    c: &Connection,
+    p: &str,
+    source: usize,
+    f: &Filter,
+    limit: usize,
+    count_only: bool,
+) -> Result<(Vec<Record>, usize)> {
+    let extension = c
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+            [format!("{p}horizon_link")],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(err)?;
+    let mut actions: BTreeMap<&str, Vec<&Action>> = BTreeMap::new();
+    for a in &f.actions {
+        actions.entry(&a.table).or_default().push(a);
+    }
+    let mut rows = Vec::new();
+    let mut count = 0usize;
+    for (table, actions) in actions {
+        if !TABLES.contains(&table) {
+            return Err("invalid action table".into());
+        }
+        let username = table == "username_log";
+        let has_action = matches!(table, "block" | "container" | "item" | "session" | "sign");
+        let has_material = matches!(table, "block" | "container" | "item");
+        let mat = if table == "block" {
+            "COALESCE(CASE WHEN v.action=3 THEN em.entity ELSE m.material END,'')".to_owned()
+        } else if has_material {
+            "COALESCE(m.material,'')".into()
+        } else {
+            "''".into()
+        };
+        let detail = match table {
+            "chat" | "command" => "COALESCE(v.message,'')",
+            "container" => "CAST(COALESCE(v.amount,0) AS TEXT)",
+            "sign" => {
+                "COALESCE(v.line_1,'')||' | '||COALESCE(v.line_2,'')||' | '||COALESCE(v.line_3,'')||' | '||COALESCE(v.line_4,'')"
+            }
+            "username_log" => "COALESCE(v.uuid,'')",
+            _ => "''",
+        };
+        let (world, coords) = if username {
+            ("''", "0,0,0")
+        } else {
+            "COALESCE(w.world,'')".pipe(|w| (w, "v.x,v.y,v.z"))
+        };
+        let action = if has_action {
+            "COALESCE(v.action,0)"
+        } else {
+            "0"
+        };
+        let rolled = if matches!(table, "block" | "container" | "item") {
+            "COALESCE(v.rolled_back,0)"
+        } else {
+            "0"
+        };
+        let data = if table == "block" {
+            "CAST(v.blockdata AS BLOB)"
+        } else {
+            "NULL"
+        };
+        let opaque = match table {
+            "block" => "(v.meta IS NOT NULL AND length(v.meta)>0)",
+            "container" => "(v.metadata IS NOT NULL AND length(v.metadata)>0)",
+            "item" => "(v.data IS NOT NULL AND length(v.data)>0)",
+            _ => "0",
+        };
+        let extcols = if extension {
+            "l.change_id,h.payload"
+        } else {
+            "NULL,NULL"
+        };
+        let mut sql = format!(
+            "SELECT v.rowid,v.time,{}, {world},{coords},{action},{mat},{detail},{rolled},{data},{opaque},{extcols} FROM {p}{table} v ",
+            if username {
+                "v.user"
+            } else {
+                "COALESCE(u.user,'#unknown')"
+            }
+        );
+        if !username {
+            sql.push_str(&format!(
+                "LEFT JOIN {p}user u ON u.id=v.user LEFT JOIN {p}world w ON w.id=v.wid "
+            ));
+        }
+        if has_material {
+            sql.push_str(&format!("LEFT JOIN {p}material_map m ON m.id=v.type "));
+        }
+        if table == "block" {
+            sql.push_str(&format!(
+                "LEFT JOIN {p}entity_map em ON em.id=v.type AND v.action=3 "
+            ));
+        }
+        if extension {
+            sql.push_str(&format!("LEFT JOIN {p}horizon_link l ON l.table_name='{table}' AND l.row_id=v.rowid LEFT JOIN {p}horizon_change h ON h.id=l.change_id "));
+        }
+        sql.push_str("WHERE v.time>=? AND v.time<=? ");
+        let mut values = vec![Value::Integer(f.since), Value::Integer(f.until)];
+        if !username {
+            if let Some(w) = &f.world {
+                sql.push_str("AND v.wid IN (SELECT id FROM ");
+                sql.push_str(&format!("{p}world WHERE world=? COLLATE NOCASE) "));
+                values.push(Value::Text(w.clone()));
+            }
+            if let Some((lo, hi)) = f.bounds {
+                for (i, col) in ["x", "y", "z"].iter().enumerate() {
+                    sql.push_str(&format!("AND v.{col} BETWEEN ? AND ? "));
+                    values.push(Value::Integer(i64::from(lo[i])));
+                    values.push(Value::Integer(i64::from(hi[i])));
+                }
+            }
+            if let (Some(center), Some(radius)) = (f.center, f.radius) {
+                for (i, col) in ["x", "y", "z"].iter().enumerate() {
+                    if radius[i] < 0 {
+                        continue;
+                    }
+                    sql.push_str(&format!("AND v.{col} BETWEEN ? AND ? "));
+                    values.push(Value::Integer(i64::from(center[i]) - i64::from(radius[i])));
+                    values.push(Value::Integer(i64::from(center[i]) + i64::from(radius[i])));
+                }
+            }
+        }
+        for (list, negative) in [(&f.users, false), (&f.not_users, true)] {
+            if list.is_empty() {
+                continue;
+            }
+            let user_col = if username { "v.user" } else { "u.user" };
+            sql.push_str(if negative { "AND NOT (" } else { "AND (" });
+            for (i, user) in list.iter().enumerate() {
+                if i > 0 {
+                    sql.push_str(" OR ");
+                }
+                if username {
+                    sql.push_str(&format!(
+                        "{user_col}=? COLLATE NOCASE OR v.uuid=? COLLATE NOCASE"
+                    ));
+                } else {
+                    sql.push_str(&format!(
+                        "{user_col}=? COLLATE NOCASE OR u.uuid=? COLLATE NOCASE"
+                    ));
+                }
+                values.push(Value::Text(user.clone()));
+                values.push(Value::Text(user.clone()));
+            }
+            sql.push_str(") ");
+        }
+        if has_action {
+            sql.push_str("AND (");
+            for (i, a) in actions.iter().enumerate() {
+                if i > 0 {
+                    sql.push_str(" OR ");
+                }
+                if let Some(code) = a.code {
+                    if table == "item" {
+                        sql.push_str(if code == 1 {
+                            "v.action IN (1,3,5,10,12)"
+                        } else {
+                            "v.action IN (0,2,4,6,7,8,9,11)"
+                        });
+                    } else {
+                        sql.push_str("v.action=?");
+                        values.push(Value::Integer(code));
+                    }
+                } else if table == "block" {
+                    sql.push_str("v.action IN (0,1)");
+                } else {
+                    sql.push_str("1=1");
+                }
+            }
+            sql.push_str(") ");
+        }
+        if has_material {
+            for (list, negative) in [(&f.include, false), (&f.exclude, true)] {
+                if list.is_empty() {
+                    continue;
+                }
+                sql.push_str(&format!(
+                    "AND {mat} {}IN ({}) ",
+                    if negative { "NOT " } else { "" },
+                    vec!["?"; list.len()].join(",")
+                ));
+                values.extend(list.iter().cloned().map(Value::Text));
+            }
+        }
+        if count_only {
+            count += c
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM ({sql})"),
+                    rusqlite::params_from_iter(values),
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(err)? as usize;
+            continue;
+        }
+        sql.push_str("ORDER BY v.time DESC,v.rowid DESC LIMIT ?");
+        values.push(Value::Integer(limit as i64));
+        let mut stmt = c.prepare(&sql).map_err(err)?;
+        let mut cursor = stmt
+            .query(rusqlite::params_from_iter(values))
+            .map_err(err)?;
+        let mut props: HashMap<i64, String> = HashMap::new();
+        while let Some(r) = cursor.next().map_err(err)? {
+            let mut record = Record {
+                source,
+                table: table.into(),
+                rowid: r.get(0).map_err(err)?,
+                time: r.get(1).map_err(err)?,
+                actor: r.get(2).map_err(err)?,
+                world: r.get(3).map_err(err)?,
+                pos: [
+                    r.get(4).map_err(err)?,
+                    r.get(5).map_err(err)?,
+                    r.get(6).map_err(err)?,
+                ],
+                action: r.get(7).map_err(err)?,
+                material: r.get(8).map_err(err)?,
+                detail: r.get(9).map_err(err)?,
+                rolled_back: r.get(10).map_err(err)?,
+                opaque_metadata: r.get(12).map_err(err)?,
+                change_id: None,
+                change: None,
+            };
+            // Columns 13/14 are extension id/payload (see SELECT layout).
+            record.change_id = r.get(13).map_err(err)?;
+            let payload: Option<String> = r.get(14).map_err(err)?;
+            record.change = payload
+                .map(|c| serde_json::from_str(&c).map_err(err))
+                .transpose()?;
+            if record.change.is_none() && table == "container" && !record.opaque_metadata {
+                let amount = record.detail.parse::<u32>().map_err(err)?;
+                record.change = Some(Change::ContainerDelta {
+                    material: record.material.clone(),
+                    amount,
+                    added: record.action == 1,
+                });
+            }
+            if record.change.is_none() && table == "block" && record.action < 2 {
+                let bytes: Option<Vec<u8>> = r.get(11).map_err(err)?;
+                let mut state = record.material.clone();
+                if let Some(bytes) = bytes {
+                    let text = std::str::from_utf8(&bytes).map_err(err)?;
+                    let mut pairs = Vec::new();
+                    for id in text.split(',').filter(|s| !s.is_empty()) {
+                        let id = id.parse::<i64>().map_err(err)?;
+                        let pair = if let Some(pair) = props.get(&id) {
+                            pair.clone()
+                        } else {
+                            let pair: String = c
+                                .query_row(
+                                    &format!("SELECT data FROM {p}blockdata_map WHERE id=?1"),
+                                    [id],
+                                    |r| r.get(0),
+                                )
+                                .map_err(err)?;
+                            props.insert(id, pair.clone());
+                            pair
+                        };
+                        if !pair.contains('=') {
+                            record.opaque_metadata = true;
+                        }
+                        pairs.push(pair);
+                    }
+                    if !pairs.is_empty() {
+                        state = format!("{state}[{}]", pairs.join(","));
+                    }
+                }
+                let block = Block { state, nbt: None };
+                record.change = Some(if record.action == 0 {
+                    Change::Block {
+                        before: block,
+                        after: Block::air(),
+                    }
+                } else {
+                    Change::Block {
+                        before: Block::air(),
+                        after: block,
+                    }
+                });
+            }
+            rows.push(record);
+        }
+    }
+    Ok((rows, count))
+}
+// Avoid dependencies for a one-expression tuple construction.
+trait Pipe: Sized {
+    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
+        f(self)
+    }
+}
+impl<T> Pipe for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compatible_log_lookup_and_rollback_flags() {
+        let mut db = Store::memory().unwrap();
+        let entry = Entry {
+            time: 100,
+            actor: Actor {
+                name: "Alex".into(),
+                uuid: Some("abc".into()),
+            },
+            world: "minecraft:overworld".into(),
+            pos: [3, 70, -5],
+            change: Change::Block {
+                before: Block {
+                    state: "minecraft:oak_stairs[facing=west,waterlogged=false]".into(),
+                    nbt: None,
+                },
+                after: Block {
+                    state: "minecraft:stone".into(),
+                    nbt: None,
+                },
+            },
+        };
+        db.write_batch(&[entry]).unwrap();
+        let f = Filter::new(200, Some("world"), Some([3, 70, -5]));
+        let mut f = Filter {
+            actions: vec![crate::params::action("block").unwrap()],
+            ..f
+        };
+        f.users = vec!["Alex".into()];
+        let rows = db.lookup(&f, 10, 0).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].world, "world");
+        let steps = db.plan(&f, false).unwrap();
+        assert_eq!(steps.len(), 1);
+        let op = db.begin_operation("Tester", "rollback", &steps).unwrap();
+        let step = steps[0].clone();
+        let change = step.record.change.clone().unwrap();
+        db.complete_step(
+            op,
+            0,
+            &Applied {
+                step,
+                before: change.clone(),
+                after: change,
+            },
+        )
+        .unwrap();
+        db.finish_operation(op).unwrap();
+        assert!(db.plan(&f, false).unwrap().is_empty());
+        assert_eq!(db.plan(&f, true).unwrap().len(), 1);
+        assert_eq!(db.undo("Tester").unwrap().len(), 1);
+        f.users = vec!["Alex' OR 1=1 --".into()];
+        assert!(db.lookup(&f, 10, 0).unwrap().is_empty());
+    }
+}

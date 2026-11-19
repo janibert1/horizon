@@ -1,0 +1,7 @@
+# client: Visitor
+cmd co status
+expect You do not have permission
+cmd coreprotect inspect
+expect You do not have permission
+cmd co rollback u:Tester t:1h r:5
+expect You do not have permission

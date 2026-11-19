@@ -1,0 +1,16 @@
+{
+  "help": "CoreProtect - /co lookup|inspect|rollback|restore|purge|near|undo|status|reload|consumer|help; params u: t: r: a: i: e: world: c:; /co l <page>",
+  "no_permission": "CoreProtect - You do not have permission to do that.",
+  "inspect_on": "CoreProtect - Inspector now enabled.",
+  "inspect_off": "CoreProtect - Inspector now disabled.",
+  "queued": "CoreProtect - Query queued.",
+  "busy": "CoreProtect - A previous operation is still running.",
+  "reloaded": "CoreProtect - Configuration reloaded.",
+  "status": "CoreProtect - ready={ready} queued={queued} written={written} rejected={rejected} failed={failed} paused={paused}",
+  "lookup_header": "CoreProtect - Lookup page {page} (more={more})",
+  "no_results": "CoreProtect - No results found.",
+  "operation_start": "CoreProtect - Operation started: {count} changes.",
+  "operation_done": "CoreProtect - Operation completed: {applied} applied, {skipped} skipped.",
+  "purged": "CoreProtect - Purged {count} records.",
+  "error": "CoreProtect - {error}"
+}

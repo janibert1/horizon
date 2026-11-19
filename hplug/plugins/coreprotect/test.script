@@ -1,0 +1,41 @@
+# One real headless client; server commands exercise the committed block audit path.
+cmd tp Tester 0.5 111 0.5
+wait 1
+cmd setblock 0 110 0 minecraft:stone
+cmd co lookup u:Tester t:1h r:5 a:+block i:stone
+expect Query queued
+expect +block minecraft:stone
+cmd co rollback u:Tester t:1h r:5 a:+block i:stone
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if block 0 110 0 minecraft:air run say CP_ROLLED_BACK
+expect CP_ROLLED_BACK
+cmd co restore u:Tester t:1h r:5 a:+block i:stone
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if block 0 110 0 minecraft:stone run say CP_RESTORED
+expect CP_RESTORED
+cmd co undo
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if block 0 110 0 minecraft:air run say CP_UNDONE
+expect CP_UNDONE
+# Negative control: absent user cannot match the earlier event.
+cmd co lookup u:DefinitelyAbsent t:1h r:5 a:block
+expect No results found
+cmd coreprotect inspect
+expect Inspector now enabled
+cmd setblock 1 110 0 minecraft:dirt
+break 1 110 0
+wait 1
+cmd execute if block 1 110 0 minecraft:dirt run say CP_INSPECT_DID_NOT_BREAK
+expect CP_INSPECT_DID_NOT_BREAK
+cmd co inspect
+expect Inspector now disabled
+chat CoreProtect chat fixture
+wait 1
+cmd co lookup u:Tester t:1h r:#world a:chat
+expect CoreProtect chat fixture
+cmd co lookup u:Tester t:1h r:#world a:session
+expect login
+cmd co status
+expect rejected=0
+cmd co reload
+expect Configuration reloaded
