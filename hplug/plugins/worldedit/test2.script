@@ -1,0 +1,58 @@
+# More engine-backed operations, and failure without losing undo history.
+cmd tp @s 96.5 150 -32.5
+cmd /gmask
+expect Mask updated
+cmd /limit -1
+cmd /sel cuboid
+cmd /pos1 104,150,-32
+cmd /pos2 106,152,-30
+cmd /set stone
+expect Edit complete: 27 blocks changed
+cmd /hollow 1
+expect Edit complete: 1 blocks changed
+cmd execute if block 105 151 -31 minecraft:air
+expect conditional.pass
+cmd execute if block 104 151 -31 minecraft:stone
+expect conditional.pass
+cmd /undo
+expect Edit complete: 1 blocks changed
+cmd /gmask stone
+cmd /replace stone dirt
+expect Edit complete: 27 blocks changed
+cmd /gmask
+cmd /move 2 east
+expect Edit complete:
+cmd execute if block 104 150 -32 minecraft:air
+expect conditional.pass
+cmd execute if block 108 150 -32 minecraft:dirt
+expect conditional.pass
+cmd /undo
+expect Edit complete:
+cmd execute if block 104 150 -32 minecraft:dirt
+expect conditional.pass
+cmd /stack 1 up
+expect Edit complete:
+cmd execute if block 104 153 -32 minecraft:dirt
+expect conditional.pass
+cmd /undo
+expect Edit complete:
+cmd /pos1 104,150,-32
+cmd /pos2 104,150,-32
+cmd /set stone
+expect Edit complete: 1 blocks changed
+cmd /copy
+expect Clipboard copied: 1 blocks
+cmd /rotate 45
+expect Rotation currently requires multiples of 90 degrees
+cmd /clearclipboard
+expect Cleared
+cmd /paste
+expect Clipboard is empty
+cmd /schem load medieval-house-opus
+expect Schematic loaded: medieval-house-opus
+cmd /schem save sponge.2 format-first
+expect Schematic saved: format-first
+cmd /schem load format-first
+expect Schematic loaded: format-first
+cmd /schem delete format-first
+expect Schematic deleted

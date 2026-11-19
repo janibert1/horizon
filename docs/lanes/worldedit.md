@@ -4,7 +4,7 @@ Reference installed on fedora, read-only inspection 2026-11-19:
 **WorldEdit 7.4.6+7648-00664b0**. This is the old ti-nov12b hplug port.
 Status: **in progress; not full parity and not ready for deployment**. No live
 server files or services were changed. hp integration is pending the shared
-build window (19:00 UTC) or the manager's warm-target notice.
+manager's initial hp-warm engine build, which is currently running (23:00 UTC window).
 
 | Java feature | Horizon implementation / remaining difference |
 |---|---|
@@ -14,17 +14,17 @@ build window (19:00 UTC) or the manager's warm-target notice.
 | `//set`, `//replace`, `//overlay`, `//walls`, `//outline`, `//naturalize`, `//hollow`, `//line` | Implemented; hollow currently uses cuboid wall distances. Overlay captures heights before modifying; line retains both original endpoints |
 | Sphere/cylinder/pyramid, hollow variants, `//generate` | Implemented; integer radii, voxel shell, bounded expression parser. Not every WorldEdit option/coordinate mode is supported |
 | `//fill`, `//fillr`, `//drain`, `//fixwater`, `//fixlava`, removeabove/below, replacenear, thaw/snow/green | Implemented; fill uses a bounded frontier; fluid repair currently converts existing fluid cells to sources rather than reconstructing missing fluid volume |
-| `//smooth`; smooth/gravity brushes | Captured terrain with height filtering / gravity compaction. Smooth's argument currently controls a clamped filter radius, **not Java's repeated Gaussian passes** |
-| `//copy`, `//cut`, `//paste`, `//rotate`, `//flip` | Per-player clipboard, offset, block states and block entities; axis flips and Y quarter turns. Entities/biomes are not pasted. Entity-bearing clipboard rotation/paste is refused where detected; block-state transforms are incomplete for rails, attachment sides, stair handedness and vertical flipping |
+| `//smooth`; smooth/gravity brushes | Captured terrain with height filtering / gravity compaction. Repeated 3x3 Gaussian passes, evaluated in bounded column batches; up to 100 passes per edit |
+| `//copy`, `//cut`, `//paste`, `//rotate`, `//flip` | Per-player clipboard, offset, block states and block entities; axis flips and Y quarter turns. Entities/biomes are not pasted. Biome data now survives Sponge v2/v3 I/O and clipboard transforms (v2 stores columns). Entity-bearing clipboard rotation/paste is refused where detected; block-state transforms are incomplete for rails, block-entity internals and uncommon orientation properties; rail shapes, attachment sides, stair handedness and vertical flipping are handled |
 | `//move`, `//stack` | Capture-before-write, then bounded source/destination passes, including overlapping regions |
-| `//undo`, `//redo`, `//clearhistory`, `//clearclipboard` | Per-player block/NBT history, reverse mutation order, configured edit count; extra `history.max-blocks` cap defaults to 1,000,000. No persisted session/history import or expiration yet |
+| `//undo`, `//redo`, `//clearhistory`, `//clearclipboard` | Per-player block/NBT history, reverse mutation order, configured edit count; extra `history.max-blocks` cap defaults to 1,000,000. Idle offline history expires using `history.expiration` (minutes); source history survives partial/failed undo. No persisted session/history import yet |
 | Masks/patterns | Block properties, unions, intersections, negation, probability, tags, existing/solid/surface/angle, weighted blocks, clipboard and hand patterns. Solid/angle classification approximates Java materials. The complete WorldEdit grammar is not implemented |
 | `//mask`, `//gmask`, `//limit`, `//fast`, `//perf` | Implemented; local mask is applied to brushes, global mask to scans. Fast controls neighbour updates. Inventory accounting, some config switches and unrestricted-limit permissions remain missing |
 | `//butcher`, `//count`, `//distr`, `//searchitem` | Implemented; butcher currently includes animals and omits the full Java flag set |
-| Sphere/cylinder/smooth/gravity/clipboard brushes | Bound to held item type per player. Tool subset: selection/far wand, navigation, information/inspection, block replacer. Other Java tools and brush types remain missing |
-| `//schem load/save/list/delete/formats` | Gzip NBT, Sponge v2/v3 read/write, safe filenames, no symlinks. Save accepts `<name> [sponge.2|sponge.3]`; full Java argument syntax and nested folders remain missing |
+| Sphere/cylinder/smooth/gravity/clipboard brushes | Bound to held item type per player. Tools: selection/far wand, navigation, information/inspection, block replacer, connected flood fill, stacker, long-range build and connected tree deletion. Tree generation, cycling and other brush types remain missing; brushes accept use-in-air raycasts and hollow sphere/cylinder binding |
+| `//schem load/save/list/delete/formats` | Gzip NBT, Sponge v2/v3 read/write, safe filenames, no symlinks. Save accepts `<name> [sponge.2|sponge.3]` and `[format] <name> [-f]`; nested folders remain missing. Loading and datafixing run on the native task pool |
 | Legacy `.schematic` | Runtime uses engine prepared numeric block-state table and full DataFixer. Custom numeric IDs are refused. The no-engine codec has a limited fallback mapper for pure tests |
-| `//regen` | **Missing**: no exposed asynchronous pristine terrain regeneration API |
+| `//regen` | Added asynchronous pristine-column API and a protected, audited, undoable batch adapter. **Pending compilation/runtime proof**; presently only the level being ticked with a generator is accepted |
 | `//schem share` | **Missing**: no upload-service integration; returns an explicit error |
 | Selection visualization / CUI | **Missing**; no fake visualization success |
 | `worldedit.*` permission nodes | Command checks implemented, including broad namespaces; exhaustive Java permission/option parity is unproven and incomplete |
@@ -52,10 +52,10 @@ skipped. There is no promise of a particular blocks/second rate.
 
 Configuration: `<config-dir>/hplug/worldedit/config.yml`; schematics currently use
 `<config-dir>/hplug/worldedit/schematics/`. Read options include wand item,
-max-blocks-changed default/maximum, max-brush-radius, and history size/max-blocks.
+max-blocks-changed default/maximum, max-brush-radius, and history size/max-blocks/expiration, max radius, polygon points, disallowed blocks and schematic saving directory.
 The real config is included as a non-secret fixture, but **not every key is acted
 on**: inventory usage, logging customization, scripts, snapshots, CUI, navigation
-wand options, sessions and disallowed blocks still need completion.
+wand options and persisted sessions still need completion.
 
 The four small real `.schem` inputs supplied by Jan are copied into the fixture:
 `medieval-house-astra`, `medieval-house-opus`, `medieval-house`, `cottage`.
@@ -78,3 +78,7 @@ No jars, decompiled code, exported game data or prepared resources are committed
 Separate support commits: `672f9a5e14` (SDK rules), `5d885d5785` (legacy state
 lookup), `c59aee5691` (read-only level names/source-aware protection). CoreProtect's
 own audit bridge is a dependency, not included in these plugin changes.
+
+## Additional work awaiting the shared build
+
+Sponge v3 offset handling was corrected against the live 7.4.6 writer/reader: Offset is already minimum minus copy origin; Metadata.WorldEdit.Origin is not subtracted again. Codec coverage now includes nonzero metadata origins, biome round trips and entity format normalization. Block entities and entities are datafixed on load. Additional hp scripts cover hollow, masks, overlapping move/undo, stack, transforms, format-first saves, smoothing and empty history. These scripts have not run yet.

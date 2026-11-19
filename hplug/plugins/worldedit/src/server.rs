@@ -26,10 +26,12 @@ struct Session {
     mask: Mask,
     gmask: Mask,
     limit: usize,
+    limit_set: bool,
     fast: bool,
     brushes: HashMap<String, Brush>,
     tools: HashMap<String, Tool>,
     rng: u64,
+    last_active: Instant,
 }
 impl Default for Session {
     fn default() -> Self {
@@ -46,10 +48,12 @@ impl Default for Session {
             mask: Mask::Any,
             gmask: Mask::Any,
             limit: schematic::MAX_BLOCKS,
+            limit_set: false,
             fast: false,
             brushes: HashMap::new(),
             tools: HashMap::new(),
             rng: 0x953dee0419d9f19b,
+            last_active: Instant::now(),
         }
     }
 }
@@ -59,6 +63,10 @@ enum Tool {
     Info,
     Replacer(Pattern),
     Navigation,
+    FloodFill(Pattern, i32),
+    Stacker(i32, Mask),
+    LongRange(Pattern, Pattern),
+    Deltree,
 }
 fn held_item(ctx: &Ctx) -> Result<String, String> {
     let u = ctx.player_uuid().ok_or("Player required")?;
@@ -78,6 +86,7 @@ struct Brush {
     pattern: Pattern,
     radius: i32,
     height: i32,
+    hollow: bool,
 }
 #[derive(Clone)]
 struct Snapshot {
@@ -93,11 +102,12 @@ struct Change {
 #[derive(Clone)]
 struct History {
     dimension: String,
-    changes: Vec<Change>,
+    changes: Arc<Vec<Change>>,
 }
 #[derive(Clone)]
 enum Operation {
     Set(Pattern),
+    Regen,
     Replace(Mask, Pattern),
     Walls(Pattern, bool),
     Overlay(Pattern),
@@ -116,6 +126,7 @@ enum Operation {
     Flood {
         pattern: Pattern,
         recursive: bool,
+        source: Mask,
     },
     Pyramid(Pattern, bool),
     Copy {
@@ -128,7 +139,7 @@ enum Operation {
         air: bool,
     },
     History {
-        changes: Vec<Change>,
+        changes: Arc<Vec<Change>>,
         reverse: bool,
     },
     Count(Option<Mask>),
@@ -142,12 +153,25 @@ struct Transfer {
     remove: bool,
     step: i32,
 }
+type PristineResult = Arc<Mutex<Option<Result<NativeBlockEdit, String>>>>;
+struct Pristine {
+    chunk: [i32; 2],
+    waiting: PristineResult,
+    ready: bool,
+    palette: Vec<String>,
+    columns: [Vec<NativeBlockRun>; 256],
+    nbt: HashMap<Pos, String>,
+    started: Instant,
+}
 struct Job {
+    pristine: Option<Pristine>,
     pending: Option<Pos>,
     held_chunk: Option<[i32; 2]>,
     chunk_wait_since: Option<Instant>,
     after_capture: Option<Operation>,
     heights: HashMap<[i32; 2], i32>,
+    filtered_heights: HashMap<[i32; 2], i32>,
+    smoothing: Option<(i32, Scan, HashMap<[i32; 2], i32>)>,
     frontier: Option<VecDeque<Pos>>,
     visited: HashSet<Pos>,
     transfer: Option<Transfer>,
@@ -161,6 +185,7 @@ struct Job {
     gmask: Mask,
     limit: usize,
     changes: Vec<Change>,
+    disallowed: HashSet<String>,
     read: usize,
     skipped: usize,
     counts: BTreeMap<String, u64>,
@@ -171,6 +196,13 @@ struct Job {
     started: Instant,
     history_kind: u8,
 }
+struct SchematicTask {
+    uuid: u128,
+    name: String,
+    result: Arc<Mutex<Option<Result<Clipboard, String>>>>,
+    started: Instant,
+}
+static SCHEMATIC_TASKS: Mutex<Vec<SchematicTask>> = Mutex::new(Vec::new());
 static SESSIONS: OnceLock<Mutex<HashMap<u128, Session>>> = OnceLock::new();
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 fn sessions() -> std::sync::MutexGuard<'static, HashMap<u128, Session>> {
@@ -306,11 +338,21 @@ fn corner(ctx: &mut Ctx, p: Pos, second: bool) -> Result<(), String> {
             s.first = Some(p);
             s.second = Some(p);
         } else {
-            if s.points.len() >= 1000 {
+            let max = cfg_i(ctx, &["limits", "max-polygonal-points", "maximum"], 20);
+            if s.points.len()
+                >= if max < 0 {
+                    1000
+                } else {
+                    max.min(1000) as usize
+                }
+            {
                 return Err("Polygon point limit".into());
             }
             s.points.push([p[0], p[2]]);
-            s.second = Some(p);
+            let previous = s.second.unwrap_or(p);
+            let first = s.first.unwrap_or(p);
+            s.first = Some([first[0], first[1].min(p[1]), first[2]]);
+            s.second = Some([p[0], previous[1].max(p[1]), p[2]]);
         }
         if s.points.len() >= 3 {
             let a = s.first.unwrap();
@@ -398,15 +440,24 @@ fn selected(ctx: &Ctx) -> Result<Region, String> {
 }
 fn busy(uuid: u128) -> bool {
     JOBS.lock().unwrap().iter().any(|j| j.uuid == uuid)
+        || SCHEMATIC_TASKS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|j| j.uuid == uuid)
 }
 fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Result<(), String> {
     let p = ctx.try_player().ok_or("Player required")?.clone();
     if busy(p.uuid) {
         return Err("An edit is already running; //cancel first".into());
     }
-    let size = region
-        .bounding_volume()
-        .ok_or("Selection volume overflow")?;
+    let size = if let Operation::History { changes, .. } = &op {
+        changes.len() as u64
+    } else {
+        region
+            .bounding_volume()
+            .ok_or("Selection volume overflow")?
+    };
     if size > schematic::MAX_BLOCKS as u64 {
         return Err("Selection scan exceeds 8,000,000 blocks; split the region".into());
     }
@@ -417,6 +468,7 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
             mask: old.mask.clone(),
             gmask: old.gmask.clone(),
             limit: old.limit,
+            limit_set: old.limit_set,
             clipboard: old.clipboard.clone(),
             fast: old.fast,
             rng: old.rng,
@@ -425,18 +477,31 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
     };
     let maximum = cfg_i(ctx, &["limits", "max-blocks-changed", "maximum"], -1);
     let default = cfg_i(ctx, &["limits", "max-blocks-changed", "default"], -1);
-    let limit = s
-        .limit
-        .min(if maximum < 0 {
-            usize::MAX
-        } else {
-            maximum as usize
-        })
-        .min(if default < 0 {
-            usize::MAX
-        } else {
-            default as usize
-        });
+    let unrestricted = ctx.has_perm(p.uuid, &p.name, "worldedit.limit.unrestricted");
+    let requested = if s.limit_set {
+        s.limit
+    } else if default < 0 {
+        schematic::MAX_BLOCKS
+    } else {
+        default as usize
+    };
+    let limit = requested.min(if maximum < 0 || unrestricted {
+        usize::MAX
+    } else {
+        maximum as usize
+    });
+    let disallowed = if ctx.has_perm(p.uuid, &p.name, "worldedit.anyblock") {
+        HashSet::new()
+    } else {
+        config(ctx)["limits"]["disallowed-blocks"]
+            .as_sequence()
+            .map(|v| {
+                v.iter()
+                    .filter_map(|s| s.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let clip = if let Operation::Copy { origin, .. } = op {
         let (lo, hi) = region.bounds();
         let size = std::array::from_fn(|i| (i64::from(hi[i]) - i64::from(lo[i]) + 1) as u32);
@@ -448,17 +513,25 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
             block_entities: BTreeMap::new(),
             entities: vec![],
             biomes: None,
-            data_version: 0,
+            data_version: horizon_world::datafix::CURRENT,
         })
     } else {
         None
     };
+    let limit = if matches!(op, Operation::History { .. } | Operation::Count(_)) {
+        usize::MAX
+    } else {
+        limit
+    };
     JOBS.lock().unwrap().push_back(Job {
+        pristine: None,
         pending: None,
         held_chunk: None,
         chunk_wait_since: None,
         after_capture: None,
         heights: HashMap::new(),
+        filtered_heights: HashMap::new(),
+        smoothing: None,
         frontier: None,
         visited: HashSet::new(),
         transfer: None,
@@ -472,6 +545,7 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
         gmask: s.gmask,
         limit,
         changes: vec![],
+        disallowed,
         read: 0,
         skipped: 0,
         counts: BTreeMap::new(),
@@ -552,6 +626,17 @@ fn desired(ctx: &Ctx, j: &Job, p: Pos, old: &Snapshot, r: f64, hand: &str) -> Op
     };
     match &j.op {
         Operation::Set(pat) => pattern(pat),
+        Operation::Regen => {
+            let data = j.pristine.as_ref()?;
+            let index = ((p[2] & 15) * 16 + (p[0] & 15)) as usize;
+            let run = data.columns[index].iter().find(|run| {
+                p[1] >= run.y && i64::from(p[1]) < i64::from(run.y) + i64::from(run.height)
+            })?;
+            Some(Snapshot {
+                state: data.palette.get(run.block as usize)?.clone(),
+                nbt: data.nbt.get(&p).cloned(),
+            })
+        }
         Operation::Replace(mask, pat) => {
             if mask.matches(&view, p, r) {
                 pattern(pat)
@@ -733,18 +818,8 @@ fn desired(ctx: &Ctx, j: &Job, p: Pos, old: &Snapshot, r: f64, hand: &str) -> Op
             let c = j.pattern_clip.as_ref()?;
             let q: Pos = std::array::from_fn(|i| p[i] - lo[i]);
             let top = *j.heights.get(&[p[0], p[2]]).unwrap_or(&(lo[1] - 1));
-            let mut sum = 0i64;
-            let mut count = 0;
-            let radius = (*iterations).clamp(1, 8);
-            for dx in -radius..=radius {
-                for dz in -radius..=radius {
-                    let x = (p[0] + dx).clamp(lo[0], hi[0]);
-                    let z = (p[2] + dz).clamp(lo[2], hi[2]);
-                    sum += i64::from(*j.heights.get(&[x, z]).unwrap_or(&(lo[1] - 1)));
-                    count += 1;
-                }
-            }
-            let new_top = (sum as f64 / f64::from(count)).round() as i32;
+            let _ = iterations;
+            let new_top = *j.filtered_heights.get(&[p[0], p[2]]).unwrap_or(&top);
             if p[1] > new_top {
                 return air();
             }
@@ -775,8 +850,12 @@ fn desired(ctx: &Ctx, j: &Job, p: Pos, old: &Snapshot, r: f64, hand: &str) -> Op
             }
             air()
         }
-        Operation::Flood { pattern: pat, .. } => {
-            if syntax::is_air(&old.state) {
+        Operation::Flood {
+            pattern: pat,
+            source,
+            ..
+        } => {
+            if source.matches(&view, p, r) {
                 pattern(pat)
             } else {
                 None
@@ -831,6 +910,14 @@ fn after_capture(j: &mut Job) -> bool {
     };
     j.pattern_clip = j.clip.take().map(Arc::new);
     j.op = op;
+    if let Operation::Smooth(passes) = j.op {
+        let (lo, hi) = j.region.bounds();
+        j.smoothing = Some((
+            passes.clamp(1, 100),
+            Scan::new(&Region::cuboid([lo[0], 0, lo[2]], [hi[0], 0, hi[2]])),
+            HashMap::new(),
+        ));
+    }
     if matches!(j.op, Operation::Overlay(_)) {
         let (lo, mut hi) = j.region.bounds();
         hi[1] = hi[1].saturating_add(1);
@@ -902,15 +989,29 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
     let mut ss = sessions();
     let s = ss.entry(j.uuid).or_default();
     s.rng = j.rng;
+    s.last_active = Instant::now();
     let count = j.changes.len();
     let copied = j.clip.as_ref().map(|c| c.blocks.len());
+    if (reason.is_some() || j.skipped > 0)
+        && let Operation::History { changes, .. } = &j.op
+    {
+        let original = History {
+            dimension: j.dimension.clone(),
+            changes: changes.clone(),
+        };
+        if j.history_kind == 1 {
+            s.undo.push_back(original);
+        } else if j.history_kind == 2 {
+            s.redo.push_back(original);
+        }
+    }
     if let Some(c) = j.clip {
         s.clipboard = Some(Arc::new(c));
     }
     if !j.changes.is_empty() {
         let h = History {
             dimension: j.dimension.clone(),
-            changes: j.changes,
+            changes: Arc::new(j.changes),
         };
         if j.history_kind == 1 {
             s.redo.push_back(h);
@@ -959,10 +1060,90 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
     ctx.tell(j.uuid, msg);
 }
 fn tick(ctx: &mut Ctx) {
+    {
+        let mut tasks = SCHEMATIC_TASKS.lock().unwrap();
+        tasks.retain(|task| {
+            let result = task.result.lock().unwrap_or_else(|e| e.into_inner()).take();
+            match result {
+                Some(Ok(c)) => {
+                    let n = c.blocks.len();
+                    sessions().entry(task.uuid).or_default().clipboard = Some(Arc::new(c));
+                    ctx.tell(
+                        task.uuid,
+                        format!("Schematic loaded: {} ({n} blocks).", task.name),
+                    );
+                    false
+                }
+                Some(Err(e)) => {
+                    ctx.tell(task.uuid, e);
+                    false
+                }
+                None if task.started.elapsed().as_secs() > 180 => {
+                    ctx.tell(task.uuid, "Schematic load timed out.");
+                    false
+                }
+                None => true,
+            }
+        });
+    }
+
+    if ctx.tick() % 200 == 0 {
+        let online: HashSet<_> = ctx.online().into_iter().map(|p| p.uuid).collect();
+        let expiry = cfg_i(ctx, &["history", "expiration"], 10);
+        let mut ss = sessions();
+        for (u, s) in ss.iter_mut() {
+            if online.contains(u) {
+                s.last_active = Instant::now();
+            } else if expiry >= 0 && s.last_active.elapsed().as_secs() >= expiry as u64 * 60 {
+                s.undo.clear();
+                s.redo.clear();
+            }
+        }
+    }
     let Some(mut j) = JOBS.lock().unwrap().pop_front() else {
         return;
     };
     let start = Instant::now();
+    if let Some((mut passes, mut scan, mut output)) = j.smoothing.take() {
+        let (lo, hi) = j.region.bounds();
+        let input = if j.filtered_heights.is_empty() {
+            &j.heights
+        } else {
+            &j.filtered_heights
+        };
+        let mut exhausted = false;
+        for _ in 0..256 {
+            if start.elapsed().as_micros() >= 3000 {
+                break;
+            }
+            let Some(p) = scan.next() else {
+                exhausted = true;
+                break;
+            };
+            let h = crate::terrain::gaussian_height(
+                [p[0], p[2]],
+                [lo[0], lo[2]],
+                [hi[0], hi[2]],
+                |q| *input.get(&q).unwrap_or(&(lo[1] - 1)),
+            );
+            output.insert([p[0], p[2]], h);
+        }
+        if exhausted {
+            j.filtered_heights = output;
+            passes -= 1;
+            if passes > 0 {
+                j.smoothing = Some((
+                    passes,
+                    Scan::new(&Region::cuboid([lo[0], 0, lo[2]], [hi[0], 0, hi[2]])),
+                    HashMap::new(),
+                ));
+            }
+        } else {
+            j.smoothing = Some((passes, scan, output));
+        }
+        JOBS.lock().unwrap().push_back(j);
+        return;
+    }
     let mut edit = NativeBlockEdit {
         neighbour_updates: !j.fast,
         ..Default::default()
@@ -978,7 +1159,9 @@ fn tick(ctx: &mut Ctx) {
         if start.elapsed().as_micros() > 3000 {
             break;
         }
-        if j.changes.len() + proposed.len() >= j.limit {
+        if !matches!(j.op, Operation::Copy { cut: false, .. })
+            && j.changes.len() + proposed.len() >= j.limit
+        {
             done = true;
             reason = Some("Block change limit reached".into());
             break;
@@ -1033,6 +1216,75 @@ fn tick(ctx: &mut Ctx) {
             break;
         }
         j.chunk_wait_since = None;
+        if matches!(j.op, Operation::Regen) {
+            if j.pristine.as_ref().is_none_or(|data| data.chunk != chunk) {
+                let waiting: PristineResult = Arc::new(Mutex::new(None));
+                let output = waiting.clone();
+                if !ctx.host.pristine_chunk(
+                    &j.dimension,
+                    chunk,
+                    Box::new(move |result| {
+                        *output.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                    }),
+                ) {
+                    done = true;
+                    reason = Some("Pristine generation is unavailable for this dimension".into());
+                    break;
+                }
+                j.pristine = Some(Pristine {
+                    chunk,
+                    waiting,
+                    ready: false,
+                    palette: vec![],
+                    columns: std::array::from_fn(|_| Vec::new()),
+                    nbt: HashMap::new(),
+                    started: Instant::now(),
+                });
+            }
+            let data = j.pristine.as_mut().unwrap();
+            if !data.ready {
+                let result = data
+                    .waiting
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                match result {
+                    Some(Ok(edit)) => {
+                        data.palette = edit.palette;
+                        for run in edit.runs {
+                            let index = ((run.z & 15) * 16 + (run.x & 15)) as usize;
+                            data.columns[index].push(run);
+                        }
+                        data.nbt = edit
+                            .block_entities
+                            .into_iter()
+                            .map(|b| ([b.x, b.y, b.z], b.nbt))
+                            .collect();
+                        data.ready = true;
+                    }
+                    Some(Err(e)) => {
+                        done = true;
+                        reason = Some(e);
+                        break;
+                    }
+                    None => {
+                        if data.started.elapsed().as_secs() > 180 {
+                            done = true;
+                            reason = Some("Pristine generation timed out".into());
+                        } else {
+                            j.pending = Some(p);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        // Repeated positions in a move/stack undo must observe the preceding
+        // write, rather than sampling several snapshots before a single batch.
+        if proposed.iter().any(|c: &Change| c.pos == p) {
+            j.pending = Some(p);
+            break;
+        }
         j.read += 1;
         if !j.region.contains(p) {
             continue;
@@ -1041,8 +1293,18 @@ fn tick(ctx: &mut Ctx) {
             j.skipped += 1;
             continue;
         };
-        if let Operation::Flood { recursive, .. } = &j.op {
-            if !syntax::is_air(&before.state) {
+        if let Operation::Flood {
+            recursive, source, ..
+        } = &j.op
+        {
+            if !source.matches(
+                &WorldView {
+                    ctx,
+                    dimension: &j.dimension,
+                },
+                p,
+                0.0,
+            ) {
                 continue;
             }
             let recursive = *recursive;
@@ -1057,25 +1319,6 @@ fn tick(ctx: &mut Ctx) {
             }
         }
         let r = rand(&mut j.rng);
-        if !matches!(j.op, Operation::History { .. })
-            && (!j.mask.matches(
-                &WorldView {
-                    ctx,
-                    dimension: &j.dimension,
-                },
-                p,
-                r,
-            ) || !j.gmask.matches(
-                &WorldView {
-                    ctx,
-                    dimension: &j.dimension,
-                },
-                p,
-                r,
-            ))
-        {
-            continue;
-        }
         if let Operation::Count(m) = &j.op {
             if m.as_ref().is_none_or(|m| {
                 m.matches(
@@ -1126,6 +1369,25 @@ fn tick(ctx: &mut Ctx) {
                 }
             }
         }
+        if !matches!(j.op, Operation::History { .. })
+            && (!j.mask.matches(
+                &WorldView {
+                    ctx,
+                    dimension: &j.dimension,
+                },
+                p,
+                r,
+            ) || !j.gmask.matches(
+                &WorldView {
+                    ctx,
+                    dimension: &j.dimension,
+                },
+                p,
+                r,
+            ))
+        {
+            continue;
+        }
         let after = if let Operation::History { changes, reverse } = &j.op {
             Some(if *reverse {
                 changes[changes.len() - j.read].before.clone()
@@ -1139,6 +1401,13 @@ fn tick(ctx: &mut Ctx) {
             continue;
         };
         if before.state == after.state && before.nbt == after.nbt {
+            continue;
+        }
+        if !matches!(j.op, Operation::History { .. })
+            && j.disallowed
+                .contains(after.state.split('[').next().unwrap_or(&after.state))
+        {
+            j.skipped += 1;
             continue;
         }
         if !may_edit(
@@ -1268,6 +1537,10 @@ fn pattern_arg(args: &Args, n: usize) -> Result<Pattern, String> {
     Pattern::parse(args.get(n).map(String::as_str).ok_or("Pattern required")?)
 }
 fn radius_region(ctx: &Ctx, r: i32, height: Option<i32>) -> Result<Region, String> {
+    let max = cfg_i(ctx, &["limits", "max-radius"], -1);
+    if max >= 0 && i64::from(r) > max {
+        return Err("Maximum radius exceeded".into());
+    }
     let p = point(ctx.try_player().ok_or("Player required")?);
     Ok(if let Some(h) = height {
         Region::Cylinder {
@@ -1283,6 +1556,29 @@ fn radius_region(ctx: &Ctx, r: i32, height: Option<i32>) -> Result<Region, Strin
         }
     })
 }
+fn schematic_dir(ctx: &Ctx) -> Result<PathBuf, String> {
+    let c = config(ctx);
+    let name = c["saving"]["dir"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("schematics");
+    let path = std::path::Path::new(name);
+    if path
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err("saving.dir must be a relative folder".into());
+    }
+    let base = config_path(ctx)?;
+    let mut dir = base;
+    for part in path.components() {
+        dir.push(part);
+        if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("Schematic directory symlinks are disabled".into());
+        }
+    }
+    Ok(dir)
+}
 fn path_for(ctx: &Ctx, name: &str) -> Result<PathBuf, String> {
     if name.is_empty()
         || name == "."
@@ -1294,7 +1590,7 @@ fn path_for(ctx: &Ctx, name: &str) -> Result<PathBuf, String> {
     {
         return Err("Use a plain schematic filename".into());
     }
-    let dir = config_path(ctx)?.join("schematics");
+    let dir = schematic_dir(ctx)?;
     std::fs::create_dir_all(&dir).map_err(err)?;
     let p = dir.join(
         if name.ends_with(".schem") || name.ends_with(".schematic") {
@@ -1308,18 +1604,75 @@ fn path_for(ctx: &Ctx, name: &str) -> Result<PathBuf, String> {
     }
     Ok(p)
 }
+fn upgrade_nbt(
+    value: &mut crate::nbt::Nbt,
+    ty: horizon_world::datafix::schema::Ty,
+    from: i32,
+) -> Result<(), String> {
+    let (mut tag, _) = horizon_world::nbt::parse_snbt(&value.snbt()).map_err(err)?;
+    horizon_world::datafix::update(ty, &mut tag, from, horizon_world::datafix::CURRENT);
+    let bytes = horizon_world::nbt::write_named(
+        &horizon_world::nbt::NamedTag {
+            name: "".into(),
+            tag,
+        },
+        Default::default(),
+    )
+    .map_err(err)?;
+    *value = crate::nbt::read(&bytes)?.1;
+    Ok(())
+}
+fn load_schematic_file(path: &std::path::Path) -> Result<Clipboard, String> {
+    if std::fs::metadata(path).map_err(err)?.len() > crate::nbt::MAX_BYTES as u64 {
+        return Err("Compressed schematic exceeds 64 MiB".into());
+    }
+    let bytes = std::fs::read(path).map_err(err)?;
+    let mut c = schematic::load_with_legacy(&bytes, &|id, meta| {
+        let (name, props) = horizon_world::datafix::legacy_schematic_block_state(id, meta)
+            .ok_or_else(|| {
+                format!("Unsupported legacy state {id}:{meta}; prepared BlockStateData is required")
+            })?;
+        Ok(format_state(name, props))
+    })?;
+    let from = if c.data_version == 1343 {
+        1519
+    } else {
+        c.data_version
+    };
+    for state in &mut c.palette {
+        *state = upgrade_state(state, from);
+    }
+    for value in c.block_entities.values_mut() {
+        upgrade_nbt(
+            value,
+            horizon_world::datafix::schema::Ty::BlockEntity,
+            c.data_version,
+        )?;
+    }
+    for value in &mut c.entities {
+        upgrade_nbt(
+            value,
+            horizon_world::datafix::schema::Ty::Entity,
+            c.data_version,
+        )?;
+    }
+    c.data_version = horizon_world::datafix::CURRENT;
+    Ok(c)
+}
 fn schem(ctx: &mut Ctx, a: &Args) -> Result<(), String> {
     let sub = a.get(0).map(String::as_str).unwrap_or("list");
     permission(ctx, &format!("worldedit.schematic.{sub}"))?;
     match sub{
  "formats"=>ctx.reply("sponge.2 (.schem, read/write); sponge.3 (.schem, read/write); mcedit (.schematic, read with limited legacy mappings)"),
- "list"=>{let dir=config_path(ctx)?.join("schematics");let mut v=Vec::new();if let Ok(rd)=std::fs::read_dir(dir){for e in rd.flatten(){if e.file_type().is_ok_and(|t|t.is_file())&&e.path().extension().is_some_and(|e|e=="schem"||e=="schematic"){v.push(e.file_name().to_string_lossy().into_owned());}}}v.sort();ctx.reply(format!("Schematics: {}",v.join(", ")));},
- "load"=>{let name=a.get(1).ok_or("//schem load <name>")?;let p=path_for(ctx,name)?;if std::fs::metadata(&p).map_err(err)?.len()>crate::nbt::MAX_BYTES as u64{return Err("Compressed schematic exceeds 64 MiB".into());}let bytes=std::fs::read(p).map_err(err)?;let mut c=schematic::load_with_legacy(&bytes,&|id,meta| {
- let(name,props)=horizon_world::datafix::legacy_schematic_block_state(id,meta).ok_or_else(||format!("Unsupported legacy state {id}:{meta}; prepared BlockStateData is required"))?;Ok(format_state(name,props))
- })?;
- let from=if c.data_version==1343{1519}else{c.data_version};for state in &mut c.palette{*state=upgrade_state(state,from);}c.data_version=horizon_world::datafix::CURRENT;
- let n=c.blocks.len();sessions().entry(ctx.player_uuid().ok_or("Player required")?).or_default().clipboard=Some(Arc::new(c));ctx.reply(format!("Schematic loaded: {name} ({n} blocks)."));},
- "save"=>{let name=a.get(1).ok_or("//schem save <name> [sponge.2|sponge.3]")?;let c=sessions().get(&ctx.player_uuid().ok_or("Player required")?).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;let version=if a.get(2).is_some_and(|s|s=="sponge.2"){2}else{3};let p=path_for(ctx,name)?;if p.exists()&&!a.0.iter().any(|s|s=="-f"){return Err("File exists; add -f to overwrite".into());}let bytes=schematic::save(&c,version)?;let tmp=p.with_extension("schem.tmp");std::fs::write(&tmp,bytes).map_err(err)?;std::fs::rename(tmp,p).map_err(err)?;ctx.reply(format!("Schematic saved: {name}."));},
+ "list"=>{let dir=schematic_dir(ctx)?;let mut v=Vec::new();if let Ok(rd)=std::fs::read_dir(dir){for e in rd.flatten(){if e.file_type().is_ok_and(|t|t.is_file())&&e.path().extension().is_some_and(|e|e=="schem"||e=="schematic"){v.push(e.file_name().to_string_lossy().into_owned());}}}v.sort();ctx.reply(format!("Schematics: {}",v.join(", ")));},
+ "load"=>{
+ let name=a.get(1).ok_or("//schem load <name>")?.clone();let path=path_for(ctx,&name)?;let uuid=ctx.player_uuid().ok_or("Player required")?;
+ if busy(uuid){return Err("An edit or schematic load is already running".into());}
+ let result=Arc::new(Mutex::new(None));let output=result.clone();
+ ctx.host.spawn_task(Box::new(move||{*output.lock().unwrap_or_else(|e|e.into_inner())=Some(load_schematic_file(&path));}),Box::new(|_|{}));
+ SCHEMATIC_TASKS.lock().unwrap().push(SchematicTask{uuid,name,result,started:Instant::now()});ctx.reply("Schematic loading.");
+ },
+ "save"=>{let first=a.get(1).ok_or("//schem save [sponge.2|sponge.3] <name> [-f]")?;let format_first=matches!(first.as_str(),"sponge.2"|"sponge.3"|"sponge"|"schem");let name=if format_first{a.get(2).ok_or("Schematic filename required")?}else{first};let c=sessions().get(&ctx.player_uuid().ok_or("Player required")?).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;let format=if format_first{first.as_str()}else{a.get(2).filter(|s|!s.starts_with('-')).map(String::as_str).unwrap_or("sponge.3")};let version=match format{"sponge.2"=>2,"sponge.3"|"sponge"|"schem"=>3,_=>return Err("Unknown writable schematic format".into())};let p=path_for(ctx,name)?;if p.exists()&&!a.0.iter().any(|s|s=="-f"){return Err("File exists; add -f to overwrite".into());}let bytes=schematic::save(&c,version)?;let tmp=p.with_extension("schem.tmp");std::fs::write(&tmp,bytes).map_err(err)?;std::fs::rename(tmp,p).map_err(err)?;ctx.reply(format!("Schematic saved: {name}."));},
  "delete"=>{let p=path_for(ctx,a.get(1).ok_or("//schem delete <name>")?)?;std::fs::remove_file(p).map_err(err)?;ctx.reply("Schematic deleted.");},
  "share"=>return Err("Schematic sharing requires an upload-service integration; use the saved .schem file".into()),_=>return Err("//schem load|save|list|delete|formats|share".into()),}
     Ok(())
@@ -1379,29 +1732,36 @@ fn command(ctx: &mut Ctx, name: &str, a: &Args) -> Result<(), String> {
  "sphere"|"hsphere"|"cyl"|"hcyl"=>{let pat=pattern_arg(a,0)?;let r=positive(a,1,1)?;let reg=radius_region(ctx,r,if name.ends_with("cyl"){Some(number(a,2,1)?)}else{None})?;let op=if name.starts_with('h'){Operation::Shell(pat)}else{Operation::Set(pat)};queue(ctx,reg,op,0)?;},
  "pyramid"|"hpyramid"=>{let r=positive(a,1,1)?;let p=point(ctx.try_player().ok_or("Player required")?);queue(ctx,Region::cuboid([p[0]-r,p[1],p[2]-r],[p[0]+r,p[1]+r,p[2]+r]),Operation::Pyramid(pattern_arg(a,0)?,name=="hpyramid"),0)?;},
  "copy"|"cut"=>{let origin=point(ctx.try_player().ok_or("Player required")?);queue(ctx,selected(ctx)?,Operation::Copy{cut:name=="cut",origin},0)?;},
- "paste"=>{let p=point(ctx.try_player().ok_or("Player required")?);let c=sessions().get(&ctx.player_uuid().unwrap()).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;if !c.entities.is_empty(){return Err("Entity clipboard pasting is not implemented; refused before changing blocks".into());}let lo=std::array::from_fn(|i|p[i]+c.offset[i]);let hi=std::array::from_fn(|i|lo[i]+c.size[i] as i32-1);queue(ctx,Region::cuboid(lo,hi),Operation::Paste{clip:c,origin:p,air:!a.0.iter().any(|s|s=="-a")},0)?;},
+ "paste"=>{let p=point(ctx.try_player().ok_or("Player required")?);let c=sessions().get(&ctx.player_uuid().unwrap()).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;if a.0.iter().any(|s|s=="-e")&&!c.entities.is_empty(){return Err("Entity clipboard pasting is not implemented; refused before changing blocks".into());}let lo=std::array::from_fn(|i|p[i]+c.offset[i]);let hi=std::array::from_fn(|i|lo[i]+c.size[i] as i32-1);queue(ctx,Region::cuboid(lo,hi),Operation::Paste{clip:c,origin:p,air:!a.0.iter().any(|s|s=="-a")},0)?;},
  "rotate"|"flip"=>{let u=ctx.player_uuid().ok_or("Player required")?;if busy(u){return Err("Wait for the current edit".into());}let axis=if name=="flip"{let d=direction(ctx,a.get(0).map(String::as_str))?;d.iter().position(|n|*n!=0).unwrap()}else{0};let mut ss=sessions();let c=ss.entry(u).or_default().clipboard.as_mut().ok_or("Clipboard is empty")?;if name=="rotate"{let n=number(a,0,90)?;if n%90!=0{return Err("Rotation currently requires multiples of 90 degrees".into());}Arc::make_mut(c).rotate_y(n/90)?;}else{Arc::make_mut(c).flip(axis)?;}ctx.reply("Clipboard transformed.");},
- "undo"|"redo"=>{let u=ctx.player_uuid().ok_or("Player required")?;if busy(u){return Err("Wait for the current edit".into());}let mut ss=sessions();let s=ss.entry(u).or_default();let h=if name=="undo"{s.undo.pop_back()}else{s.redo.pop_back()}.ok_or("History is empty")?;drop(ss);let p=ctx.try_player().unwrap();if p.dimension!=h.dimension{return Err("Return to the edit's dimension first".into());}let min=std::array::from_fn(|i|h.changes.iter().map(|c|c.pos[i]).min().unwrap_or(0));let max=std::array::from_fn(|i|h.changes.iter().map(|c|c.pos[i]).max().unwrap_or(0));queue(ctx,Region::cuboid(min,max),Operation::History{changes:h.changes,reverse:true},if name=="undo"{1}else{2})?;},
+ "undo"|"redo"=>{
+ let u=ctx.player_uuid().ok_or("Player required")?;if busy(u){return Err("Wait for the current edit".into());}
+ let h={let mut ss=sessions();let s=ss.entry(u).or_default();if name=="undo"{s.undo.back()}else{s.redo.back()}.cloned().ok_or("History is empty")?};
+ if ctx.try_player().unwrap().dimension!=h.dimension{return Err("Return to the edit's dimension first".into());}
+ let min=std::array::from_fn(|i|h.changes.iter().map(|c|c.pos[i]).min().unwrap_or(0));let max=std::array::from_fn(|i|h.changes.iter().map(|c|c.pos[i]).max().unwrap_or(0));
+ queue(ctx,Region::cuboid(min,max),Operation::History{changes:h.changes,reverse:true},if name=="undo"{1}else{2})?;
+ let mut ss=sessions();let s=ss.entry(u).or_default();if name=="undo"{s.undo.pop_back();}else{s.redo.pop_back();}
+ },
  "clearclipboard"|"clearhistory"=>{let u=ctx.player_uuid().ok_or("Player required")?;let mut ss=sessions();let s=ss.entry(u).or_default();if name=="clearclipboard"{s.clipboard=None;}else{s.undo.clear();s.redo.clear();}ctx.reply("Cleared.");},
  "count"|"distr"=>queue(ctx,selected(ctx)?,Operation::Count(a.get(0).map(|s|Mask::parse(s)).transpose()?),0)?,
  "mask"|"gmask"=>{let u=ctx.player_uuid().ok_or("Player required")?;let m=Mask::parse(&a.rest(0))?;let mut ss=sessions();let s=ss.entry(u).or_default();if name=="mask"{s.mask=m;}else{s.gmask=m;}ctx.reply("Mask updated.");},
- "limit"=>{let n=number(a,0,-1)?;sessions().entry(ctx.player_uuid().ok_or("Player required")?).or_default().limit=if n<0{schematic::MAX_BLOCKS}else{n as usize};ctx.reply(format!("Block change limit: {n}."));},
+ "limit"=>{let n=number(a,0,-1)?;if n < -1{return Err("Limit must be -1 or nonnegative".into());}let mut ss=sessions();let s=ss.entry(ctx.player_uuid().ok_or("Player required")?).or_default();s.limit=if n<0{schematic::MAX_BLOCKS}else{n as usize};s.limit_set=true;ctx.reply(format!("Block change limit: {n}."));},
  "fast"=>{let mut ss=sessions();let s=ss.entry(ctx.player_uuid().ok_or("Player required")?).or_default();s.fast=a.get(0).map(|s|s=="on").unwrap_or(!s.fast);ctx.reply(format!("Fast mode: {}.",s.fast));},
  "perf"=>ctx.reply("Edits use at most 256 scanned blocks per batch and a 3ms scan budget; neighbour updates follow //fast. Lighting and chunk sync remain engine-owned."),
  "cancel"=>{let u=ctx.player_uuid().ok_or("Player required")?;let job={let mut q=JOBS.lock().unwrap();q.iter().position(|j|j.uuid==u).and_then(|i|q.remove(i))};if let Some(j)=job{finish(ctx,j,Some("Cancelled".into()));}else{ctx.reply("No active edit.");}},
  "drain"|"fixwater"|"fixlava"|"snow"|"thaw"|"green"|"replacenear"|"removeabove"|"removebelow"=>{let p=point(ctx.try_player().ok_or("Player required")?);let r=positive(a,0,10)?;let reg=radius_region(ctx,r,None)?;let op=match name{"drain"=>Operation::Drain,"fixwater"=>Operation::Fix("minecraft:water".into()),"fixlava"=>Operation::Fix("minecraft:lava".into()),"snow"=>Operation::Snow,"thaw"=>Operation::Thaw,"green"=>Operation::Green,"replacenear"=>Operation::Replace(Mask::parse(a.get(1).ok_or("Source mask required")?)?,pattern_arg(a,2)?),_=>Operation::Set(Pattern::Block("minecraft:air".into()))};let reg=if name=="removeabove"||name=="removebelow"{let h=positive(a,1,256)?;Region::cuboid([p[0]-r,if name=="removebelow"{p[1]-h}else{p[1]+1},p[2]-r],[p[0]+r,if name=="removeabove"{p[1]+h}else{p[1]-1},p[2]+r])}else{reg};queue(ctx,reg,op,0)?;},
  "brush"=>{
- let kind=a.get(0).map(String::as_str).unwrap_or("none");let u=ctx.player_uuid().ok_or("Player required")?;let item=held_item(ctx)?;
+ let hollow=a.0.iter().any(|s|s=="-h");let filtered=Args(a.0.iter().filter(|s|s.as_str()!="-h").cloned().collect());let a=&filtered;let kind=a.get(0).map(String::as_str).unwrap_or("none");let kind=if kind=="cyl"{"cylinder"}else{kind};let u=ctx.player_uuid().ok_or("Player required")?;let item=held_item(ctx)?;
  if kind=="none"{sessions().entry(u).or_default().brushes.remove(&item);ctx.reply("Brush unbound.");}
  else {if !["sphere","cylinder","smooth","gravity","clipboard"].contains(&kind){return Err("Brushes: sphere, cylinder, smooth, gravity, clipboard, none".into());}
  let(pat,r)=if kind=="sphere"||kind=="cylinder"{(pattern_arg(a,1)?,positive(a,2,2)?)}else{(Pattern::Block("minecraft:air".into()),positive(a,1,2)?)};
  if r>cfg_i(ctx,&["limits","max-brush-radius"],5) as i32{return Err("Maximum brush radius exceeded".into());}
- sessions().entry(u).or_default().brushes.insert(item,Brush{kind:kind.into(),pattern:pat,radius:r,height:number(a,3,1)?});ctx.reply(format!("Brush bound: {kind}."));}
+ sessions().entry(u).or_default().brushes.insert(item,Brush{kind:kind.into(),pattern:pat,radius:r,height:number(a,3,1)?,hollow});ctx.reply(format!("Brush bound: {kind}."));}
  },
  "tool"=>{
  let kind=a.get(0).map(String::as_str).unwrap_or("none");let u=ctx.player_uuid().ok_or("Player required")?;let item=held_item(ctx)?;
  if kind=="none"{let mut ss=sessions();let s=ss.entry(u).or_default();s.brushes.remove(&item);s.tools.remove(&item);ctx.reply("Tool unbound.");}
- else {let tool=match kind{"selwand"|"farwand"=>Tool::FarWand,"info"|"inspect"=>Tool::Info,"repl"=>Tool::Replacer(pattern_arg(a,1)?),"navwand"=>Tool::Navigation,_=>return Err("Tools: selwand, farwand, info, inspect, repl, navwand, none".into())};sessions().entry(u).or_default().tools.insert(item,tool);ctx.reply(format!("Tool bound: {kind}."));}
+ else {let tool=match kind{"selwand"|"farwand"=>Tool::FarWand,"info"|"inspect"=>Tool::Info,"repl"=>Tool::Replacer(pattern_arg(a,1)?),"navwand"=>Tool::Navigation,"floodfill"|"flood-fill"=>Tool::FloodFill(pattern_arg(a,1)?,positive(a,2,5)?),"stacker"=>Tool::Stacker(positive(a,1,1)?,a.get(2).map(|s|Mask::parse(s)).transpose()?.unwrap_or(Mask::Any)),"lrbuild"=>Tool::LongRange(pattern_arg(a,1)?,pattern_arg(a,2)?),"deltree"=>Tool::Deltree,_=>return Err("Tools: selwand, farwand, info, inspect, repl, navwand, floodfill, stacker, lrbuild, deltree, none".into())};sessions().entry(u).or_default().tools.insert(item,tool);ctx.reply(format!("Tool bound: {kind}."));}
  },
  "searchitem"=>{let needle=a.rest(0).to_lowercase();let mut matches=Vec::new();for id in 0..65536{let Some(name)=ctx.host.registry_name("minecraft:item",id)else{break;};if name.contains(&needle){matches.push(format!("{name} ({id})"));if matches.len()==100{break;}}}ctx.reply(format!("Items: {}",matches.join(", ")));},
  "butcher"=>{let p=ctx.try_player().ok_or("Player required")?.clone();let radius=positive(a,0,100)?;let mut n=0;for(id,kind,at)in ctx.host.level_entities(&p.dimension){if kind=="minecraft:player"||["item","experience_orb","armor_stand","item_frame","painting","boat","minecart"].iter().any(|s|kind.contains(s)){continue;}if (0..3).map(|i|(at[i]-p.position[i]).powi(2)).sum::<f64>()<=f64::from(radius).powi(2)&&ctx.host.kill_mob(&p.dimension,id){n+=1;}}ctx.reply(format!("Killed {n} mobs."));},
@@ -1412,9 +1772,9 @@ fn command(ctx: &mut Ctx, name: &str, a: &Args) -> Result<(), String> {
     let origin=point(&p);queue(ctx,source.clone(),Operation::Copy{cut:false,origin},0)?;
     let mut q=JOBS.lock().unwrap();let j=q.iter_mut().find(|j|j.uuid==p.uuid).unwrap();j.transfer=Some(Transfer{clip:None,source,origin,delta,repeats,remove:name=="move",step:0});
  },
- "smooth"=>queue_terrain(ctx,selected(ctx)?,Operation::Smooth(positive(a,0,1)?))?,
- "fill"|"fillr"=>{let p=ctx.try_player().ok_or("Player required")?.clone();let origin=point(&p);let radius=positive(a,1,10)?;let depth=positive(a,2,256)?.max(1);let r=Region::Cylinder{center:[origin[0],origin[2]],radius:[f64::from(radius);2],min_y:origin[1]-depth+1,max_y:origin[1]};queue(ctx,r,Operation::Flood{pattern:pattern_arg(a,0)?,recursive:name=="fillr"},0)?;let mut jobs=JOBS.lock().unwrap();let j=jobs.iter_mut().find(|j|j.uuid==p.uuid).unwrap();j.frontier=Some(VecDeque::from([origin]));j.visited.insert(origin);},
- "regen"=>return Err(format!("//{name} is not implemented yet; no world changes made")),
+ "smooth"=>{let n=positive(a,0,1)?;if n>100{return Err("At most 100 smoothing passes per edit".into());}queue_terrain(ctx,selected(ctx)?,Operation::Smooth(n))?;},
+ "fill"|"fillr"=>{let p=ctx.try_player().ok_or("Player required")?.clone();let origin=point(&p);let radius=positive(a,1,10)?;let depth=positive(a,2,256)?.max(1);let r=Region::Cylinder{center:[origin[0],origin[2]],radius:[f64::from(radius);2],min_y:origin[1]-depth+1,max_y:origin[1]};queue(ctx,r,Operation::Flood{pattern:pattern_arg(a,0)?,recursive:name=="fillr",source:Mask::Not(Box::new(Mask::Existing))},0)?;let mut jobs=JOBS.lock().unwrap();let j=jobs.iter_mut().find(|j|j.uuid==p.uuid).unwrap();j.frontier=Some(VecDeque::from([origin]));j.visited.insert(origin);},
+ "regen"=>queue(ctx,selected(ctx)?,Operation::Regen,0)?,
  _=>return Err(format!("Unknown WorldEdit command: {name}")),
  }
     Ok(())
@@ -1438,7 +1798,17 @@ pub fn plugin() -> Plugin {
             .get(&player.uuid)
             .and_then(|s| s.tools.get(&held).cloned());
         if let Some(tool) = tool {
-            if let Err(e) = permission(ctx, "worldedit.tool.*") {
+            let node = match &tool {
+                Tool::FarWand => "selwand",
+                Tool::Info => "info",
+                Tool::Replacer(_) => "repl",
+                Tool::Navigation => "navwand",
+                Tool::FloodFill(..) => "flood-fill",
+                Tool::Stacker(..) => "stacker",
+                Tool::LongRange(..) => "lrbuild",
+                Tool::Deltree => "deltree",
+            };
+            if let Err(e) = permission(ctx, &format!("worldedit.tool.{node}")) {
                 ctx.tell(player.uuid, e);
                 return true;
             }
@@ -1468,6 +1838,86 @@ pub fn plugin() -> Plugin {
                     Tool::Replacer(pattern) => {
                         queue(ctx, Region::cuboid(pos, pos), Operation::Set(pattern), 0)
                     }
+                    Tool::FloodFill(pattern, radius) => (|| {
+                        let before = snapshot(ctx, &player.dimension, pos)
+                            .ok_or("Target block is unavailable")?;
+                        queue(
+                            ctx,
+                            Region::Ellipsoid {
+                                center: pos,
+                                radius: [f64::from(radius); 3],
+                            },
+                            Operation::Flood {
+                                pattern,
+                                recursive: true,
+                                source: Mask::Block(before.state),
+                            },
+                            0,
+                        )?;
+                        let mut q = JOBS.lock().unwrap();
+                        let j = q.iter_mut().find(|j| j.uuid == player.uuid).unwrap();
+                        j.frontier = Some(VecDeque::from([pos]));
+                        j.visited.insert(pos);
+                        Ok(())
+                    })(),
+                    Tool::Deltree => (|| {
+                        let source = Mask::Or(vec![
+                            Mask::Tag("minecraft:logs".into()),
+                            Mask::Tag("minecraft:leaves".into()),
+                        ]);
+                        queue(
+                            ctx,
+                            Region::Ellipsoid {
+                                center: pos,
+                                radius: [32.0; 3],
+                            },
+                            Operation::Flood {
+                                pattern: Pattern::Block("minecraft:air".into()),
+                                recursive: true,
+                                source,
+                            },
+                            0,
+                        )?;
+                        let mut q = JOBS.lock().unwrap();
+                        let j = q.iter_mut().find(|j| j.uuid == player.uuid).unwrap();
+                        j.frontier = Some(VecDeque::from([pos]));
+                        j.visited.insert(pos);
+                        Ok(())
+                    })(),
+                    Tool::LongRange(left, right) => {
+                        let target = if let Action::UseItemOn { face, .. } = a {
+                            std::array::from_fn(|i| pos[i] + face[i])
+                        } else {
+                            pos
+                        };
+                        queue(
+                            ctx,
+                            Region::cuboid(target, target),
+                            Operation::Set(if matches!(a, Action::LeftClickBlock { .. }) {
+                                left
+                            } else {
+                                right
+                            }),
+                            0,
+                        )
+                    }
+                    Tool::Stacker(count, mask) => (|| {
+                        let d = if let Action::UseItemOn { face, .. } = a {
+                            *face
+                        } else {
+                            [0, 1, 0]
+                        };
+                        let before = snapshot(ctx, &player.dimension, pos)
+                            .ok_or("Target block is unavailable")?;
+                        let end = std::array::from_fn(|i| pos[i] + d[i] * count);
+                        let first = std::array::from_fn(|i| pos[i] + d[i]);
+                        queue(
+                            ctx,
+                            Region::cuboid(first, end),
+                            Operation::Replace(mask, Pattern::Block(before.state)),
+                            0,
+                        )
+                    })(),
                     Tool::Navigation => {
                         ctx.teleport_to(
                             &player.name,
@@ -1501,7 +1951,15 @@ pub fn plugin() -> Plugin {
                 return true;
             }
         }
-        if let Action::UseItemOn { pos, .. } = a {
+        let brush_target = match a {
+            Action::UseItemOn { pos, .. } => Some(*pos),
+            Action::UseItem { .. } => ctx
+                .host
+                .raycast(100.0)
+                .map(|h| [h.block_x, h.block_y, h.block_z]),
+            _ => None,
+        };
+        if let Some(pos) = brush_target.as_ref() {
             let brush = sessions()
                 .get(&player.uuid)
                 .and_then(|s| s.brushes.get(&held).cloned());
@@ -1515,8 +1973,13 @@ pub fn plugin() -> Plugin {
                     radius: [f64::from(b.radius); 3],
                 };
                 let op = match b.kind.as_str() {
-                    "sphere" => Operation::Set(b.pattern),
-                    "cylinder" => Operation::Set(b.pattern),
+                    "sphere" | "cylinder" => {
+                        if b.hollow {
+                            Operation::Shell(b.pattern)
+                        } else {
+                            Operation::Set(b.pattern)
+                        }
+                    }
                     "smooth" => Operation::Smooth(1),
                     "gravity" => Operation::Gravity,
                     _ => {

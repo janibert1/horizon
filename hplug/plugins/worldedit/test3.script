@@ -1,0 +1,22 @@
+# Repeated height filtering, with an independent expected flat surface.
+cmd /sel cuboid
+cmd /pos1 112,160,-32
+cmd /pos2 114,163,-30
+cmd /set air
+expect Edit complete:
+cmd /pos1 112,160,-32
+cmd /pos2 114,160,-30
+cmd /set stone
+expect Edit complete: 9 blocks changed
+cmd /pos1 112,160,-32
+cmd /pos2 114,163,-30
+cmd /smooth 2
+expect Edit complete: 0 blocks changed
+cmd execute if block 113 160 -31 minecraft:stone
+expect conditional.pass
+cmd execute if block 113 161 -31 minecraft:air
+expect conditional.pass
+cmd /clearhistory
+expect Cleared
+cmd /undo
+expect History is empty
