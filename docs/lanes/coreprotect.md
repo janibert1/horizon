@@ -1,8 +1,7 @@
 # CoreProtect lane — 19/11/2026
 
-**Status: partial port; NOT cutover-ready.** Protocol tests are prepared and wait for the shared fast target
-per the manager's instruction (no hp build/test before 19:00 UTC). Historical Bukkit metadata conversion and
-several engine coverage paths remain incomplete. This document intentionally distinguishes implemented code
+**Status: partial port; NOT cutover-ready.** Protocol tests wait for the manager's shared fast build.
+Historical Bukkit metadata conversion is conservative and several engine coverage paths remain incomplete. This document intentionally distinguishes implemented code
 from behaviour proved against a real game.
 
 ## Reference and ownership
@@ -17,7 +16,10 @@ The committed SQL schema reproduces the inspected schema, including its indexes.
 Engine commit `23621512f8`: optional resident/bulk block observations, physical container slot deltas and CAS,
 mob death snapshots, committed sign text. SDK commit `0dbc31e684`: `hplug::audit`, attribution and external
 logging API plus a selection-provider bridge. Follow-up engine changes add accepted chat/command and actual
-item drop/pickup observations; these are separate from cancellable pre-events.
+item drop/pickup observations (`d977693a9a`); these are separate from cancellable pre-events.
+Engine follow-up `ed4c6f8096` adds growth/fluid/decay attribution, committed spawn-egg placement and quiet
+command logging, container CAS observations and actual formatter timings. SDK shutdown wrapper dependency
+`f97216dbca` was committed by its owner (mp-small1).
 
 ## Feature table
 
@@ -37,13 +39,14 @@ item drop/pickup observations; these are separate from cancellable pre-events.
 | `#count`, `#sum`, `#preview`, verbose/silent | Deadline-bounded counts; textual operation preview | Preview ghost blocks and apply/cancel lifecycle not complete |
 | `r:#we` | SDK selection callback -> inclusive cuboid bounds, no WorldEdit crate dependency | Requires WorldEdit to install the provider; non-cuboid precision not supported |
 | block break/place | Successful resident and bulk writes in server/player/plugin scopes, canonical states and before/after block-entity SNBT | Engine observer unit test added; real game proof pending |
-| explosion/fire/liquid/piston/growth | Raw committed writes observed; explosion scopes and position-local fire/fluid/piston hints | Attribution/secondary propagation not fully equivalent to Java; tree ownership/liquid lineage not implemented |
+| explosion/fire/liquid/piston/growth | Raw committed writes observed; explosion scopes and position-local fire/fluid/piston hints | Attribution/secondary propagation not fully equivalent to Java; growth/fluid/decay hints added; tree ownership/liquid lineage not implemented |
 | normal container add/remove | Committed player menu deltas at physical slots, double chest halves; hopper successful push/pull | Protocol proof pending; pots/vehicle placeholders/other machines/direct plugin mutations are incomplete |
+| spawn-egg entity placement | Player block/fluid/offspring and dispenser paths after entity data application; reversible UUID snapshots | Non-mob placement (boats/frames/armor stands) and broader spawn sources incomplete |
 | killed mobs | Post-cancellation snapshot with stable UUID and living health; delayed player-killer UUID where available | Full passenger references, player/non-mob deaths and all damage causes need work |
-| chat/command | Accepted hook path, then asynchronous log; auth command passwords redacted | Muted/cancelled-message regression proof pending; quiet command batches need coverage |
+| chat/command | Accepted hook path, then asynchronous log; auth command passwords redacted | Muted/cancelled-message regression proof pending; quiet batches now observed; protocol coverage pending |
 | signs | Post-filter/post-cancellation rewritten text and side in `co_sign`; block snapshots retain sign NBT | Sign placement/break and both-side protocol checks pending |
 | login/logout | Join/quit records in `co_session`, cached location | Protocol script prepared; shutdown evidence pending |
-| item drops/pickups | Actual accepted amount with full item SNBT and CoreProtect drop/pickup action codes | Post-event engine path added; item rollback/inventory rollback incomplete |
+| item drops/pickups | Actual accepted amount with full item SNBT and CoreProtect drop/pickup action codes | Post-event engine path added; item rollback/player-inventory rollback incomplete |
 | username changes | Table preserved/imported/looked up | Automatic live rename logging not yet implemented |
 | CoreProtect API / WorldEdit | Shared opt-in Rust observer bus, `for_plugin`, `log_block`, selection callback | Java/Bukkit API itself is not applicable; original api-enabled semantics need completion |
 | MySQL/network debug/update/donation integrations | Original configuration names retained; MySQL fails explicitly | Not implemented; not claimed equivalent |
@@ -59,9 +62,22 @@ blockdata value uses the named material's default. No unsupported block is silen
 
 New `co_horizon_*` tables preserve exact Rust snapshots, link standard rows to complete changes, journal
 operations/steps, checkpoint imports and overlay rollback flags for immutable history. Standard container
-summary amounts are deltas, not full inventory snapshots. Opaque Java/Bukkit BLOBs are preserved byte-for-byte
-but **are not fully decoded**. Historical blocks with opaque metadata and entities requiring it are refused
-for rollback. Plain historical container transactions can be planned atomically without overwriting custom
+summary amounts are deltas, not full inventory snapshots. Opaque Java/Bukkit BLOBs are preserved byte-for-byte. A bounded, data-only Java serialization reader
+converts CoreProtect's nested ItemMetaHandler lists/maps: custom/item names (including JSON rich text),
+lore, enchantments/stored enchantments, damage, repair cost and unbreakable flags. Quantity changes match
+complete engine-canonical item identity. Unknown fields, specialized item types, internal compressed NBT,
+attribute modifiers, nested inventories and unsupported flags refuse the whole conversion and remain
+visible as retained metadata, rather than producing incomplete replacement items.
+
+Historical entity kills resolve `co_block.data` through the indexed `co_entity.id`. The seven-field Bukkit
+layout supports age (without Bukkit age-lock/breed overrides), custom names, persistence/pickup flags,
+base attributes with renamed registry ids, and simple creeper/golem/pig/sheep/slime/phantom/zombie/bee forms.
+Tamed-owner name migration, attribute modifiers, villagers/trades, horses/equipment and other specialized
+payloads are refused. Bukkit did not save the original entity UUID here; a stable world/record/time/type
+derived replacement UUID makes repeated rollback/restore idempotent. It cannot recreate the original UUID.
+The reader caps BLOB bytes, nesting, arrays, fields and reference expansion; cycles/externalizable classes
+are refused and no Java classes execute. Historical blocks with opaque block-entity metadata still refuse
+rollback. Plain historical container transactions can be planned atomically without overwriting custom
 items; native slot CAS checks the entire physical container before applying the plan. Cross-half legacy
 chest capacity needs further work. This is compatible storage/read-path work, not a claim that Java can
 recreate every new Horizon extension record.
@@ -71,7 +87,8 @@ One FIFO queue means queries see previously accepted writes. SQLite VM deadlines
 are bound parameters. Hook callbacks enqueue only. A full/disconnected queue returns immediately, increments
 rejection counters and emits rate-limited stderr alerts. The tick never waits for writer capacity. Persistent
 write errors retain the batch up to the configured bound; exhausted buffers reject data visibly. Shutdown
-joins the worker outside the tick loop to flush preceding events. This is bounded loss reporting, not a
+joins the worker outside the tick loop to flush preceding events. Admission also caps an individual event at 1 MiB and queued plus retained event payloads at approximately
+64 MiB without tick-thread serialization. This is bounded loss reporting, not a
 promise of lossless logging during disk failure or unlimited bursts. A crash between a world write and its
 journal acknowledgement may require manual reconciliation; prepared steps are retained.
 
@@ -100,7 +117,7 @@ histories, or validate every reference in a 5 GiB database automatically.
 
 - `nc_hp.sh cargo check -p hplug-plugin-coreprotect`: PASS (latest complete output 46.41 s).
 - `nc_hp.sh cargo test -p hplug-plugin-coreprotect --no-default-features --lib`:
-  `test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
+  `test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
   Covers parser negatives, canonical dictionary/state round trip, parameter injection control, journal/flags,
   nested stack summary fields, capacity/conflict planning, FIFO query visibility, bounded admission and
   chunked resume with byte-identical source and opaque BLOB preservation.
@@ -110,8 +127,18 @@ histories, or validate every reference in a 5 GiB database automatically.
 - Queue admission example, 20,000 events: **0.338 microseconds/event**, rejected=0, unoptimized build on netcup.
   This excludes canonical state/NBT snapshot encoding, database latency and a live server load; the full
   <0.05 ms hook-overhead target is **not proved**.
-- Resident/bulk observer unit test is running through the capped wrapper; result pending.
+- Resident/bulk committed-observer unit test: PASS (1 passed, 2279 filtered out).
 - `HP_ONLY=coreprotect nc_hp.sh hp test coreprotect`: **NOT RUN**, manager forbids before 19:00 UTC and the
   shared fast target is not warm. Readiness watchdog task `98511d26` registered. Prepared scripts include
   rollback/restore/undo, click-inspect preservation and absent-user / no-permission negative controls.
-- No PR or cutover-readiness claim until protocol tests run. No production services restarted.
+- No cutover-readiness claim. No production services restarted.
+
+Synthetic Java serialization fixtures can be regenerated with the stdlib-only developer tool under the
+plugin's `tools/`. Tests check metadata conversion and refusal, malformed/cyclic streams, mapped entity
+attributes, raw SQLite lookup conversion without BLOB mutation, read-only history flag overlays, exact
+pagination/count and chunked purge, plus byte-limit reservation release. No production metadata is used.
+
+`/co status` reports separate plain/block-entity snapshot samples, mean microseconds and maximum
+microseconds from the actual engine formatter. This includes canonical state and block-entity SNBT
+encoding, but excludes observer dispatch, queue admission and database work. No subscribers means no
+formatting/timing work. Averages from the protocol fixture are not a representative full-server benchmark.

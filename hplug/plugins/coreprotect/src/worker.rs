@@ -18,6 +18,7 @@ use std::{
 #[derive(Default)]
 pub struct Counters {
     pub queued: AtomicU64,
+    pub buffered_bytes: AtomicU64,
     pub written: AtomicU64,
     pub rejected: AtomicU64,
     pub failed: AtomicU64,
@@ -112,20 +113,39 @@ impl Worker {
         sent
     }
     pub fn send(&self, r: Request) -> Result<()> {
-        self.counters.queued.fetch_add(1, Ordering::Relaxed);
-        match self.sender.try_send(r) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                self.counters.queued.fetch_sub(1, Ordering::Relaxed);
-                self.counters.rejected.fetch_add(1, Ordering::Relaxed);
-                Err(match e {
-                    TrySendError::Full(_) => {
-                        "CoreProtect queue full; operation refused (see /co consumer)"
-                    }
-                    TrySendError::Disconnected(_) => "CoreProtect worker unavailable",
-                }
-                .into())
+        enqueue(&self.sender, &self.counters, r)
+    }
+}
+/// Shared admission path for hooks and tests. Includes the worker's retained batch in the byte limit.
+pub fn enqueue(sender: &SyncSender<Request>, counters: &Counters, request: Request) -> Result<()> {
+    let bytes = if let Request::Log(e) = &request {
+        e.bytes() as u64
+    } else {
+        0
+    };
+    let reserve = bytes <= 1_048_576
+        && counters
+            .buffered_bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                n.checked_add(bytes).filter(|v| *v <= 67_108_864)
+            })
+            .is_ok();
+    if !reserve {
+        counters.rejected.fetch_add(1, Ordering::Relaxed);
+        return Err("CoreProtect event/buffer byte limit reached; event refused".into());
+    }
+    counters.queued.fetch_add(1, Ordering::Relaxed);
+    match sender.try_send(request) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            counters.queued.fetch_sub(1, Ordering::Relaxed);
+            counters.buffered_bytes.fetch_sub(bytes, Ordering::Relaxed);
+            counters.rejected.fetch_add(1, Ordering::Relaxed);
+            Err(match e {
+                TrySendError::Full(_) => "CoreProtect queue full; operation refused",
+                TrySendError::Disconnected(_) => "CoreProtect worker unavailable",
             }
+            .into())
         }
     }
 }
@@ -135,6 +155,10 @@ fn flush(db: &mut Store, batch: &mut Vec<Entry>, stats: &Counters) -> Result<()>
     }
     let n = db.write_batch(batch)?;
     stats.written.fetch_add(n as u64, Ordering::Relaxed);
+    stats.buffered_bytes.fetch_sub(
+        batch.iter().map(|e| e.bytes() as u64).sum::<u64>(),
+        Ordering::Relaxed,
+    );
     batch.clear();
     Ok(())
 }
@@ -202,6 +226,9 @@ fn run(
         };
         if let Request::Log(entry) = request {
             if batch.len() >= db.config.capacity() {
+                stats
+                    .buffered_bytes
+                    .fetch_sub(entry.bytes() as u64, Ordering::Relaxed);
                 stats.rejected.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -418,5 +445,31 @@ mod tests {
         assert!(bounded.send(Request::Stop).is_err());
         assert_eq!(bounded.counters.rejected.load(Ordering::Relaxed), 1);
         worker.send(Request::Stop).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod byte_limit_tests {
+    use super::*;
+    #[test]
+    fn oversized_events_and_full_channel_release_reserved_bytes() {
+        let (tx, _rx) = mpsc::sync_channel(1);
+        let c = Counters::default();
+        let entry = |text| Entry {
+            time: 1,
+            actor: Actor::default(),
+            world: "world".into(),
+            pos: [0, 0, 0],
+            change: Change::Chat(text),
+        };
+        assert!(enqueue(&tx, &c, Request::Log(entry("x".repeat(1_048_576)))).is_err());
+        assert_eq!(c.buffered_bytes.load(Ordering::Relaxed), 0);
+        enqueue(&tx, &c, Request::Log(entry("small".into()))).unwrap();
+        let reserved = c.buffered_bytes.load(Ordering::Relaxed);
+        assert!(reserved > 0);
+        assert!(enqueue(&tx, &c, Request::Log(entry("another".into()))).is_err());
+        assert_eq!(c.buffered_bytes.load(Ordering::Relaxed), reserved);
+        assert_eq!(c.queued.load(Ordering::Relaxed), 1);
+        assert_eq!(c.rejected.load(Ordering::Relaxed), 2);
     }
 }

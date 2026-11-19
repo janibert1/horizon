@@ -98,16 +98,33 @@ pub fn copy(
                     wanted.join(",")
                 ))
                 .map_err(err)?;
-            let rows = q
+            let mapped = q
                 .query_map(params![last, batch as i64], |r| {
                     (0..=wanted.len())
                         .map(|i| r.get::<_, Value>(i))
                         .collect::<std::result::Result<Vec<_>, _>>()
                 })
-                .map_err(err)?
-                .collect::<std::result::Result<Vec<_>, _>>()
                 .map_err(err)?;
-            let complete = rows.len() < batch;
+            let mut rows = Vec::new();
+            let mut bytes = 0usize;
+            let mut memory_limited = false;
+            for row in mapped {
+                let row = row.map_err(err)?;
+                bytes += row
+                    .iter()
+                    .map(|v| match v {
+                        Value::Blob(v) => v.len(),
+                        Value::Text(v) => v.len(),
+                        _ => 8,
+                    })
+                    .sum::<usize>();
+                rows.push(row);
+                if bytes >= 16 * 1024 * 1024 {
+                    memory_limited = true;
+                    break;
+                }
+            }
+            let complete = !memory_limited && rows.len() < batch;
             let tx = to.transaction().map_err(err)?;
             {
                 let placeholders = vec!["?"; wanted.len() + 1].join(",");

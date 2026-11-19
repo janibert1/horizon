@@ -43,12 +43,16 @@ pub enum Change {
         material: String,
         amount: u32,
         added: bool,
+        #[serde(default)]
+        stack: Option<String>,
     },
     ContainerInventory {
         before: Vec<Option<String>>,
         after: Vec<Option<String>>,
     },
     Entity {
+        #[serde(default)]
+        placed: bool,
         kind: String,
         uuid: String,
         nbt: String,
@@ -139,5 +143,52 @@ pub fn dimension(s: &str) -> &str {
         "world_nether" => "minecraft:the_nether",
         "world_the_end" => "minecraft:the_end",
         _ => s,
+    }
+}
+
+impl Entry {
+    /// Approximate owned allocation size without serializing on the tick thread.
+    pub fn bytes(&self) -> usize {
+        let strings = |v: &[Option<String>]| {
+            v.iter()
+                .filter_map(Option::as_ref)
+                .map(String::len)
+                .sum::<usize>()
+        };
+        let payload = match &self.change {
+            Change::Block { before, after } => {
+                before.state.len()
+                    + after.state.len()
+                    + before.nbt.as_ref().map_or(0, String::len)
+                    + after.nbt.as_ref().map_or(0, String::len)
+            }
+            Change::Container { before, after, .. } => {
+                before.as_ref().map_or(0, String::len) + after.as_ref().map_or(0, String::len)
+            }
+            Change::ContainerInventory { before, after } => {
+                strings(before)
+                    + strings(after)
+                    + (before.len() + after.len()) * std::mem::size_of::<Option<String>>()
+            }
+            Change::ContainerDelta {
+                material, stack, ..
+            } => material.len() + stack.as_ref().map_or(0, String::len),
+            Change::Entity {
+                kind, uuid, nbt, ..
+            } => kind.len() + uuid.len() + nbt.len(),
+            Change::Chat(s) | Change::Command(s) | Change::Interaction(s) => s.len(),
+            Change::Sign { lines, .. } => {
+                lines.iter().map(String::len).sum::<usize>()
+                    + lines.len() * std::mem::size_of::<String>()
+            }
+            Change::Item { stack, .. } => stack.len(),
+            Change::Username { old, new } => old.len() + new.len(),
+            Change::Session(_) => 0,
+        };
+        std::mem::size_of::<Self>()
+            + self.actor.name.len()
+            + self.actor.uuid.as_ref().map_or(0, String::len)
+            + self.world.len()
+            + payload
     }
 }

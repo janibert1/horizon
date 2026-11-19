@@ -147,7 +147,7 @@ impl Store {
             let deadline = Instant::now() + Duration::from_millis(self.config.timeout_ms());
             conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
                 .map_err(err)?;
-            let found = query(conn, &prefix, source, f, n, false);
+            let found = query(conn, &prefix, source, f, n, false, deadline);
             conn.progress_handler(0, None::<fn() -> bool>)
                 .map_err(err)?;
             rows.extend(found?.0);
@@ -177,7 +177,7 @@ impl Store {
             let deadline = Instant::now() + Duration::from_millis(timeout);
             conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
                 .map_err(err)?;
-            let result = query(conn, &prefix, source, f, 0, true);
+            let result = query(conn, &prefix, source, f, 0, true, deadline);
             conn.progress_handler(0, None::<fn() -> bool>)
                 .map_err(err)?;
             total += result?.1;
@@ -460,9 +460,15 @@ fn insert(c: &Connection, p: &str, m: &mut Maps, e: &Entry) -> Result<()> {
         Change::ContainerDelta { .. } | Change::ContainerInventory { .. } => {
             return Err("operation-only snapshot cannot be logged as a new event".into());
         }
-        Change::Entity { kind, .. } => {
-            let t = map_id(c, p, m, "entity_map", "entity", kind)?;
-            c.execute(&format!("INSERT INTO {p}block(time,user,wid,x,y,z,type,data,meta,blockdata,action,rolled_back) VALUES(?1,?2,?3,?4,?5,?6,?7,0,NULL,NULL,3,0)"),params![e.time,user,world,x,y,z,t]).map_err(err)?;
+        Change::Entity { kind, placed, .. } => {
+            let (table, column) = if *placed {
+                ("material_map", "material")
+            } else {
+                ("entity_map", "entity")
+            };
+            let t = map_id(c, p, m, table, column, kind)?;
+            let action = if *placed { 1 } else { 3 };
+            c.execute(&format!("INSERT INTO {p}block(time,user,wid,x,y,z,type,data,meta,blockdata,action,rolled_back) VALUES(?1,?2,?3,?4,?5,?6,?7,0,NULL,NULL,?8,0)"),params![e.time,user,world,x,y,z,t,action]).map_err(err)?;
             link("block")?;
         }
         Change::Chat(text) | Change::Command(text) => {
@@ -542,6 +548,7 @@ fn query(
     f: &Filter,
     limit: usize,
     count_only: bool,
+    deadline: Instant,
 ) -> Result<(Vec<Record>, usize)> {
     let extension = c
         .query_row(
@@ -556,7 +563,11 @@ fn query(
     }
     let mut rows = Vec::new();
     let mut count = 0usize;
+    let mut owned_bytes = 0usize;
     for (table, actions) in actions {
+        if Instant::now() >= deadline {
+            return Err("CoreProtect query deadline reached; narrow parameters".into());
+        }
         if !TABLES.contains(&table) {
             return Err("invalid action table".into());
         }
@@ -610,8 +621,14 @@ fn query(
         } else {
             "NULL,NULL"
         };
+        let metadata = match table {
+            "container" => "CASE WHEN length(v.metadata)<=1048576 THEN v.metadata END",
+            "item" => "CASE WHEN length(v.data)<=1048576 THEN v.data END",
+            "block" => "CASE WHEN v.action=3 THEN (SELECT CASE WHEN length(e.data)<=1048576 THEN e.data END FROM ENTITY_TABLE e WHERE e.id=v.data) END",
+            _ => "NULL",
+        }.replace("ENTITY_TABLE", &format!("{p}entity"));
         let mut sql = format!(
-            "SELECT v.rowid,v.time,{}, {world},{coords},{action},{mat},{detail},{rolled},{data},{opaque},{extcols} FROM {p}{table} v ",
+            "SELECT v.rowid,v.time,{}, {world},{coords},{action},{mat},{detail},{rolled},{data},{opaque},{extcols},{metadata} FROM {p}{table} v ",
             if username {
                 "v.user"
             } else {
@@ -740,6 +757,9 @@ fn query(
             .map_err(err)?;
         let mut props: HashMap<i64, String> = HashMap::new();
         while let Some(r) = cursor.next().map_err(err)? {
+            if Instant::now() >= deadline {
+                return Err("CoreProtect query/decode deadline reached; narrow parameters".into());
+            }
             let mut record = Record {
                 source,
                 table: table.into(),
@@ -763,6 +783,17 @@ fn query(
             // Columns 13/14 are extension id/payload (see SELECT layout).
             record.change_id = r.get(13).map_err(err)?;
             let payload: Option<String> = r.get(14).map_err(err)?;
+            owned_bytes = owned_bytes.saturating_add(
+                payload.as_ref().map_or(0, String::len)
+                    + record.detail.len()
+                    + record.actor.len()
+                    + record.world.len()
+                    + record.material.len()
+                    + std::mem::size_of::<Record>(),
+            );
+            if owned_bytes > 33_554_432 {
+                return Err("CoreProtect query byte limit reached; narrow parameters".into());
+            }
             record.change = payload
                 .map(|c| serde_json::from_str(&c).map_err(err))
                 .transpose()?;
@@ -772,7 +803,58 @@ fn query(
                     material: record.material.clone(),
                     amount,
                     added: record.action == 1,
+                    stack: None,
                 });
+            }
+            if record.change.is_none() && table == "container" && record.opaque_metadata {
+                let bytes: Option<Vec<u8>> = r.get(15).map_err(err)?;
+                let converted = bytes
+                    .as_deref()
+                    .ok_or("metadata exceeds conversion bound")
+                    .map_err(str::to_owned)
+                    .and_then(|b| crate::legacy::item(b, &record.material));
+                match converted {
+                    Ok(stack) => {
+                        record.change = Some(Change::ContainerDelta {
+                            material: record.material.clone(),
+                            amount: record.detail.parse().map_err(err)?,
+                            added: record.action == 1,
+                            stack: Some(stack),
+                        });
+                        record.opaque_metadata = false;
+                    }
+                    Err(reason) => record
+                        .detail
+                        .push_str(&format!(" [metadata retained: {reason}]")),
+                }
+            }
+            if record.change.is_none() && table == "block" && record.action == 3 {
+                record.opaque_metadata = true;
+                let bytes: Option<Vec<u8>> = r.get(15).map_err(err)?;
+                let converted = bytes
+                    .as_deref()
+                    .ok_or("missing/oversized historical entity data")
+                    .map_err(str::to_owned)
+                    .and_then(|b| crate::legacy::entity(b, &record.material));
+                match converted {
+                    Ok(nbt) => {
+                        record.change = Some(Change::Entity {
+                            placed: false,
+                            kind: record.material.clone(),
+                            uuid: crate::legacy::entity_uuid(
+                                &record.world,
+                                record.rowid,
+                                record.time,
+                                &record.material,
+                            ),
+                            nbt,
+                        });
+                        record.opaque_metadata = false;
+                    }
+                    Err(reason) => record
+                        .detail
+                        .push_str(&format!(" [metadata retained: {reason}]")),
+                }
             }
             if record.change.is_none() && table == "block" && record.action < 2 {
                 let bytes: Option<Vec<u8>> = r.get(11).map_err(err)?;
@@ -886,5 +968,126 @@ mod tests {
         assert_eq!(db.undo("Tester").unwrap().len(), 1);
         f.users = vec!["Alex' OR 1=1 --".into()];
         assert!(db.lookup(&f, 10, 0).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    #[test]
+    fn immutable_history_uses_writable_rollback_overlay() {
+        let root = std::env::temp_dir().join(format!("co-history-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let src = root.join("paper.db");
+        {
+            let c = Connection::open(&src).unwrap();
+            c.execute_batch(include_str!("../schema.sql")).unwrap();
+            c.execute_batch("INSERT INTO co_user VALUES(9,1,'HistoryUser','uuid');INSERT INTO co_world VALUES(7,'world');INSERT INTO co_material_map VALUES(99,'minecraft:stone');INSERT INTO co_block VALUES(100,9,7,1,64,2,99,0,NULL,NULL,1,0);").unwrap();
+        }
+        let bytes = std::fs::read(&src).unwrap();
+        let mut db = Store::open(&root.join("new.db"), Some(&src), Config::default()).unwrap();
+        let f = Filter {
+            actions: vec![crate::params::action("block").unwrap()],
+            ..Filter::new(200, Some("world"), None)
+        };
+        let steps = db.plan(&f, false).unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].record.source, 1);
+        let op = db.begin_operation("Tester", "rollback", &steps).unwrap();
+        let step = steps[0].clone();
+        let change = step.record.change.clone().unwrap();
+        db.complete_step(
+            op,
+            0,
+            &Applied {
+                step,
+                before: change.clone(),
+                after: change,
+            },
+        )
+        .unwrap();
+        db.finish_operation(op).unwrap();
+        assert!(db.plan(&f, false).unwrap().is_empty());
+        assert_eq!(db.plan(&f, true).unwrap().len(), 1);
+        assert_eq!(std::fs::read(&src).unwrap(), bytes);
+        assert!(db.purge(&f, 10).is_err());
+        assert_eq!(std::fs::read(&src).unwrap(), bytes);
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn pagination_count_and_chunked_purge_keep_newer_records() {
+        let mut db = Store::memory().unwrap();
+        let entries = (1..=10)
+            .map(|i| Entry {
+                time: i,
+                actor: Actor {
+                    name: "Tester".into(),
+                    uuid: None,
+                },
+                world: "world".into(),
+                pos: [0, 64, 0],
+                change: Change::Chat(i.to_string()),
+            })
+            .collect::<Vec<_>>();
+        db.write_batch(&entries).unwrap();
+        let mut f = Filter {
+            actions: vec![crate::params::action("chat").unwrap()],
+            ..Filter::new(20, Some("world"), None)
+        };
+        let first = db.lookup(&f, 7, 0).unwrap();
+        let second = db.lookup(&f, 7, 7).unwrap();
+        assert_eq!(
+            first.iter().map(|r| r.time).collect::<Vec<_>>(),
+            vec![10, 9, 8, 7, 6, 5, 4]
+        );
+        assert_eq!(
+            second.iter().map(|r| r.time).collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
+        assert_eq!(db.count(&f).unwrap(), 10);
+        f.until = 3;
+        assert_eq!(db.purge(&f, 2).unwrap(), (2, true));
+        assert_eq!(db.purge(&f, 2).unwrap(), (1, false));
+        f.until = 20;
+        assert_eq!(db.count(&f).unwrap(), 7);
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+    #[test]
+    fn legacy_lookup_converts_known_metadata_without_modifying_blobs() {
+        let mut db = Store::memory().unwrap();
+        db.conn.execute_batch("INSERT INTO co_user VALUES(1,0,'Fixture',''); INSERT INTO co_world VALUES(1,'world'); INSERT INTO co_material_map VALUES(1,'minecraft:diamond_sword'); INSERT INTO co_entity_map VALUES(1,'minecraft:sheep');").unwrap();
+        let item = include_bytes!("../tests/fixtures/item-meta.bin").to_vec();
+        let entity = include_bytes!("../tests/fixtures/sheep.bin").to_vec();
+        db.conn
+            .execute(
+                "INSERT INTO co_container VALUES(42,1,1,1,64,1,1,0,1,?1,1,0)",
+                [&item],
+            )
+            .unwrap();
+        db.conn
+            .execute("INSERT INTO co_entity VALUES(99,42,?1)", [&entity])
+            .unwrap();
+        db.conn
+            .execute_batch("INSERT INTO co_block VALUES(42,1,1,2,64,1,1,99,NULL,NULL,3,0)")
+            .unwrap();
+        let words = ["t:1h", "r:#global", "a:container,kill"].map(str::to_owned);
+        let filter = Filter::parse(&words, 43, None, None, &db.config, false).unwrap();
+        let rows = db.lookup(&filter, 10, 0).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| !r.opaque_metadata));
+        assert!(rows.iter().any(|r|matches!(&r.change,Some(Change::ContainerDelta { stack:Some(s),.. }) if s.contains("sharpness"))));
+        assert!(rows.iter().any(
+            |r| matches!(&r.change,Some(Change::Entity { nbt,.. }) if nbt.contains("Color:11b"))
+        ));
+        let saved: Vec<u8> = db
+            .conn
+            .query_row("SELECT metadata FROM co_container", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(saved, item);
     }
 }

@@ -8,7 +8,7 @@ use std::{sync::atomic::Ordering, time::Instant};
 fn main() {
     let root = std::env::temp_dir().join(format!("co-bench-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let w = Worker::start(root.join("database.db"), None, Config::default());
+    let mut w = Worker::start(root.join("database.db"), None, Config::default());
     let e = Entry {
         time: now(),
         actor: Actor {
@@ -35,5 +35,6 @@ fn main() {
         started.elapsed().as_micros() as f64 / n as f64,
         w.counters.rejected.load(Ordering::Relaxed)
     );
-    w.send(Request::Stop).unwrap();
+    w.shutdown().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }

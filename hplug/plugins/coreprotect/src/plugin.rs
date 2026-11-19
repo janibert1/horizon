@@ -88,14 +88,12 @@ impl Runtime {
     }
     fn queue(&self, r: Request) -> Result<(), String> {
         let (sender, counters) = self.send.get().ok_or("CoreProtect initializing")?;
-        counters.queued.fetch_add(1, Ordering::Relaxed);
-        if let Err(e) = sender.try_send(r) {
-            counters.queued.fetch_sub(1, Ordering::Relaxed);
-            let n = counters.rejected.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Err(error) = crate::worker::enqueue(sender, counters, r) {
+            let n = counters.rejected.load(Ordering::Relaxed);
             if n == 1 || n.is_power_of_two() {
-                eprintln!("[CoreProtect] queue rejected {n} requests: {e}");
+                eprintln!("[CoreProtect] rejected {n} requests: {error}");
             }
-            return Err("CoreProtect queue full or unavailable; check /co consumer".into());
+            return Err(error);
         }
         Ok(())
     }
@@ -148,6 +146,10 @@ impl Runtime {
                     "water-flow" => "water-flow",
                     "lava-flow" => "lava-flow",
                     "worldedit" => "worldedit",
+                    "tree-growth" => "tree-growth",
+                    "vine-growth" => "vine-growth",
+                    "mushroom-growth" => "mushroom-growth",
+                    "leaf-decay" => "leaf-decay",
                     _ => {
                         if event.actor.uuid.is_some() {
                             if matches!(new, "minecraft:air" | "minecraft:cave_air") {
@@ -216,6 +218,18 @@ impl Runtime {
                     return;
                 }
                 Change::Entity {
+                    placed: false,
+                    kind: kind.clone(),
+                    uuid: uuid.clone(),
+                    nbt: nbt.clone(),
+                }
+            }
+            audit::Mutation::EntityPlaced { kind, uuid, nbt } => {
+                if !c.enabled(&event.dimension, "block-place") {
+                    return;
+                }
+                Change::Entity {
+                    placed: true,
                     kind: kind.clone(),
                     uuid: uuid.clone(),
                     nbt: nbt.clone(),
@@ -238,8 +252,16 @@ impl Runtime {
                     .unwrap_or("")
                     .to_ascii_lowercase();
                 let safe = if matches!(
-                    cmd.as_str(),
-                    "login" | "register" | "changepassword" | "l" | "reg"
+                    cmd.rsplit(':').next().unwrap_or(&cmd),
+                    "login"
+                        | "register"
+                        | "changepassword"
+                        | "l"
+                        | "reg"
+                        | "changepass"
+                        | "cp"
+                        | "authme"
+                        | "horizonsauth"
                 ) {
                     format!("{cmd} [redacted]")
                 } else {
@@ -379,10 +401,12 @@ impl Runtime {
                         tell(ctx, &reply.owner, &message("no_results", &[]));
                     }
                     for (i, r) in rows.iter().enumerate() {
-                        let detail = if r.detail.is_empty() {
+                        let detail = if r.material.is_empty() {
+                            r.detail.clone()
+                        } else if r.detail.is_empty() {
                             r.material.clone()
                         } else {
-                            r.detail.clone()
+                            format!("{} {}", r.material, r.detail)
                         };
                         tell(
                             ctx,
@@ -616,6 +640,25 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
                     ("paused", c.paused.load(Ordering::Acquire).to_string()),
                 ],
             ));
+            for (kind, m) in ["plain", "block_entity"]
+                .into_iter()
+                .zip(audit::snapshot_metrics())
+            {
+                let mean = if m.samples == 0 {
+                    0.0
+                } else {
+                    m.total_ns as f64 / m.samples as f64 / 1000.0
+                };
+                ctx.reply(message(
+                    "snapshot_cost",
+                    &[
+                        ("kind", kind.into()),
+                        ("samples", m.samples.to_string()),
+                        ("mean_us", format!("{mean:.3}")),
+                        ("max_us", format!("{:.3}", m.max_ns as f64 / 1000.0)),
+                    ],
+                ));
+            }
         }
         "reload" => {
             let path = r.state.lock().unwrap().config_path.clone();
@@ -631,7 +674,10 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
                 return Err(message("busy", &[]));
             }
             drop(s);
-            r.queue(Request::Undo { owner: me })?;
+            if let Err(error) = r.queue(Request::Undo { owner: me.clone() }) {
+                r.state.lock().unwrap().pending.remove(&me);
+                return Err(error);
+            }
             ctx.reply(message("queued", &[]));
         }
         "lookup" | "lookup.near" | "rollback" | "restore" | "purge" => {
@@ -641,8 +687,20 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
             let mut words = args.0.iter().skip(1).cloned().collect::<Vec<_>>();
             if action == "lookup.near" {
                 require(ctx, "coreprotect.lookup.near")?;
-                let rad = words.first().cloned().unwrap_or_else(|| "5x5".into());
-                words = vec![format!("r:{rad}")];
+                let rad = if words
+                    .first()
+                    .is_some_and(|s| !s.contains(':') && !s.starts_with('#'))
+                {
+                    words.remove(0)
+                } else {
+                    "5x5".into()
+                };
+                if !words
+                    .iter()
+                    .any(|s| s.starts_with("r:") || s.starts_with("radius:"))
+                {
+                    words.push(format!("r:{rad}"));
+                }
             }
             if action == "purge"
                 && !words
@@ -837,6 +895,13 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
             if state_matches(&state, &target.state) && target.nbt == nbt {
                 return Ok(None);
             }
+            // Refuse malformed historical data before touching the world.
+            if let Some(saved) = &target.nbt {
+                let (_, used) = horizon_parse(saved)?;
+                if !saved[used..].trim().is_empty() {
+                    return Err("invalid block entity NBT".into());
+                }
+            }
             let [x, y, z] = row.pos;
             let edit = hplug::NativeBlockEdit {
                 palette: vec![target.state.clone()],
@@ -852,10 +917,24 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                 neighbour_updates: false,
                 ..Default::default()
             };
+            let nbt_before = nbt.clone();
             ctx.host.edit_blocks(dim, &edit)?;
             if let Some(nbt) = &target.nbt {
                 if !ctx.host.set_block_entity(dim, row.pos, nbt) {
-                    return Err("block entity restore refused".into());
+                    // A rejected entity payload must not leave the state-only part applied.
+                    let mut revert = edit;
+                    revert.palette = vec![state.clone()];
+                    ctx.host.edit_blocks(dim, &revert).map_err(|e| {
+                        format!("block entity refused; state compensation failed: {e}")
+                    })?;
+                    if let Some(original) = &nbt_before
+                        && !ctx.host.set_block_entity(dim, row.pos, original)
+                    {
+                        return Err(
+                            "block entity refused; original metadata compensation failed".into(),
+                        );
+                    }
+                    return Err("block entity restore refused; original block restored".into());
                 }
             }
             Change::Block {
@@ -899,6 +978,7 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
             material,
             amount,
             added,
+            stack,
         } => {
             let before = ctx
                 .host
@@ -913,7 +993,20 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                 .host
                 .max_stack_size(material)
                 .ok_or("unknown historical material")?;
-            let after_snbt = crate::snbt::delta(&before_snbt, material, *amount, add, max)?;
+            // Canonicalize both sides through the engine's item codec before matching metadata.
+            let template = stack
+                .as_ref()
+                .map(|s| {
+                    hplug::item_from_snbt(s)
+                        .ok_or("invalid converted item")
+                        .map(|s| hplug::item_to_snbt(&s))
+                })
+                .transpose()?;
+            let after_snbt = if let Some(template) = template {
+                crate::snbt::delta_stack(&before_snbt, &template, *amount, add, max)?
+            } else {
+                crate::snbt::delta(&before_snbt, material, *amount, add, max)?
+            };
             let after = after_snbt
                 .iter()
                 .map(|s| {
@@ -965,10 +1058,15 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                 after: target.clone(),
             }
         }
-        Change::Entity { kind, uuid, nbt } => {
+        Change::Entity {
+            kind,
+            uuid,
+            nbt,
+            placed,
+        } => {
             let uuid = hplug::parse_uuid(uuid).ok_or("invalid entity UUID")?;
             let existing = ctx.host.find_entity_by_uuid(uuid);
-            if step.reverse {
+            if step.reverse != *placed {
                 if existing.is_some() {
                     return Ok(None);
                 }

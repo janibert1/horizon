@@ -60,6 +60,9 @@ pub fn identity(s: &str) -> String {
     let mut f = fields(s);
     f.remove("count");
     f.remove("Count");
+    if f.get("components") == Some(&"{}") {
+        f.remove("components");
+    }
     f.into_iter()
         .map(|(k, v)| format!("{k}:{v}"))
         .collect::<Vec<_>>()
@@ -85,6 +88,20 @@ pub fn delta(
     add: bool,
     max_stack: u32,
 ) -> Result<Vec<Option<String>>, String> {
+    let template = format!(
+        "{{id:{},count:1}}",
+        serde_json::to_string(material).map_err(|e| e.to_string())?
+    );
+    delta_stack(slots, &template, amount, add, max_stack)
+}
+/// Match complete item identity, preserving every converted component.
+pub fn delta_stack(
+    slots: &[Option<String>],
+    template: &str,
+    amount: u32,
+    add: bool,
+    max_stack: u32,
+) -> Result<Vec<Option<String>>, String> {
     if max_stack == 0 || amount > 1_000_000 {
         return Err("invalid historical item quantity".into());
     }
@@ -97,12 +114,7 @@ pub fn delta(
         let Some(stack) = slot else {
             continue;
         };
-        let f = fields(stack);
-        let plain = f
-            .keys()
-            .all(|k| matches!(k.as_str(), "id" | "count" | "Count" | "components"))
-            && f.get("components").is_none_or(|v| *v == "{}");
-        if item(stack) != material || !plain {
+        if identity(stack) != identity(template) {
             continue;
         }
         let before = count(stack).clamp(0, u32::MAX as i64) as u32;
@@ -119,10 +131,7 @@ pub fn delta(
         if n == 0 {
             *slot = None;
         } else {
-            *slot = Some(format!(
-                "{{id:{},count:{n}}}",
-                serde_json::to_string(material).map_err(|e| e.to_string())?
-            ));
+            *slot = Some(with_count(template, n));
         }
     }
     if add {
@@ -133,10 +142,7 @@ pub fn delta(
             if slot.is_none() {
                 let n = left.min(max_stack);
                 left -= n;
-                *slot = Some(format!(
-                    "{{id:{},count:{n}}}",
-                    serde_json::to_string(material).map_err(|e| e.to_string())?
-                ));
+                *slot = Some(with_count(template, n));
             }
         }
     }
@@ -169,5 +175,36 @@ mod delta_tests {
         assert_eq!(after[2], slots[2]);
         assert!(delta(&slots, "minecraft:stone", 64, false, 64).is_err());
         assert_eq!(count(slots[0].as_ref().unwrap()), 63);
+    }
+}
+
+fn with_count(template: &str, count: u32) -> String {
+    let mut values = fields(template);
+    values.remove("Count");
+    values.remove("count");
+    format!(
+        "{{{},count:{count}}}",
+        values
+            .into_iter()
+            .map(|(k, v)| format!("{}:{v}", serde_json::to_string(&k).expect("key")))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+#[cfg(test)]
+mod metadata_delta_tests {
+    use super::*;
+    #[test]
+    fn converted_items_match_full_components_and_keep_other_variants() {
+        let template = r#"{id:"minecraft:bow",count:1,components:{"minecraft:enchantments":{"minecraft:power":3}}}"#;
+        let other = r#"{id:"minecraft:bow",count:1,components:{"minecraft:enchantments":{"minecraft:power":4}}}"#;
+        let before = vec![Some(other.into()), None];
+        let added = delta_stack(&before, template, 1, true, 1).unwrap();
+        assert_eq!(added[0], before[0]);
+        assert!(identity(added[1].as_ref().unwrap()).contains("power"));
+        let removed = delta_stack(&added, template, 1, false, 1).unwrap();
+        assert_eq!(removed, before);
+        assert!(delta_stack(&before, template, 1, false, 1).is_err());
     }
 }

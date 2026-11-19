@@ -12,5 +12,6 @@
   "operation_start": "CoreProtect - Operation started: {count} changes.",
   "operation_done": "CoreProtect - Operation completed: {applied} applied, {skipped} skipped.",
   "purged": "CoreProtect - Purged {count} records.",
-  "error": "CoreProtect - {error}"
+  "error": "CoreProtect - {error}",
+  "snapshot_cost": "CoreProtect - snapshot={kind} samples={samples} mean_us={mean_us} max_us={max_us}"
 }

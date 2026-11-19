@@ -207,7 +207,15 @@ impl Filter {
                 "a" | "action" => {
                     f.actions.clear();
                     for a in value.split(',') {
-                        f.actions.push(action(a)?);
+                        let item = action(a)?;
+                        if item.permission == "inventory" {
+                            f.actions.push(Action {
+                                table: "container".into(),
+                                code: item.code.map(|c| 1 - c),
+                                permission: "inventory".into(),
+                            });
+                        }
+                        f.actions.push(item);
                     }
                 }
                 "i" | "include" => f.include.extend(value.split(',').map(material)),
@@ -302,12 +310,10 @@ pub fn action(s: &str) -> Result<Action, String> {
         "+block" | "+blocks" | "block+" | "place" | "placed" | "block-place" => {
             ("block", Some(1), "block")
         }
-        "click" | "clicks" | "interact" | "interaction" | "player-interact" => {
-            ("block", Some(2), "click")
-        }
-        "kill" | "kills" | "death" | "deaths" | "entity-kill" | "entity-kills" => {
-            ("block", Some(3), "kill")
-        }
+        "click" | "clicks" | "interact" | "interaction" | "player-interact"
+        | "player-interaction" | "player-click" => ("block", Some(2), "click"),
+        "kill" | "kills" | "death" | "deaths" | "entity-kill" | "entity-kills" | "entity-death"
+        | "entity-deaths" => ("block", Some(3), "kill"),
         "container" | "containers" | "chest" | "transaction" | "transactions"
         | "container-change" => ("container", None, "container"),
         "+container" | "container+" | "container-add" | "add-container" => {
@@ -317,17 +323,27 @@ pub fn action(s: &str) -> Result<Action, String> {
         "chat" | "chats" => ("chat", None, "chat"),
         "command" | "commands" => ("command", None, "command"),
         "session" | "sessions" | "connection" | "connections" => ("session", None, "session"),
-        "+session" | "session+" | "login" | "logins" => ("session", Some(1), "session"),
-        "-session" | "session-" | "logout" | "logouts" => ("session", Some(0), "session"),
+        "+session" | "session+" | "login" | "logins" | "+sessions" | "+connection"
+        | "connection+" => ("session", Some(1), "session"),
+        "-session" | "session-" | "logout" | "logouts" | "-sessions" | "-connection"
+        | "connection-" => ("session", Some(0), "session"),
         "sign" | "signs" => ("sign", None, "sign"),
-        "username" | "usernames" | "username-change" | "names" => {
+        "username" | "usernames" | "username-change" | "username-changes" | "user" | "users"
+        | "name" | "names" | "uuid" | "uuids" | "name-change" | "name-changes" => {
             ("username_log", None, "username")
         }
-        "item" | "items" | "inventory" | "inv" | "inventories" => ("item", None, "item"),
-        "+item" | "items+" | "pickup" | "pickups" | "-inventory" | "-inv" => {
-            ("item", Some(1), "item")
+        "inventory" | "inv" | "inventories" => ("item", None, "inventory"),
+        "+inventory" | "inventory+" | "+inv" | "inv+" | "+inventories" => {
+            ("item", Some(1), "inventory")
         }
-        "-item" | "items-" | "drop" | "drops" | "+inventory" | "+inv" => ("item", Some(0), "item"),
+        "-inventory" | "inventory-" | "-inv" | "inv-" | "-inventories" => {
+            ("item", Some(0), "inventory")
+        }
+        "item" | "items" => ("item", None, "item"),
+        "+item" | "item+" | "+items" | "items+" | "pickup" | "pickups" | "withdraw"
+        | "withdraws" | "withdrew" => ("item", Some(1), "item"),
+        "-item" | "item-" | "-items" | "items-" | "drop" | "drops" | "deposit" | "deposits"
+        | "deposited" => ("item", Some(0), "item"),
         _ => return Err(format!("unknown action: {s}")),
     };
     Ok(Action {
@@ -379,6 +395,30 @@ mod tests {
                 true
             )
             .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+    #[test]
+    fn inventory_addition_combines_pickups_and_container_withdrawals() {
+        let words = ["a:+inventory", "t:1h", "r:#global"].map(str::to_owned);
+        let filter = Filter::parse(&words, 10_000, None, None, &Config::default(), false).unwrap();
+        assert_eq!(filter.actions.len(), 2);
+        assert!(filter.actions.iter().all(|a| a.permission == "inventory"));
+        assert!(
+            filter
+                .actions
+                .iter()
+                .any(|a| a.table == "container" && a.code == Some(0))
+        );
+        assert!(
+            filter
+                .actions
+                .iter()
+                .any(|a| a.table == "item" && a.code == Some(1))
         );
     }
 }

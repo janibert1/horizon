@@ -1,34 +1,44 @@
 # One real headless client; server commands exercise the committed block audit path.
-cmd tp Tester 0.5 111 0.5
+cmd setblock 0 108 0 minecraft:bedrock
+cmd tp Tester 0.5 109 0.5
 wait 1
-cmd setblock 0 110 0 minecraft:stone
+cmd setblock 1 109 0 minecraft:stone
 cmd co lookup u:Tester t:1h r:5 a:+block i:stone
 expect Query queued
 expect +block minecraft:stone
 cmd co rollback u:Tester t:1h r:5 a:+block i:stone
 expect Operation completed: 1 applied, 0 skipped
-cmd execute if block 0 110 0 minecraft:air run say CP_ROLLED_BACK
+cmd execute if block 1 109 0 minecraft:air run say CP_ROLLED_BACK
 expect CP_ROLLED_BACK
 cmd co restore u:Tester t:1h r:5 a:+block i:stone
 expect Operation completed: 1 applied, 0 skipped
-cmd execute if block 0 110 0 minecraft:stone run say CP_RESTORED
+cmd execute if block 1 109 0 minecraft:stone run say CP_RESTORED
 expect CP_RESTORED
 cmd co undo
 expect Operation completed: 1 applied, 0 skipped
-cmd execute if block 0 110 0 minecraft:air run say CP_UNDONE
+cmd execute if block 1 109 0 minecraft:air run say CP_UNDONE
 expect CP_UNDONE
 # Negative control: absent user cannot match the earlier event.
 cmd co lookup u:DefinitelyAbsent t:1h r:5 a:block
 expect No results found
 cmd coreprotect inspect
 expect Inspector now enabled
-cmd setblock 1 110 0 minecraft:dirt
-break 1 110 0
+cmd setblock 2 109 0 minecraft:dirt
+break 2 109 0
 wait 1
-cmd execute if block 1 110 0 minecraft:dirt run say CP_INSPECT_DID_NOT_BREAK
+cmd execute if block 2 109 0 minecraft:dirt run say CP_INSPECT_DID_NOT_BREAK
 expect CP_INSPECT_DID_NOT_BREAK
 cmd co inspect
 expect Inspector now disabled
+break 2 109 0
+wait 1
+cmd execute if block 2 109 0 minecraft:air run say CP_BREAK_WORKS_WITH_INSPECTOR_OFF
+expect CP_BREAK_WORKS_WITH_INSPECTOR_OFF
+cmd fill -2 109 -2 -1 110 -1 minecraft:granite
+cmd co lookup u:Tester t:1h r:5 a:+block i:granite
+expect Lookup page 1 (more=true)
+cmd co l 2
+expect Lookup page 2 (more=false)
 chat CoreProtect chat fixture
 wait 1
 cmd co lookup u:Tester t:1h r:#world a:chat
@@ -39,3 +49,27 @@ cmd co status
 expect rejected=0
 cmd co reload
 expect Configuration reloaded
+# Real menu transaction: shift-click the first hotbar slot into a chest.
+cmd item replace entity Tester hotbar.0 with minecraft:diamond 3
+cmd setblock 3 109 0 minecraft:chest
+use 3 109 0
+click 54 0 1
+close
+cmd execute if items block 3 109 0 container.0 minecraft:diamond run say CP_CONTAINER_ADDED
+expect CP_CONTAINER_ADDED
+cmd co lookup u:Tester t:1h r:5 a:+container i:diamond
+expect +container minecraft:diamond
+cmd co rollback u:Tester t:1h r:5 a:+container i:diamond
+expect Operation completed: 1 applied, 0 skipped
+cmd execute unless items block 3 109 0 container.0 minecraft:diamond run say CP_CONTAINER_REMOVED
+expect CP_CONTAINER_REMOVED
+cmd co restore u:Tester t:1h r:5 a:+container i:diamond
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if items block 3 109 0 container.0 minecraft:diamond run say CP_CONTAINER_RESTORED
+expect CP_CONTAINER_RESTORED
+# Force repeated real NBT captures, measured by co status (fixture data only).
+cmd setblock 3 109 0 minecraft:air
+cmd setblock 3 109 0 minecraft:chest
+cmd setblock 3 109 0 minecraft:air
+cmd co status
+expect snapshot=block_entity samples=

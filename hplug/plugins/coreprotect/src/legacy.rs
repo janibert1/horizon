@@ -1,0 +1,336 @@
+//! Conservative conversion of CoreProtect 23.1 Bukkit metadata. No Java classes are loaded.
+//! Unknown fields fail the whole conversion rather than silently discarding item/entity data.
+use crate::javaser::{self as j, V};
+use std::collections::BTreeMap;
+type Result<T> = std::result::Result<T, String>;
+fn quote(s: &str) -> String {
+    serde_json::to_string(s).expect("string serialization")
+}
+
+/// ItemMetaHandler.serialize produces lists of lists of maps, not an ItemStack stream.
+pub fn item(bytes: &[u8], material: &str) -> Result<String> {
+    let root = j::read(bytes)?;
+    let mut components = BTreeMap::new();
+    for group in j::list(&root)? {
+        for map in j::list(group)? {
+            for (key, value) in j::map(map)? {
+                let (component, text) = match key {
+                    "==" if j::string(value)? == "ItemMeta" => continue,
+                    "meta-type"
+                        if matches!(
+                            j::string(value)?,
+                            "UNSPECIFIC" | "ENCHANTED" | "DAMAGEABLE"
+                        ) =>
+                    {
+                        continue;
+                    }
+                    "Damage" | "damage" => ("minecraft:damage", j::integer(value)?.to_string()),
+                    "repair-cost" => ("minecraft:repair_cost", j::integer(value)?.to_string()),
+                    "display-name" => ("minecraft:custom_name", text(value)?),
+                    "item-name" => ("minecraft:item_name", text(value)?),
+                    "lore" => (
+                        "minecraft:lore",
+                        format!(
+                            "[{}]",
+                            j::list(value)?
+                                .iter()
+                                .map(text)
+                                .collect::<Result<Vec<_>>>()?
+                                .join(",")
+                        ),
+                    ),
+                    "enchants" | "stored-enchants" => {
+                        let entries = j::map(value)?
+                            .into_iter()
+                            .map(|(k, v)| {
+                                let id = enchantment(k)?;
+                                let n = j::integer(v)?;
+                                if !(1..=255).contains(&n) {
+                                    return Err("invalid enchantment level".into());
+                                }
+                                Ok(format!("{}:{n}", quote(&id)))
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        (
+                            if key == "enchants" {
+                                "minecraft:enchantments"
+                            } else {
+                                "minecraft:stored_enchantments"
+                            },
+                            format!("{{{}}}", entries.join(",")),
+                        )
+                    }
+                    "Unbreakable" | "unbreakable" => {
+                        if !j::boolean(value)? {
+                            continue;
+                        }
+                        ("minecraft:unbreakable", "{}".into())
+                    }
+                    // Do not drop internal NBT, attributes, flags, nested inventories or specialized metadata.
+                    _ => return Err(format!("unsupported Bukkit item metadata: {key}")),
+                };
+                if components.insert(component, text).is_some() {
+                    return Err("duplicate item component".into());
+                }
+            }
+        }
+    }
+    Ok(format!(
+        "{{id:{},count:1,components:{{{}}}}}",
+        quote(material),
+        components
+            .into_iter()
+            .map(|(k, v)| format!("{}:{v}", quote(k)))
+            .collect::<Vec<_>>()
+            .join(",")
+    ))
+}
+fn text(v: &V) -> Result<String> {
+    let s = j::string(v)?;
+    // Paper serializes rich text as JSON; SNBT accepts the JSON object/list/string form.
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(s) {
+        if matches!(
+            json,
+            serde_json::Value::String(_)
+                | serde_json::Value::Object(_)
+                | serde_json::Value::Array(_)
+        ) {
+            return Ok(json.to_string());
+        }
+    }
+    Ok(quote(s))
+}
+fn enchantment(s: &str) -> Result<String> {
+    let lower = s.to_ascii_lowercase();
+    let id = match lower.as_str() {
+        "damage_all" => "sharpness",
+        "arrow_damage" => "power",
+        "durability" => "unbreaking",
+        "dig_speed" => "efficiency",
+        "loot_bonus_blocks" => "fortune",
+        "loot_bonus_mobs" => "looting",
+        "protection_environmental" => "protection",
+        "arrow_infinite" => "infinity",
+        "arrow_fire" => "flame",
+        "arrow_knockback" => "punch",
+        "oxygen" => "respiration",
+        "water_worker" => "aqua_affinity",
+        "protection_fall" => "feather_falling",
+        "protection_fire" => "fire_protection",
+        "protection_explosions" => "blast_protection",
+        "protection_projectile" => "projectile_protection",
+        "damage_undead" => "smite",
+        "damage_arthropods" => "bane_of_arthropods",
+        "sweeping_edge" => "sweeping_edge",
+        "luck" => "luck_of_the_sea",
+        _ => &lower,
+    };
+    if !id.bytes().all(|c| {
+        c.is_ascii_lowercase()
+            || c.is_ascii_digit()
+            || matches!(c, b'_' | b':' | b'/' | b'.' | b'-')
+    }) {
+        return Err("invalid enchantment id".into());
+    }
+    Ok(crate::data::material(id))
+}
+
+/// EntityDeathListener's seven-element list. Historical UUIDs are not stored by Java;
+/// caller supplies a stable, record-derived replacement UUID for idempotent rollback/restore.
+pub fn entity(bytes: &[u8], kind: &str) -> Result<String> {
+    let root = j::read(bytes)?;
+    let v = j::list(&root)?;
+    if v.len() != 7 {
+        return Err("unsupported historical entity layout".into());
+    }
+    let mut nbt = BTreeMap::<&str, String>::new();
+    let age = j::list(&v[0])?;
+    if !age.is_empty() {
+        if age.len() != 5 || !matches!(age[4], V::Null) {
+            return Err("unknown age data".into());
+        }
+        // Locked age and breed-disabled Bukkit states have no exact vanilla NBT equivalent.
+        let value = j::integer(&age[0])?;
+        if j::boolean(&age[1])?
+            || j::boolean(&age[3])? != (value == 0)
+            || j::boolean(&age[2])? != (value >= 0)
+        {
+            return Err("Bukkit age-lock/breed override cannot be preserved".into());
+        }
+        nbt.insert("Age", value.to_string());
+    }
+    let tame = j::list(&v[1])?;
+    if !tame.is_empty() && (tame.len() != 1 || j::boolean(&tame[0])?) {
+        return Err("tamed owner name requires UUID migration".into());
+    }
+    let info = j::list(&v[2])?;
+    let booltag = |v: &V| -> Result<String> { Ok(if j::boolean(v)? { "1b" } else { "0b" }.into()) };
+    match kind.trim_start_matches("minecraft:") {
+        "creeper" if info.len() == 1 => {
+            nbt.insert("powered", booltag(&info[0])?);
+        }
+        "iron_golem" if info.len() == 1 => {
+            nbt.insert("PlayerCreated", booltag(&info[0])?);
+        }
+        "pig" if info.len() == 1 => {
+            if j::boolean(&info[0])? {
+                return Err("legacy saddles need equipment conversion".into());
+            }
+        }
+        "sheep" if info.len() == 2 => {
+            nbt.insert("Sheared", booltag(&info[0])?);
+            let colors = [
+                "WHITE",
+                "ORANGE",
+                "MAGENTA",
+                "LIGHT_BLUE",
+                "YELLOW",
+                "LIME",
+                "PINK",
+                "GRAY",
+                "LIGHT_GRAY",
+                "CYAN",
+                "PURPLE",
+                "BLUE",
+                "BROWN",
+                "GREEN",
+                "RED",
+                "BLACK",
+            ];
+            let index = colors
+                .iter()
+                .position(|s| *s == j::string(&info[1]).unwrap_or(""))
+                .ok_or("unknown wool color")?;
+            nbt.insert("Color", format!("{index}b"));
+        }
+        "slime" | "magma_cube" if info.len() == 1 => {
+            let size = j::integer(&info[0])?;
+            if !(1..=128).contains(&size) {
+                return Err("invalid slime size".into());
+            }
+            nbt.insert("Size", (size - 1).to_string());
+        }
+        "phantom" if info.len() == 1 => {
+            nbt.insert("Size", j::integer(&info[0])?.to_string());
+        }
+        "zombie" | "husk" | "drowned"
+            if info.len() == 3 && matches!(info[1], V::Null) && matches!(info[2], V::Null) =>
+        {
+            nbt.insert("IsBaby", booltag(&info[0])?);
+        }
+        "piglin" | "zoglin" if info.len() == 1 => {
+            nbt.insert("IsBaby", booltag(&info[0])?);
+        }
+        "bee" if info.len() == 3 => {
+            nbt.insert("AngerTime", j::integer(&info[0])?.to_string());
+            nbt.insert("HasNectar", booltag(&info[1])?);
+            nbt.insert("HasStung", booltag(&info[2])?);
+        }
+        "skeleton" | "stray" | "wither_skeleton"
+            if info.len() == 1 && matches!(info[0], V::Null) => {}
+        _ if info.is_empty() => {}
+        _ => return Err(format!("unsupported historical entity metadata: {kind}")),
+    }
+    nbt.insert("CustomNameVisible", booltag(&v[3])?);
+    if !matches!(v[4], V::Null) && !j::string(&v[4])?.is_empty() {
+        nbt.insert("CustomName", text(&v[4])?);
+    }
+    let mut attributes = Vec::new();
+    for attr in j::list(&v[5])? {
+        let a = j::list(attr)?;
+        if a.len() != 3 || !j::list(&a[2])?.is_empty() {
+            return Err("historical attribute modifiers require migration".into());
+        }
+        let name = j::string(&a[0])?;
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        let name = name
+            .strip_prefix("generic.")
+            .or_else(|| name.strip_prefix("horse."))
+            .or_else(|| name.strip_prefix("zombie."))
+            .unwrap_or(name);
+        let base = match a[1] {
+            V::Float(n) if n.is_finite() => n,
+            V::Int(n) => n as f64,
+            _ => return Err("invalid attribute base".into()),
+        };
+        attributes.push(format!(
+            "{{id:{},base:{base}d}}",
+            quote(&crate::data::material(name))
+        ));
+    }
+    if !attributes.is_empty() {
+        nbt.insert("attributes", format!("[{}]", attributes.join(",")));
+    }
+    let details = j::list(&v[6])?;
+    if details.len() != 2 {
+        return Err("unsupported entity details".into());
+    }
+    nbt.insert(
+        "PersistenceRequired",
+        if j::boolean(&details[0])? { "0b" } else { "1b" }.into(),
+    );
+    nbt.insert("CanPickUpLoot", booltag(&details[1])?);
+    Ok(format!(
+        "{{{}}}",
+        nbt.into_iter()
+            .map(|(k, v)| format!("{k}:{v}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    ))
+}
+pub fn entity_uuid(world: &str, rowid: i64, time: i64, kind: &str) -> String {
+    let key = format!("coreprotect23:{world}:{rowid}:{time}:{kind}");
+    let hash = |seed: u64| {
+        key.bytes()
+            .fold(seed, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+    };
+    format!(
+        "{:016x}{:016x}",
+        hash(0xcbf29ce484222325),
+        hash(0x84222325cbf29ce4)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn converts_bukkit_item_and_rejects_unknown_metadata() {
+        let s = item(
+            include_bytes!("../tests/fixtures/item-meta.bin"),
+            "minecraft:diamond_sword",
+        )
+        .unwrap();
+        assert_eq!(
+            s,
+            r#"{id:"minecraft:diamond_sword",count:1,components:{"minecraft:custom_name":{"color":"gold","text":"Blade 🌟"},"minecraft:damage":7,"minecraft:enchantments":{"minecraft:sharpness":3},"minecraft:unbreakable":{}}}"#
+        );
+        assert!(
+            item(
+                include_bytes!("../tests/fixtures/unknown-item.bin"),
+                "minecraft:diamond_sword"
+            )
+            .unwrap_err()
+            .contains("internal")
+        );
+        assert!(j::read(include_bytes!("../tests/fixtures/cycle.bin")).is_err());
+        assert!(j::read(&[0xac, 0xed, 0, 5, 0x75, 0x70]).is_err());
+        assert!(j::read(&[0xac, 0xed, 0, 5, 0x71, 0x80, 0, 0, 0]).is_err());
+    }
+    #[test]
+    fn converts_sheep_with_attributes_and_stable_replacement_identity() {
+        let s = entity(
+            include_bytes!("../tests/fixtures/sheep.bin"),
+            "minecraft:sheep",
+        )
+        .unwrap();
+        assert_eq!(
+            s,
+            r#"{Age:0,CanPickUpLoot:0b,Color:11b,CustomName:"Fixture sheep",CustomNameVisible:1b,PersistenceRequired:1b,Sheared:1b,attributes:[{id:"minecraft:max_health",base:8d}]}"#
+        );
+        assert_ne!(
+            entity_uuid("world", 1, 42, "minecraft:sheep"),
+            entity_uuid("world", 2, 42, "minecraft:sheep")
+        );
+    }
+}
