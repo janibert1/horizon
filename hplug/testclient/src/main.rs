@@ -5,6 +5,7 @@
 //! Script ops (separated by `;`):  wait N (seconds, keeps answering the server) | cmd TEXT (a slash command)
 //!   | chat TEXT | expect TEXT (substring of a chat line that arrives within 10 s) | break X Y Z (start-destroy)
 //!   | chat TEXT (unsigned chat message) | expect-none TEXT (no chat line with TEXT within 3 s)
+//!   | click SLOT [BUTTON [MODE]] | close (operate a real open container)
 //!   | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
 //!   | expect-sign-editor (the server opened a sign editor within 10 s) | sign X Y Z l1|l2|l3|l4 (write the front of the sign being edited)
 //!   | pos (print position) | expect-pos X Y Z TOL (position within TOL blocks of target within 10 s)
@@ -625,6 +626,47 @@ fn main() {
                         })
                         .and_then(|_| pump(&mut c, &mut st, Duration::from_millis(800), &|_| false))
                 }
+            }
+            "click" => {
+                let words: Vec<_> = rest.split_whitespace().collect();
+                let slot = words.first().and_then(|s| s.parse::<i16>().ok());
+                let button = words.get(1).map_or(Some(0), |s| s.parse::<i8>().ok());
+                let mode = words.get(2).map_or(Some(0), |s| s.parse::<i32>().ok());
+                if st.container == 0
+                    || words.len() > 3
+                    || slot.is_none()
+                    || button.is_none()
+                    || mode.is_none()
+                {
+                    Err("click SLOT [BUTTON [MODE]] requires an open window".into())
+                } else {
+                    c.send(
+                        &play::Serverbound::ContainerClick(play::ContainerClick {
+                            container: st.container,
+                            state: st.state_id,
+                            slot: slot.unwrap(),
+                            button: button.unwrap(),
+                            input: mode.unwrap(),
+                            changed: vec![],
+                            carried: None,
+                        })
+                        .encode(),
+                    )
+                    .map_err(e)
+                    .and_then(|_| pump(&mut c, &mut st, Duration::from_millis(500), &|_| false))
+                }
+            }
+            "close" => {
+                let result = c
+                    .send(
+                        &play::Serverbound::ContainerClose(play::ContainerClose {
+                            container: st.container,
+                        })
+                        .encode(),
+                    )
+                    .map_err(e);
+                st.container = 0;
+                result.and_then(|_| pump(&mut c, &mut st, Duration::from_millis(200), &|_| false))
             }
             "pos" => {
                 println!(
