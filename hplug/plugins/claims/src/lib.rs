@@ -78,20 +78,54 @@ pub fn spawn_box() -> Option<(String, i32, i32, i32, i32)> {
     STATE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.spawn.as_ref()).map(|sp| (sp.dim.clone(), sp.x1, sp.z1, sp.x2, sp.z2))
 }
 
+/// Installed by WorldGuard when linked; claims retains the only /rg registration.
+/// Spawn membership remains here so SpawnStone and the non-AFK grant share one authority.
+pub struct RegionBridge {
+    pub command: fn(&mut Ctx, &hplug::Args) -> hplug::CmdResult,
+}
+static REGION_BRIDGE: std::sync::OnceLock<RegionBridge> = std::sync::OnceLock::new();
+pub fn install_region_bridge(bridge: RegionBridge) { let _ = REGION_BRIDGE.set(bridge); }
+pub fn spawn_members(ctx: &Ctx) -> Vec<String> {
+    with(ctx, |s| s.spawn.as_ref().map(|sp| sp.members.clone()).unwrap_or_default())
+}
+pub fn sync_spawn(ctx: &mut Ctx, dim: &str, min: [i32; 3], max: [i32; 3], members: Vec<String>) {
+    with(ctx, |s| { s.spawn = Some(Spawn { dim: dim.into(), x1: min[0], z1: min[2], x2: max[0], z2: max[2], members }); });
+    save(ctx);
+}
+pub fn clear_spawn(ctx: &mut Ctx) { with(ctx, |s|s.spawn=None); save(ctx); }
+pub fn set_spawn_member(ctx: &mut Ctx, uuid: u128, add: bool) -> Result<(), String> {
+    let k = key(uuid);
+    let ok = with(ctx, |s| s.spawn.as_mut().map(|sp| {sp.members.retain(|u| *u != k); if add { sp.members.push(k); }}).is_some());
+    if !ok { return Err("No spawn region: /claimadmin spawn set first.".into()); }
+    save(ctx); Ok(())
+}
+/// Bulk editors must obey personal claims as well as WorldGuard regions.
+pub fn may_build(ctx: &Ctx, uuid: u128, dim: &str, pos: [i32; 3]) -> bool {
+    ctx.online().iter().any(|p|p.uuid==uuid && p.permission>=2) || deny_reason(ctx, uuid, dim, pos[0], pos[2]).is_none()
+}
+
 fn key(uuid: u128) -> String {
     format!("{uuid:032x}")
 }
 fn with<R>(ctx: &Ctx, f: impl FnOnce(&mut State) -> R) -> R {
     let mut g = STATE.lock().unwrap();
     if g.is_none() {
-        *g = Some(ctx.get("state").and_then(|v| json::from_value(v).ok()).unwrap_or_default());
+        // Read our own store even when called from WorldGuard's Ctx.
+        let data = ctx.host.config_dir().ok().and_then(|d| std::fs::read_to_string(d.join("hplug/claims.json")).ok()).and_then(|t| json::from_str::<json::Value>(&t).ok());
+        *g = Some(data.and_then(|v| v.get("state").cloned()).and_then(|v| json::from_value(v).ok()).unwrap_or_default());
     }
     f(g.as_mut().unwrap())
 }
 fn save(ctx: &mut Ctx) {
     let v = STATE.lock().unwrap().as_ref().map(|s| json::to_value(s).unwrap_or_default());
     if let Some(v) = v {
-        let _ = ctx.set("state", v);
+        // Preserve config keys; a WorldGuard callback must never write claims state into worldguard.json.
+        if let Ok(dir) = ctx.host.config_dir() {
+            let path = dir.join("hplug/claims.json");
+            let mut data: json::Value = std::fs::read_to_string(&path).ok().and_then(|t| json::from_str(&t).ok()).unwrap_or(json::json!({}));
+            data["state"] = v;
+            if let Err(e) = std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(&path, json::to_vec_pretty(&data).unwrap())) { ctx.log(format!("Could not save claims: {e}")); }
+        }
     }
 }
 fn num(ctx: &Ctx, k: &str, d: u64) -> u64 {
@@ -105,7 +139,7 @@ fn deny_reason(ctx: &Ctx, uuid: u128, dim: &str, x: i32, z: i32) -> Option<Strin
     }
     let me = key(uuid);
     with(ctx, |s| {
-        if let Some(sp) = &s.spawn
+        if REGION_BRIDGE.get().is_none() && let Some(sp) = &s.spawn
             && sp.dim == dim && x >= sp.x1 && x <= sp.x2 && z >= sp.z1 && z <= sp.z2
         {
             return if sp.members.contains(&me) { None } else { Some("§c[Spawn] Only members can build at spawn (play 2 hours to unlock).".to_owned()) };
@@ -116,7 +150,7 @@ fn deny_reason(ctx: &Ctx, uuid: u128, dim: &str, x: i32, z: i32) -> Option<Strin
     })
 }
 fn protected_at(ctx: &Ctx, dim: &str, x: i32, z: i32) -> bool {
-    with(ctx, |s| s.spawn.as_ref().is_some_and(|sp| sp.dim == dim && x >= sp.x1 && x <= sp.x2 && z >= sp.z1 && z <= sp.z2) || s.claims.iter().any(|c| c.contains(dim, x, z)))
+    with(ctx, |s| (REGION_BRIDGE.get().is_none() && s.spawn.as_ref().is_some_and(|sp| sp.dim == dim && x >= sp.x1 && x <= sp.x2 && z >= sp.z1 && z <= sp.z2)) || s.claims.iter().any(|c| c.contains(dim, x, z)))
 }
 fn total_blocks(ctx: &Ctx, owner: &str) -> i64 {
     let hours = playtime_hours(ctx, owner) as i64;
@@ -256,7 +290,9 @@ pub fn plugin() -> Plugin {
         })
         // WorldGuard-compatible bridge for Ori's spawn-build approval: `rg addmember -w world spawn <name>`
         // (also `removemember`; `-w <world>` optional). Only the region `spawn` exists; the reply is WorldGuard's.
-        .command("rg <sub:word> [a:word] [b:word] [c:word] [d:word]", 2, |ctx, args| {
+        .command("rg [args:text]", 0, |ctx, args| {
+            if let Some(bridge) = REGION_BRIDGE.get() { return (bridge.command)(ctx, args); }
+            if ctx.op_level() < 2 { return Err("You do not have permission.".into()); }
             let sub = args.get(0).map(|s| s.to_lowercase()).unwrap_or_default();
             let add = match sub.as_str() {
                 "addmember" | "addmem" | "am" => true,
@@ -280,6 +316,8 @@ pub fn plugin() -> Plugin {
             ctx.reply(if add { format!("Added player {n} to region 'spawn'.") } else { format!("Removed player {n} from region 'spawn'.") });
             Ok(())
         })
+        .alias("region")
+        .alias("regions")
         .command("claimadmin <sub:word> [a:word] [b:word] [c:word] [d:word] [e:word]", 2, |ctx, args| {
             let sub = args.get(0).map(|s| s.to_lowercase()).unwrap_or_default();
             match (sub.as_str(), args.get(1).map(|s| s.to_lowercase()).as_deref()) {
