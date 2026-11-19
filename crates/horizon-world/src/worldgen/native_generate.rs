@@ -107,6 +107,36 @@ impl NativeProtoChunk<'_> {
         self.references.clear();
         *self.own_starts = Starts::default();
     }
+    /// The structure starts this chunk would place pieces of: `(structure id, start chunk [x, z])`, the chunk's
+    /// own starts and the references to neighbours' (`minecraft:village_plains`, `minecraft:stronghold`), in a
+    /// stable order, each once. Bukkit's `AsyncStructureSpawnEvent` hears the same.
+    pub fn structure_starts(&self) -> Vec<(String, [i32; 2])> {
+        let mut v: Vec<(String, [i32; 2])> = self
+            .own_starts
+            .iter()
+            .chain(self.references.iter())
+            .map(|s| (s.name.clone(), [s.chunk.x, s.chunk.z]))
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+    /// Keep only the structure starts `keep(structure id, start chunk)` says yes to, among the chunk's own starts
+    /// and its references (answer the same for a start from every chunk that sees it, or its pieces are cut at a
+    /// border). The structure's other chunks are asked too, so a start dropped here is dropped everywhere. Returns
+    /// how many starts (own and references) were dropped. Bukkit's cancelling `AsyncStructureSpawnEvent`.
+    pub fn retain_structures(&mut self, mut keep: impl FnMut(&str, [i32; 2]) -> bool) -> usize {
+        let before = self.own_starts.len() + self.references.len();
+        let own: Vec<_> = self
+            .own_starts
+            .iter()
+            .filter(|s| keep(&s.name, [s.chunk.x, s.chunk.z]))
+            .cloned()
+            .collect();
+        *self.own_starts = std::sync::Arc::new(own);
+        self.references.retain(|s| keep(&s.name, [s.chunk.x, s.chunk.z]));
+        before - self.own_starts.len() - self.references.len()
+    }
 }
 
 /// A native mod's hook point (docs/native-mods.md), listed in
