@@ -47,7 +47,7 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 | signs | Post-filter/post-cancellation rewritten text and side in `co_sign`; block snapshots retain sign NBT | Sign placement/break and both-side protocol checks pending |
 | login/logout | Join/quit records in `co_session`, cached location | Protocol script prepared; shutdown evidence pending |
 | item drops/pickups | Actual accepted amount with full item SNBT and CoreProtect drop/pickup action codes | Post-event engine path added; item rollback/player-inventory rollback incomplete |
-| username changes | Table preserved/imported/looked up | Automatic live rename logging not yet implemented |
+| username changes | Join queues username observation independently of session logging; writer deduplicates consecutive names and preserves UUID/name identities | Synthetic rename/name-reuse test; cross-database renamed-name lookup should use UUID |
 | CoreProtect API / WorldEdit | Shared opt-in Rust observer bus, `for_plugin`, `log_block`, selection callback | Java/Bukkit API itself is not applicable; original api-enabled semantics need completion |
 | MySQL/network debug/update/donation integrations | Original configuration names retained; MySQL fails explicitly | Not implemented; not claimed equivalent |
 
@@ -83,7 +83,7 @@ chest capacity needs further work. This is compatible storage/read-path work, no
 recreate every new Horizon extension record.
 
 The writer owns SQLite on a dedicated thread, uses WAL/NORMAL and transactions of up to 512 events or 50 ms.
-One FIFO queue means queries see previously accepted writes. SQLite VM deadlines bound queries; all values
+One FIFO queue means queries see previously accepted writes. SQLite VM plus row/decode deadlines and result byte limits bound queries; all values
 are bound parameters. Hook callbacks enqueue only. A full/disconnected queue returns immediately, increments
 rejection counters and emits rate-limited stderr alerts. The tick never waits for writer capacity. Persistent
 write errors retain the batch up to the configured bound; exhausted buffers reject data visibly. Shutdown

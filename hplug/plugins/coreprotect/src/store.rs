@@ -394,14 +394,47 @@ fn blockdata(c: &Connection, p: &str, m: &mut Maps, state: &str) -> Result<Optio
     Ok(Some(ids.join(",").into_bytes()))
 }
 fn insert(c: &Connection, p: &str, m: &mut Maps, e: &Entry) -> Result<()> {
-    let user = map_id(c, p, m, "user", "user", &e.actor.name)?;
-    if let Some(uuid) = &e.actor.uuid {
-        c.execute(
-            &format!("UPDATE {p}user SET uuid=?1 WHERE id=?2"),
-            params![uuid, user],
-        )
-        .map_err(err)?;
+    if let Change::Username { new, .. } = &e.change {
+        let previous:Option<String>=c.query_row(&format!("SELECT user FROM {p}username_log WHERE uuid=?1 ORDER BY time DESC,id DESC LIMIT 1"),[e.actor.uuid.as_deref().unwrap_or("")],|r|r.get(0)).optional().map_err(err)?;
+        if previous.is_some_and(|s| s.eq_ignore_ascii_case(new)) {
+            return Ok(());
+        }
     }
+    let user = if let Some(uuid) = e.actor.uuid.as_deref().filter(|s| !s.is_empty()) {
+        // Keep historical identities distinct when a name is later reused by another UUID.
+        let key = ("user_uuid".into(), format!("{}\0{uuid}", e.actor.name));
+        if let Some(id) = m.ids.get(&key) {
+            *id
+        } else {
+            let existing:Option<i64>=c.query_row(&format!("SELECT id FROM {p}user WHERE user=?1 COLLATE NOCASE AND (uuid=?2 OR uuid='' OR uuid IS NULL) ORDER BY CASE WHEN uuid=?2 THEN 0 ELSE 1 END,id LIMIT 1"),params![e.actor.name,uuid],|r|r.get(0)).optional().map_err(err)?;
+            let id = if let Some(id) = existing {
+                c.execute(
+                    &format!("UPDATE {p}user SET uuid=?1 WHERE id=?2"),
+                    params![uuid, id],
+                )
+                .map_err(err)?;
+                id
+            } else {
+                let id: i64 = c
+                    .query_row(
+                        &format!("SELECT COALESCE(MAX(id),0)+1 FROM {p}user"),
+                        [],
+                        |r| r.get(0),
+                    )
+                    .map_err(err)?;
+                c.execute(
+                    &format!("INSERT INTO {p}user(id,time,user,uuid) VALUES(?1,?2,?3,?4)"),
+                    params![id, e.time, e.actor.name, uuid],
+                )
+                .map_err(err)?;
+                id
+            };
+            m.ids.insert(key, id);
+            id
+        }
+    } else {
+        map_id(c, p, m, "user", "user", &e.actor.name)?
+    };
     let world = map_id(c, p, m, "world", "world", world_alias(&e.world))?;
     c.execute(
         &format!("INSERT INTO {p}horizon_change(payload) VALUES(?1)"),
@@ -693,11 +726,14 @@ fn query(
                     ));
                 } else {
                     sql.push_str(&format!(
-                        "{user_col}=? COLLATE NOCASE OR u.uuid=? COLLATE NOCASE"
+                        "{user_col}=? COLLATE NOCASE OR COALESCE(u.uuid,'')=? COLLATE NOCASE OR (COALESCE(u.uuid,'')<>'' AND u.uuid IN (SELECT uuid FROM {p}user WHERE user=? COLLATE NOCASE))"
                     ));
                 }
                 values.push(Value::Text(user.clone()));
                 values.push(Value::Text(user.clone()));
+                if !username {
+                    values.push(Value::Text(user.clone()));
+                }
             }
             sql.push_str(") ");
         }
@@ -1089,5 +1125,82 @@ mod metadata_tests {
             .query_row("SELECT metadata FROM co_container", [], |r| r.get(0))
             .unwrap();
         assert_eq!(saved, item);
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::*;
+    #[test]
+    fn renamed_user_lookup_follows_uuid_and_preserves_distinct_name_reuse() {
+        let mut db = Store::memory().unwrap();
+        let entry = |name: &str, uuid: &str, time, change| Entry {
+            time,
+            actor: Actor {
+                name: name.into(),
+                uuid: Some(uuid.into()),
+            },
+            world: "world".into(),
+            pos: [0, 64, 0],
+            change,
+        };
+        db.write_batch(&[
+            entry(
+                "Before",
+                "00000000-0000-0000-0000-000000000001",
+                1,
+                Change::Chat("before rename".into()),
+            ),
+            entry(
+                "After",
+                "00000000-0000-0000-0000-000000000001",
+                2,
+                Change::Chat("after rename".into()),
+            ),
+            entry(
+                "Before",
+                "00000000-0000-0000-0000-000000000002",
+                3,
+                Change::Chat("another person".into()),
+            ),
+            entry(
+                "After",
+                "00000000-0000-0000-0000-000000000001",
+                4,
+                Change::Username {
+                    old: "Before".into(),
+                    new: "After".into(),
+                },
+            ),
+            entry(
+                "After",
+                "00000000-0000-0000-0000-000000000001",
+                5,
+                Change::Username {
+                    old: "Before".into(),
+                    new: "After".into(),
+                },
+            ),
+        ])
+        .unwrap();
+        let filter = Filter::parse(
+            &["u:After".into(), "a:chat".into(), "r:#global".into()],
+            6,
+            None,
+            None,
+            &db.config,
+            false,
+        )
+        .unwrap();
+        let rows = db.lookup(&filter, 10, 0).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.detail != "another person"));
+        assert_eq!(
+            db.conn
+                .query_row("SELECT COUNT(*) FROM co_username_log", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
 }

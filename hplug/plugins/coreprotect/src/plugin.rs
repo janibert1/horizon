@@ -1156,6 +1156,16 @@ pub fn plugin() -> Plugin {
             }
         }
         join.log(ctx, Change::Session(true), "player-sessions");
+        if let Some(loc) = join.location(ctx) {
+            join.log(
+                ctx,
+                Change::Username {
+                    old: String::new(),
+                    new: loc.name,
+                },
+                "username-changes",
+            );
+        }
     })
     .on_quit(move |ctx| {
         quit.log(ctx, Change::Session(false), "player-sessions");
