@@ -16,9 +16,10 @@ pub fn log_block(
     pos: [i32; 3],
     before: BlockSnapshot,
     after: BlockSnapshot,
-    actor: Actor,
+    mut actor: Actor,
 ) {
-    if before != after {
+    if before != after && enabled() {
+        actor.cause = format!("api:{}", actor.cause);
         emit(Event {
             dimension: dimension.into(),
             pos,
