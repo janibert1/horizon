@@ -1200,7 +1200,13 @@ pub fn plugin() -> Plugin {
     .on_quit(move |ctx| {
         quit.log(ctx, Change::Session(false), "player-sessions");
         if let Some(uuid) = ctx.player_uuid() {
-            quit.state.lock().unwrap().inspect.remove(&uuid);
+            let mut state = quit.state.lock().unwrap();
+            state.inspect.remove(&uuid);
+            state.last_inspect.remove(&uuid);
+            let key = owner(ctx);
+            state.filters.remove(&key);
+            state.pages.remove(&key);
+            quit.players.write().unwrap().remove(&uuid);
         }
     })
     .on_action(move |ctx, action| match action {

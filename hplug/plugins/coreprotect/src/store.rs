@@ -298,13 +298,40 @@ impl Store {
             .map_err(err)?;
         Ok(())
     }
-    pub fn undo(&self, owner: &str) -> Result<Vec<Applied>> {
+    pub fn undo(&mut self, owner: &str) -> Result<Vec<Applied>> {
         let p = self.prefix();
-        let mut q=self.conn.prepare(&format!("SELECT payload FROM {p}horizon_steps WHERE applied=1 AND operation=(SELECT id FROM {p}horizon_operations WHERE owner=?1 AND state='completed' ORDER BY id DESC LIMIT 1) ORDER BY sequence DESC")).map_err(err)?;
-        q.query_map([owner], |r| r.get::<_, String>(0))
-            .map_err(err)?
-            .map(|r| serde_json::from_str(&r.map_err(err)?).map_err(err))
-            .collect()
+        let deadline = Instant::now() + Duration::from_millis(self.config.timeout_ms());
+        self.conn
+            .progress_handler(1000, Some(move || Instant::now() >= deadline))
+            .map_err(err)?;
+        let result = (|| {
+            let mut q = self.conn.prepare(&format!("SELECT payload FROM {p}horizon_steps WHERE applied=1 AND operation=(SELECT id FROM {p}horizon_operations WHERE owner=?1 AND state='completed' ORDER BY id DESC LIMIT 1) ORDER BY sequence DESC LIMIT ?2")).map_err(err)?;
+            let mut rows = q
+                .query(params![owner, (self.config.max_rows() + 1) as i64])
+                .map_err(err)?;
+            let mut applied = Vec::new();
+            let mut bytes = 0usize;
+            while let Some(row) = rows.next().map_err(err)? {
+                if Instant::now() >= deadline {
+                    return Err("undo query deadline reached".into());
+                }
+                if applied.len() >= self.config.max_rows() {
+                    return Err("undo exceeds horizon-max-operation-rows".into());
+                }
+                // Check the SQLite value length before allocating a second copy for JSON decoding.
+                let raw = row.get_ref(0).map_err(err)?.as_str().map_err(err)?;
+                bytes = bytes.saturating_add(raw.len());
+                if bytes > 33_554_432 {
+                    return Err("undo result byte limit reached".into());
+                }
+                applied.push(serde_json::from_str(raw).map_err(err)?);
+            }
+            Ok(applied)
+        })();
+        self.conn
+            .progress_handler(0, None::<fn() -> bool>)
+            .map_err(err)?;
+        result
     }
     /// Chunked purge deletes links/snapshots only for rows actually deleted, never VACUUMs on tick.
     pub fn purge(&mut self, f: &Filter, chunk: usize) -> Result<(usize, bool)> {
@@ -1082,6 +1109,19 @@ mod tests {
         assert!(db.plan(&f, false).unwrap().is_empty());
         assert_eq!(db.plan(&f, true).unwrap().len(), 1);
         assert_eq!(db.undo("Tester").unwrap().len(), 1);
+        // Old journals can exceed a newly lowered operation limit. Refuse the entire undo,
+        // rather than returning an incomplete plan or retaining unbounded decoded history.
+        db.conn.execute("INSERT INTO co_horizon_steps SELECT operation,1,payload,applied FROM co_horizon_steps WHERE operation=?1 AND sequence=0", [op]).unwrap();
+        db.config.values.insert(
+            "horizon-max-operation-rows".into(),
+            yaml_rust2::Yaml::Integer(1),
+        );
+        assert!(db.undo("Tester").unwrap_err().contains("operation-rows"));
+        db.config.values.insert(
+            "horizon-max-operation-rows".into(),
+            yaml_rust2::Yaml::Integer(2),
+        );
+        assert_eq!(db.undo("Tester").unwrap().len(), 2);
         f.users = vec!["Alex' OR 1=1 --".into()];
         assert!(db.lookup(&f, 10, 0).unwrap().is_empty());
     }
