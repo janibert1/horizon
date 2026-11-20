@@ -761,7 +761,7 @@ fn query(
                 "chat" | "command" => "COALESCE(v.message,'')",
                 "container" => "CAST(COALESCE(v.amount,0) AS TEXT)",
                 "sign" => {
-                    "COALESCE(v.line_1,'')||' | '||COALESCE(v.line_2,'')||' | '||COALESCE(v.line_3,'')||' | '||COALESCE(v.line_4,'')"
+                    "COALESCE(v.line_1,'')||' | '||COALESCE(v.line_2,'')||' | '||COALESCE(v.line_3,'')||' | '||COALESCE(v.line_4,'')||' | '||COALESCE(v.line_5,'')||' | '||COALESCE(v.line_6,'')||' | '||COALESCE(v.line_7,'')||' | '||COALESCE(v.line_8,'')"
                 }
                 "username_log" => "COALESCE(v.uuid,'')",
                 _ => "''",
