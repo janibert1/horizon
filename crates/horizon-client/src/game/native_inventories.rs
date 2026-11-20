@@ -550,6 +550,31 @@ impl Game<'_> {
         Ok(old)
     }
 
+    /// Atomically compares/replaces all main/armour/offhand or ender slots, live or offline.
+    /// Preserves selected slot, cursor and crafting contents. Conflicts change nothing.
+    /// @API:audit_replace_player_inventory@.
+    pub(super) fn native_audit_replace_player_inventory(
+        &mut self,
+        uuid: u128,
+        ender: bool,
+        expected: &[Option<ItemStack>],
+        replacement: &[Option<ItemStack>],
+    ) -> Result<bool, String> {
+        let kind = kind_of(ender);
+        if expected.len() != kind.size() || replacement.len() != kind.size() {
+            return Err("invalid inventory snapshot size".into());
+        }
+        self.native_edit_slots(uuid, kind, |slots, _| {
+            if slots.as_slice() != expected {
+                return Ok(false);
+            }
+            slots.clone_from_slice(replacement);
+            Ok(true)
+        })
+        .map(|(changed, _)| changed)
+        .map_err(|e| e.to_string())
+    }
+
     /// Takes the stacks out of the player `uuid`'s inventory (`Player`
     /// numbering) slots, each of which must still hold exactly its stack, all
     /// or none, and returns them in order. Live or their file; a player's
