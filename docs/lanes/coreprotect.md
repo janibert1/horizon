@@ -124,8 +124,7 @@ histories, or validate every reference in a 5 GiB database automatically.
   `test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
   The 18-test storage/metadata snapshot also passed using the isolated pinned-base dependency-series
   worktree manifest while an unrelated in-progress Vivecraft manifest prevented workspace loading.
-  Per-world inheritance adds the nineteenth test; a final rerun including empty-world-file inheritance
-  is queued behind the manager-owned warm build.
+  The final shared-workspace run includes empty-world-file inheritance and passes all 19 tests.
   Covers parser negatives, canonical dictionary/state round trip, parameter injection control, journal/flags,
   nested stack summary fields, capacity/conflict planning, FIFO query visibility, bounded admission and
   chunked resume with byte-identical source and opaque BLOB preservation.
@@ -169,3 +168,20 @@ Purge reads summaries without deserializing historical payloads and deletes enti
 last kill-record reference is removed. A primary-only partial index on `co_block(data) WHERE action=3`
 bounds those reference checks. Creating that new index on a large writable legacy DB can take time;
 prefer building it during the offline streaming import. Read-only history is never indexed or modified.
+
+## Repeating the protocol fixture safely
+
+The hp driver creates a fresh server directory for saves. Its engine homes must also be isolated:
+
+```sh
+co_test_home=$(mktemp -d /tmp/coreprotect-protocol-homes.XXXXXX)
+export HORIZON_HOME="$co_test_home/horizon" HORIZON_LAUNCHER_HOME="$co_test_home/launcher"
+export XDG_DATA_HOME="$co_test_home/data" XDG_CONFIG_HOME="$co_test_home/config"
+export HORIZON_LAUNCHER_NO_SELF_UPDATE=1 HORIZON_NO_AUDIO=1
+export HORIZON_LAUNCHER_TRASH="$co_test_home/trash"
+export HORIZON_LAUNCHER_CLIPBOARD="$co_test_home/clipboard"
+export HORIZON_LAUNCHER_DESKTOP="$co_test_home/desktop"
+HP_ONLY=coreprotect /home/jan/horizon-port/scripts/nc_hp.sh hp test coreprotect
+```
+
+The server runs from its scratch game directory. This does not read a live player database or import history.

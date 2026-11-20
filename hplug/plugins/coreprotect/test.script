@@ -95,7 +95,7 @@ cmd setblock 3 109 0 minecraft:air
 cmd setblock 4 108 0 minecraft:bedrock
 cmd tp Tester 4.5 109 0.5
 cmd item replace entity Tester hotbar.0 with minecraft:diamond 1
-cmd setblock 6 109 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:stone",count:1}]}
+cmd setblock 6 109 0 minecraft:chest{CustomName:{text:"Protected chest"},Items:[{Slot:0b,id:"minecraft:stone",count:1}]}
 wait 1
 use 6 109 0
 wait 1
