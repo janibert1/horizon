@@ -18,11 +18,20 @@ pub(crate) type JoinFn = Box<dyn Fn(&mut Ctx, &EntityJoin) -> bool + Send + Sync
 pub(crate) type LeaveFn = Box<dyn Fn(&mut Ctx, &str, u32, &str) + Send + Sync>;
 pub(crate) type BreedFn = Box<dyn Fn(&mut Ctx, u32, u32, Option<u32>) + Send + Sync>;
 
+/// A player's chat message, for [`crate::Plugin::on_chat_decorate`] (host-less: keep your own state in a static).
+pub struct ChatDecorate<'a> {
+    pub player: u128,
+    pub name: &'a str,
+    pub message: &'a str,
+}
+pub(crate) type DecorateFn = Box<dyn Fn(&ChatDecorate) -> Option<horizon_client::mod_api::Text> + Send + Sync>;
+
 #[derive(Default)]
 pub(crate) struct Handlers {
     pub join: Vec<JoinFn>,
     pub leave: Vec<LeaveFn>,
     pub breed: Vec<BreedFn>,
+    pub decorate: Vec<DecorateFn>,
 }
 
 pub use horizon_world::nbt::{Compound as NbtCompound, Tag as Nbt};

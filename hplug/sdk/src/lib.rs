@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex};
 
 pub mod region_rules;
 pub mod entities;
-pub use entities::{entity_info, nbt_get, nbt_i64, nbt_str, EntityInfo, EntityJoin, Nbt, NbtCompound};
+pub use entities::{ChatDecorate, entity_info, nbt_get, nbt_i64, nbt_str, EntityInfo, EntityJoin, Nbt, NbtCompound};
 pub use region_rules::RegionRule;
 
 /// Handle of a scheduled task, for [`Ctx::cancel`]. Paper: `BukkitTask#getTaskId`.
@@ -693,6 +693,13 @@ impl Plugin {
     /// (remove it with `Host::remove_mob` to cancel the breeding; the parents keep their cooldown).
     pub fn on_entity_breed(mut self, f: impl Fn(&mut Ctx, u32, u32, Option<u32>) + Send + Sync + 'static) -> Self {
         self.ent.breed.push(Box::new(f));
+        self
+    }
+    /// Paper: `AsyncChatEvent#message(..)` / a chat renderer for the MESSAGE part only (hook `chat_decorate`): return the
+    /// text that replaces the player's message in the line `<name> message` (the signed body stays the original). The first
+    /// plugin to answer wins. Host-less: keep your own state in a `static Mutex`. The name part cannot be changed here.
+    pub fn on_chat_decorate(mut self, f: impl Fn(&ChatDecorate) -> Option<Message> + Send + Sync + 'static) -> Self {
+        self.ent.decorate.push(Box::new(f));
         self
     }
     /// Paper: `EntityTameEvent`: `(entity_type, owner_uuid)`.
@@ -2908,6 +2915,15 @@ impl Hooks for Plugin {
         })
     }
 
+    fn chat_decorate(&self, e: &mut horizon_client::mod_api::ChatDecorateEvent<'_>) -> Option<Message> {
+        if self.ent.decorate.is_empty() {
+            return None;
+        }
+        guard(&self.id, "chat_decorate", None, || {
+            let c = ChatDecorate { player: e.player, name: e.name, message: e.message };
+            self.ent.decorate.iter().find_map(|f| f(&c))
+        })
+    }
     fn entity_leave_level(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityLeaveLevelEvent<'_>) {
         if self.ent.leave.is_empty() {
             return;
