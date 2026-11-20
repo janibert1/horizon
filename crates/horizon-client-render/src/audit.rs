@@ -131,11 +131,17 @@ pub fn scope(dimension: &str, actor: Actor, capture: Capture) -> Scope {
     }
     Scope(
         Some(CONTEXT.with(|c| {
+            let hints = c
+                .borrow()
+                .as_ref()
+                .filter(|parent| parent.dimension == dimension && parent.actor == actor)
+                .map(|parent| parent.hints.clone())
+                .unwrap_or_default();
             c.replace(Some(Context {
                 dimension: dimension.into(),
                 actor,
                 capture,
-                hints: Default::default(),
+                hints,
             }))
         })),
         std::marker::PhantomData,
@@ -198,11 +204,16 @@ pub fn block(world: &World, pos: [i32; 3], before: BlockSnapshot, state: u32) {
     let context = CONTEXT.with(|c| c.borrow().clone());
     if let Some(c) = context {
         let mut actor = current_actor();
-        if let Some((name, cause)) = c.hints.read().unwrap_or_else(|p| p.into_inner()).get(&pos) {
+        if let Some((name, cause)) = c
+            .hints
+            .write()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&pos)
+        {
             if actor.uuid.is_none() {
-                actor.name = name.clone();
+                actor.name = name;
             }
-            actor.cause = cause.clone();
+            actor.cause = cause;
         }
         emit(Event {
             dimension: c.dimension,
@@ -295,5 +306,23 @@ mod tests {
             matches!(&events[0].mutation,Mutation::Block{before,after} if before.state=="0"&&after.state=="1")
         );
         assert!(events[1..].iter().all(|e| e.pos[0] == 2));
+        drop(events);
+        hint([4, 70, 4], "#bucket", "buckets");
+        {
+            let _nested = scope(
+                "world",
+                current_actor(),
+                Arc::new(|_, _, state| BlockSnapshot {
+                    state: state.to_string(),
+                    nbt: None,
+                }),
+            );
+            w.set(4, 70, 4, BlockStateId(1)).unwrap();
+            w.set(4, 70, 4, BlockStateId(2)).unwrap();
+        }
+        let events = rows.lock().unwrap();
+        assert_eq!(events[3].actor.cause, "buckets");
+        assert_eq!(events[3].actor.uuid, Some(1));
+        assert_eq!(events[4].actor.cause, "test");
     }
 }

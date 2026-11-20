@@ -4882,6 +4882,7 @@ impl Game<'_> {
         cancel: &mut bool,
     ) {
         mod_api::dispatch_bucket_empty(self, mod_api::mods(), player, name, pos, fluid, cancel);
+        if !*cancel { horizon_client::audit::hint(pos,name,"buckets"); }
     }
     /// TNT at `pos` is about to be lit (primed): a flint and steel or a fire
     /// charge on it, fire burning it, a redstone signal, an arrow, or a
@@ -6807,6 +6808,10 @@ impl Game<'_> {
             to,
             cancel,
         );
+        if !*cancel && horizon_client::audit::active() {
+            let cause = if kind == "minecraft:falling_block" { "block-movement" } else { "entity-change" };
+            horizon_client::audit::hint(pos,&format!("#{}",kind.trim_start_matches("minecraft:")),cause);
+        }
     }
 
     /// A mob (`entity`, its `kind`) is about to change the block at `pos` from
@@ -6833,6 +6838,10 @@ impl Game<'_> {
             to,
             cancel,
         );
+        if !*cancel && horizon_client::audit::active() {
+            let cause = if kind == "minecraft:falling_block" { "block-movement" } else { "entity-change" };
+            horizon_client::audit::hint(pos,&format!("#{}",kind.trim_start_matches("minecraft:")),cause);
+        }
     }
     /// A mob changed a block at `pos`, after the new state was applied.
     /// 214.
@@ -8567,6 +8576,7 @@ impl Game<'_> {
         canceled: &mut bool,
     ) {
         mod_api::dispatch_fill_bucket(self, mod_api::mods(), stack, pos, canceled);
+        if !*canceled { horizon_client::audit::hint(pos,"#bucket","buckets"); }
     }
     /// A player attacks the entity `entity` (`Entity.getId`) of type `kind`
     /// (`minecraft:item_frame`, `minecraft:cow`, `minecraft:player`) standing
