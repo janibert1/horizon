@@ -221,6 +221,18 @@ impl Store {
                     && f.actions
                         .iter()
                         .any(|a| a.table == "container" && a.permission == "inventory"));
+            if let Some(Change::EnderTransfer {
+                withdrawn,
+                stack,
+                amount,
+            }) = &row.change
+            {
+                row.change = Some(Change::Item {
+                    added: *withdrawn,
+                    stack: stack.clone(),
+                    amount: *amount,
+                });
+            }
             let rollback_bit = if inventory { 2 } else { 1 };
             if (row.rolled_back & rollback_bit != 0) != restore {
                 continue;
@@ -644,6 +656,11 @@ fn insert(c: &Connection, p: &str, m: &mut Maps, e: &Entry) -> Result<()> {
             added,
             stack,
             amount,
+        }
+        | Change::EnderTransfer {
+            withdrawn: added,
+            stack,
+            amount,
         } => {
             let t = map_id(c, p, m, "material_map", "material", &stack_material(stack))?;
             c.execute(
@@ -657,7 +674,13 @@ fn insert(c: &Connection, p: &str, m: &mut Maps, e: &Entry) -> Result<()> {
                     z,
                     t,
                     amount,
-                    if *added { 3i64 } else { 2i64 }
+                    if matches!(&e.change, Change::EnderTransfer { .. }) {
+                        if *added { 4i64 } else { 5i64 }
+                    } else if *added {
+                        3i64
+                    } else {
+                        2i64
+                    }
                 ],
             )
             .map_err(err)?;

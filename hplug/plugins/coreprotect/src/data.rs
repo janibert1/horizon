@@ -83,6 +83,11 @@ pub enum Change {
         stack: String,
         amount: u32,
     },
+    EnderTransfer {
+        withdrawn: bool,
+        stack: String,
+        amount: u32,
+    },
     Username {
         old: String,
         new: String,
@@ -215,7 +220,7 @@ impl Change {
                 lines.iter().map(String::len).sum::<usize>()
                     + lines.len() * std::mem::size_of::<String>()
             }
-            Change::Item { stack, .. } => stack.len(),
+            Change::Item { stack, .. } | Change::EnderTransfer { stack, .. } => stack.len(),
             Change::Username { old, new } => old.len() + new.len(),
             Change::Session(_) => 0,
         }

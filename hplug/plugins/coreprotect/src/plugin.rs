@@ -291,6 +291,20 @@ impl Runtime {
                     amount: *amount,
                 }
             }
+            audit::Mutation::EnderTransfer {
+                withdrawn,
+                stack,
+                amount,
+            } => {
+                if !c.enabled(&event.dimension, "item-transactions") {
+                    return;
+                }
+                Change::EnderTransfer {
+                    withdrawn: *withdrawn,
+                    stack: stack.clone(),
+                    amount: *amount,
+                }
+            }
             audit::Mutation::SignChanged { front, lines } => {
                 if !c.enabled(&event.dimension, "sign-text") {
                     return;
@@ -1033,6 +1047,8 @@ fn action_name(r: &Record) -> &str {
         ("container", 1) => "+container",
         ("item", 2) => "drop",
         ("item", 3) => "pickup",
+        ("item", 4) => "ender-withdraw",
+        ("item", 5) => "ender-deposit",
         ("session", 0) => "logout",
         ("session", 1) => "login",
         (s, _) => s,
