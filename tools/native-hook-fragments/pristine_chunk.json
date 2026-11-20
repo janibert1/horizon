@@ -1,0 +1,9 @@
+{
+  "hooks": [],
+  "helpers": [
+    {"name": "pristine_chunk", "target": "horizon_client::game::native_pristine_chunk::Game<'_>::native_pristine_chunk"}
+  ],
+  "rust_summary": "asynchronous pristine terrain generation without installing or saving columns (`native_pristine_chunk`).",
+  "doc_summary": "`pristine_chunk(dimension, chunk, callback)` generates one pristine decorated column on the native task pool, then calls back on the server thread with palette runs and block entity SNBT. It changes no world blocks; callers apply a protected, budgeted subset through edit_blocks and keep their own undo history. Only the current server dimension with a generator is supported. API @API:pristine_chunk@.",
+  "comments": ["crates/horizon-client/src/game/native_pristine_chunk.rs"]
+}
