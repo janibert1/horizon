@@ -1235,10 +1235,12 @@ impl Game<'_> {
         resists: Option<([i32; 3], f32)>,
         source: ExplosionSource,
     ) -> Result<()> {
-        let _audit_cause = horizon_client::audit::actor_scope(horizon_client::audit::Actor {
-            uuid: None,
-            name: "#explosion".into(),
-            cause: "explosion".into(),
+        let _audit_cause = horizon_client::audit::enabled().then(|| {
+            horizon_client::audit::actor_scope(horizon_client::audit::Actor {
+                uuid: None,
+                name: "#explosion".into(),
+                cause: "explosion".into(),
+            })
         });
         if self.serving.is_some() || self.options.dedicated.is_some() {
             self.native_explosion_prime(center, radius);

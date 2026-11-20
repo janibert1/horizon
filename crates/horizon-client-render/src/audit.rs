@@ -113,7 +113,10 @@ pub fn emit(event: Event) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&event)));
     }
 }
-pub struct Scope(Option<Option<Context>>);
+pub struct Scope(
+    Option<Option<Context>>,
+    std::marker::PhantomData<std::rc::Rc<()>>,
+);
 impl Drop for Scope {
     fn drop(&mut self) {
         if let Some(old) = self.0.take() {
@@ -124,16 +127,19 @@ impl Drop for Scope {
 /// Establish the authoritative world, actor and state/NBT formatter for resident writes.
 pub fn scope(dimension: &str, actor: Actor, capture: Capture) -> Scope {
     if !enabled() {
-        return Scope(None);
+        return Scope(None, std::marker::PhantomData);
     }
-    Scope(Some(CONTEXT.with(|c| {
-        c.replace(Some(Context {
-            dimension: dimension.into(),
-            actor,
-            capture,
-            hints: Default::default(),
-        }))
-    })))
+    Scope(
+        Some(CONTEXT.with(|c| {
+            c.replace(Some(Context {
+                dimension: dimension.into(),
+                actor,
+                capture,
+                hints: Default::default(),
+            }))
+        })),
+        std::marker::PhantomData,
+    )
 }
 /// Give a plugin's synchronous edit its real actor/cause, including calls outside a world scope.
 #[must_use]
@@ -213,7 +219,7 @@ pub fn current_actor() -> Actor {
         .unwrap_or_default()
 }
 /// Audit application must not recursively log its own rollback/restore.
-pub struct Suppression;
+pub struct Suppression(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Drop for Suppression {
     fn drop(&mut self) {
         SUPPRESSED.with(|n| *n.borrow_mut() -= 1);
@@ -221,7 +227,7 @@ impl Drop for Suppression {
 }
 pub fn suppress() -> Suppression {
     SUPPRESSED.with(|n| *n.borrow_mut() += 1);
-    Suppression
+    Suppression(std::marker::PhantomData)
 }
 
 /// Attach a pre-event's cause to its position, but emit nothing unless a write actually succeeds.
