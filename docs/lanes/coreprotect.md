@@ -1,6 +1,6 @@
 # CoreProtect lane — 19/11/2026
 
-**Status: partial port; NOT cutover-ready.** The expanded four-script dedicated protocol suite passes on 20/11/2026, with 27 passing pure tests and an isolated 22-patch consumer build. Remaining Java parity gaps are listed below.
+**Status: partial port; NOT cutover-ready.** The expanded six-script dedicated protocol suite passes on 20/11/2026, with 30 passing pure tests and an isolated 24-patch consumer build. Remaining Java parity gaps are listed below.
 Historical Bukkit metadata conversion is conservative and several engine coverage paths remain incomplete. This document intentionally distinguishes implemented code
 from behaviour proved against a real game.
 
@@ -41,8 +41,8 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 | block break/place | Successful resident and bulk writes in server/player/plugin scopes, canonical states and before/after block-entity SNBT | Engine observer unit test and real dedicated writes passed |
 | explosion/fire/liquid/piston/growth | Raw committed writes observed; explosion scopes and position-local fire/fluid/piston hints | Bounded 65,536-entry process-local source ownership propagates fluid/fire/piston hints and synchronous feature branches. Attribution after restart/eviction and full Bukkit source parity remain incomplete; expanded observer proof pending |
 | normal container add/remove | Committed player menu deltas at physical slots, double chest halves; hopper successful push/pull | Real dedicated chest shift-click, quantity rollback/restore and named-chest conflict checks passed; pots/vehicle placeholders/other machines/direct plugin mutations incomplete |
-| spawn-egg entity placement | Player block/fluid/offspring and dispenser paths after entity data application; reversible UUID snapshots | Accepted frame/painting/armor-stand/boat placement and command entity load observed; real armor-stand precise-position recreation/removal passes. Minecart/natural/other spawn sources remain incomplete |
-| killed mobs | Post-cancellation snapshot with stable UUID and living health; delayed player-killer UUID where available | Real cow kill lookup, precise-position UUID recreation and removal passed; supported non-mob command/direct-damage removal snapshots and loot-free UUID/type-matched removal added; real armor-stand protocol proof passes. Full passenger references, player deaths, minecart/autonomous removal and all damage causes need work |
+| spawn-egg entity placement | Player block/fluid/offspring and dispenser paths after entity data application; reversible UUID snapshots | Accepted frame/painting/armor-stand/boat placement and command entity load observed; real armor-stand precise-position recreation/removal passes. Player/dispenser minecart placement and accepted destruction/removal are observed; natural/other spawn sources remain incomplete |
+| killed mobs | Post-cancellation snapshot with stable UUID and living health; delayed player-killer UUID where available | Real cow kill lookup, precise-position UUID recreation and removal passed; supported non-mob command/direct-damage removal snapshots and loot-free UUID/type-matched removal added; real armor-stand protocol proof passes. Full passenger references, player deaths and other autonomous removal and all damage causes need work |
 | chat/command | Accepted hook path, then asynchronous log; auth command passwords redacted | Real accepted chat, auth command redaction passed; muted/cancelled-message proof pending |
 | signs | Post-filter/post-cancellation rewritten text and side in `co_sign`; block snapshots retain sign NBT | Sign placement/break and both-side protocol checks pending |
 | login/logout | Join/quit records in `co_session`, cached location | Real reconnect lookup includes login and previous logout; stop flush exercised by harness |
@@ -218,11 +218,11 @@ Expanded pure suite: **27 passed,0 failed** (0.11s); strict pure all-target Clip
 
 Actual final formatter:108,184 plain snapshots, mean 0.843us /max298.348us;22 block-entity snapshots, mean 63.328us /max 171.929us, including the full27-slot custom-item chest fixture. The complete **resident plain observer** metric is54,092 events, mean 2.606us /max 303.985us, including both snapshots, lineage and synchronous subscribers. This sampled mean meets the50us amortized target for that resident path; scheduler tails exceed it. Bulk-edit block-entity snapshots bypass the resident span and this run recorded0 resident block-entity spans, so a full-event BE/bulk-overhead claim remains unproved. Database work is asynchronous and outside these spans. Initial2-job full compilation hit the6GiB cap; retry with1 compiler job completed successfully under the same cap. No production-load or worst-case latency guarantee is made.
 
-## Further event coverage — protocol verification pending
+## Further event coverage — six-script protocol proof
 
-Engine commit `1b60157292` adds committed personal ender-menu transfer deltas and minecart player/dispenser placements, accepted destruction, void removals and TNT/arrow removal paths; dispenser boat placement is also observed. TNT priming alone produces no death observation. CoreProtect writes original `co_item` actions 4/5 and plans main/ender reversal as one paired snapshot operation. The new real ender test checks deposit, rollback, restore, undo and an intervening ender-slot conflict; a cart test checks accepted damage, cargo recreation/removal and a non-lethal negative control. These six-script results are pending; the earlier four-script passing checkpoint remains the published proof.
+Engine commit `1b60157292` adds committed personal ender-menu transfer deltas and minecart player/dispenser placements, accepted destruction, void removals and TNT/arrow removal paths; dispenser boat placement is also observed. TNT priming alone produces no death observation. CoreProtect writes original `co_item` actions 4/5 and plans main/ender reversal as one paired snapshot operation. The new real ender test checks deposit, rollback, restore, undo and an intervening ender-slot conflict; a cart test checks accepted damage, cargo recreation/removal and a non-lethal negative control. All six scripts pass in `parity-hp5.log` (`COREPROTECT_PROTOCOL_EXIT=0`), scratch server `/tmp/hp-test-coreprotect-n9kfm7x9/server.log`. Both new scenarios emit independent world/inventory/cargo markers; the non-lethal kill lookup returns no results.
 
-Legacy conversion additionally accepts known cat/wolf/fox/panda/mooshroom/parrot variant layouts and unscoped permanent attribute modifiers, preserving stable modifier ids, finite amounts and operations. Unknown variants, scoped entity modifiers and unresolved tamed-owner names still refuse conversion. Tests use newly generated synthetic Java-serialization fixtures. Current pure suite: **29 passed, 0 failed** (0.12s); strict pure Clippy: **PASS** (1.94s). Expanded 23-patch isolated plugin build: **PASS** (43.32s). The latest protocol link failed with undefined hidden symbols in cached fast gameplay artifacts; a targeted `horizon-client` fast-cache rebuild is running under the same memory cap and shared lock, with one compiler job. No source error or functional pass is inferred from that linker failure.
+Legacy conversion additionally accepts known cat/wolf/fox/panda/mooshroom/parrot variant layouts and unscoped permanent attribute modifiers, preserving stable modifier ids, finite amounts and operations. Unknown variants, scoped entity modifiers and unresolved tamed-owner names still refuse conversion. Tests use newly generated synthetic Java-serialization fixtures. Current pure suite: **29 passed, 0 failed** (0.12s); strict pure Clippy: **PASS** (1.94s). Expanded 23-patch isolated plugin build: **PASS** (43.32s). A stale fast gameplay cache required a targeted rebuild; a later functional failure exposed the UUID lookup issue below. Neither failing run counts as a pass.
 
 
 ## UUID recreation and message-catalog follow-up
@@ -230,9 +230,9 @@ Legacy conversion additionally accepts known cat/wolf/fox/panda/mooshroom/parrot
 The six-script `parity-hp4.log` run linked after a targeted cache rebuild but failed
 cow/armor-stand restore: a stale remembered id could hide the live recreated UUID.
 Engine `a803f92470` now skips stale holders when searching native UUIDs. A deterministic
-resource-backed regression is added; a fresh protocol run is required before claiming
-this fix or the ender/cart scenarios pass. The previous four-script checkpoint remains
-historical passing evidence and does not validate this new source.
+resource-backed regression is added but has not been run separately. The fresh six-script
+protocol run passes cow, armor-stand and cargo-minecart recreation/removal against this
+fix; this is the measured gameplay proof.
 
 Lookup row layout, action labels, rollback marker, count and reversible-count replies
 now use local message keys. Worker replies carry numeric counts rather than English
@@ -240,3 +240,15 @@ text, so a reloaded language applies when the reply is displayed. `LOOKUP_ROWS_F
 uses the original positional count and singular/plural selector. Internal keys cover
 row fields and action labels; arbitrary diagnostic text and the complete Java phrase
 catalog remain incomplete. Default English lookup output is preserved.
+
+
+Final six-script validation (`parity-hp5.log`): **[PASS] coreprotect**, wrapper exit0,
+6m42s incremental gameplay rebuild, one compiler under the6GiB shared wrapper.
+Current pure tests: **30 passed,0 failed** (0.15s); strict pure all-target Clippy:
+**PASS** (1.46s); 24-patch clean consumer compile: **PASS** (15.30s), pinned base
+plus exported patches and plugin only, no shared SDK/engine copy. Formatting and source
+whitespace checks pass. The existing committed observer/lineage unit remains passing.
+Final sampled resident plain observer:50,467 events, mean3.153us/max4039.176us;
+formatter:100,934 plain snapshots mean0.943us/max585.788us and22 block-entity snapshots
+mean73.046us/max202.654us. Resident block-entity count0: complete BE/bulk event overhead
+remains unproved. Scheduler tails exceed50us; no production-load guarantee.
