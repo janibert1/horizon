@@ -575,6 +575,65 @@ impl Game<'_> {
         .map_err(|e| e.to_string())
     }
 
+    /// Compare/replaces main and ender inventories in one live edit or one player-file write.
+    /// Intended for historical ender-chest transfers: neither side changes on conflict.
+    /// @API:audit_replace_inventory_pair@.
+    pub(super) fn native_audit_replace_inventory_pair(
+        &mut self,
+        uuid: u128,
+        expected: &[Option<ItemStack>],
+        replacement: &[Option<ItemStack>],
+        expected_ender: &[Option<ItemStack>],
+        replacement_ender: &[Option<ItemStack>],
+    ) -> Result<bool, String> {
+        if expected.len() != 41
+            || replacement.len() != 41
+            || expected_ender.len() != 27
+            || replacement_ender.len() != 27
+        {
+            return Err("invalid inventory pair snapshot size".into());
+        }
+        let _ = self.finish_player_autosaves(true);
+        match self
+            .native_inventory_side_for(uuid, NativeInventoryKind::Player)
+            .map_err(|e| e.to_string())?
+        {
+            Side::Live(i) => {
+                let g = &mut self.lan.as_mut().expect("live").hub.guests[i];
+                if guest_slots(g, NativeInventoryKind::Player) != expected
+                    || guest_slots(g, NativeInventoryKind::Ender) != expected_ender
+                {
+                    return Ok(false);
+                }
+                set_guest_slots(g, NativeInventoryKind::Player, replacement.to_vec());
+                set_guest_slots(g, NativeInventoryKind::Ender, replacement_ender.to_vec());
+            }
+            Side::File(mut level) => {
+                if level_slots(&level, NativeInventoryKind::Player) != expected
+                    || level_slots(&level, NativeInventoryKind::Ender) != expected_ender
+                {
+                    return Ok(false);
+                }
+                set_level_slots(
+                    &mut level,
+                    NativeInventoryKind::Player,
+                    replacement.to_vec(),
+                );
+                set_level_slots(
+                    &mut level,
+                    NativeInventoryKind::Ender,
+                    replacement_ender.to_vec(),
+                );
+                write_dat(
+                    &playerdata::path(&self.world_root, uuid),
+                    level.player_tag(),
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(true)
+    }
+
     /// Takes the stacks out of the player `uuid`'s inventory (`Player`
     /// numbering) slots, each of which must still hold exactly its stack, all
     /// or none, and returns them in order. Live or their file; a player's
