@@ -204,6 +204,46 @@ impl Config {
     }
 }
 
+/// CoreProtect 23.1's normal interaction group, separate from mutable block snapshots.
+/// Source material names are canonical registry names, not block-state numeric ids.
+pub fn interaction_material(material: &str) -> bool {
+    let name = material.strip_prefix("minecraft:").unwrap_or(material);
+    name.ends_with("_door")
+        || name.ends_with("_trapdoor")
+        || name.ends_with("_fence_gate")
+        || name.ends_with("_button")
+        || name.ends_with("_shulker_box")
+        || matches!(
+            name,
+            "dispenser"
+                | "note_block"
+                | "chest"
+                | "furnace"
+                | "lever"
+                | "repeater"
+                | "brewing_stand"
+                | "anvil"
+                | "chipped_anvil"
+                | "damaged_anvil"
+                | "ender_chest"
+                | "trapped_chest"
+                | "comparator"
+                | "hopper"
+                | "dropper"
+                | "shulker_box"
+                | "barrel"
+                | "blast_furnace"
+                | "grindstone"
+                | "loom"
+                | "smoker"
+                | "crafting_table"
+                | "cartography_table"
+                | "enchanting_table"
+                | "smithing_table"
+                | "stonecutter"
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

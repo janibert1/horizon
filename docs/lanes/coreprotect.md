@@ -252,3 +252,15 @@ Final sampled resident plain observer:50,467 events, mean3.153us/max4039.176us;
 formatter:100,934 plain snapshots mean0.943us/max585.788us and22 block-entity snapshots
 mean73.046us/max202.654us. Resident block-entity count0: complete BE/bulk event overhead
 remains unproved. Scheduler tails exceed50us; no production-load guarantee.
+
+
+## Accepted interaction / sign follow-up — verification pending
+
+Engine `c03e1ec6f0` adds an accepted-block-click observation after both cancellation
+chains. CoreProtect now consumes it rather than recording its cancellable pre-hook,
+limits normal click records to the original interactive material families/main hand,
+and normalizes upper door halves. Final sign observations contain all eight stored
+plain lines, front then back, preserving the opposite face after a side edit. Script7
+covers a lever, ordinary-stone exclusion, inspector-cancelled click exclusion, formatted
+sign input/opposite-face retention, waxed-edit refusal, near bounds and inspector
+permission revocation. These new checks are not yet counted as passing proof.

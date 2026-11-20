@@ -236,6 +236,18 @@ impl Runtime {
                     nbt: nbt.clone(),
                 }
             }
+            audit::Mutation::Interaction {
+                material,
+                main_hand,
+            } => {
+                if !main_hand
+                    || !c.enabled(&event.dimension, "player-interactions")
+                    || !crate::config::interaction_material(material)
+                {
+                    return;
+                }
+                Change::Interaction(material.clone())
+            }
             audit::Mutation::Chat(text) => {
                 if !c.enabled(&event.dimension, "player-messages") {
                     return;
@@ -1570,21 +1582,7 @@ pub fn plugin() -> Plugin {
         _ => false,
     })
     .on_block_break(move |ctx, pos| breaking.inspect(ctx, pos))
-    .on_interact(move |ctx, pos, _| {
-        if interact.inspect(ctx, pos) {
-            return true;
-        }
-        if interact
-            .config
-            .read()
-            .unwrap()
-            .enabled(ctx.host.dimension(), "player-interactions")
-        {
-            let block = ctx.host.block(pos);
-            interact.log(ctx, Change::Interaction(block), "player-interactions");
-        }
-        false
-    })
+    .on_interact(move |ctx, pos, _| interact.inspect(ctx, pos))
     .every(1, move |ctx| tick.tick(ctx))
     .on_stop(move |ctx| {
         stop.stopping.store(true, Ordering::Release);

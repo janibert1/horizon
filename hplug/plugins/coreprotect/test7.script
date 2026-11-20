@@ -1,0 +1,73 @@
+# Accepted interaction records, final sign text, nearby filtering and permission revocation.
+cmd clear Tester
+cmd setblock 40 108 0 minecraft:bedrock
+cmd tp Tester 40.5 109 0.5
+cmd setblock 41 109 0 minecraft:lever[face=floor]
+cmd setblock 42 109 0 minecraft:stone
+wait 1
+use 41 109 0
+wait 0.2
+clear-chat
+cmd co lookup u:Tester t:1h r:0 c:41,109,0 a:click
+expect click minecraft:lever
+use 42 109 0
+wait 0.2
+clear-chat
+cmd co lookup u:Tester t:1h r:0 c:42,109,0 a:click
+expect No results found
+# Inspector cancellation must not become an accepted click record.
+cmd setblock 39 109 0 minecraft:lever[face=floor]
+cmd co inspect
+expect Inspector now enabled
+use 39 109 0
+wait 0.2
+cmd co inspect
+expect Inspector now disabled
+clear-chat
+cmd co lookup u:Tester t:1h r:0 c:39,109,0 a:click
+expect No results found
+# Existing back text must survive a front edit and be included in the historical sign snapshot.
+cmd setblock 41 108 2 minecraft:bedrock
+cmd setblock 41 109 2 minecraft:oak_sign{front_text:{messages:["","","",""]},back_text:{messages:["CP_BACK_PRESERVED","","",""]}}
+wait 1
+use 41 109 2
+expect-sign-editor
+sign 41 109 2 §aCP_SIGN_FINAL|line2||
+wait 0.2
+clear-chat
+cmd co lookup u:Tester t:1h r:0 c:41,109,2 a:sign
+expect CP_SIGN_FINAL
+expect CP_BACK_PRESERVED
+cmd execute if data block 41 109 2 {front_text:{messages:["CP_SIGN_FINAL","line2","",""]},back_text:{messages:["CP_BACK_PRESERVED","","",""]}} run say CP_SIGN_WORLD_MATCHES_HISTORY
+expect CP_SIGN_WORLD_MATCHES_HISTORY
+# An unsolicited edit to a waxed sign has no accepted sign event.
+cmd setblock 42 108 2 minecraft:bedrock
+cmd setblock 42 109 2 minecraft:oak_sign{is_waxed:1b}
+sign 42 109 2 CP_REJECTED_SIGN|||
+wait 0.2
+clear-chat
+cmd co lookup u:Tester t:1h r:0 c:42,109,2 a:sign
+expect No results found
+# Cuboid near lookup includes the adjacent stone and excludes an event outside the radius.
+cmd setblock 40 109 1 minecraft:granite
+cmd setblock 45 109 1 minecraft:diorite
+clear-chat
+cmd co near 2 a:+block i:granite
+expect +block minecraft:granite
+clear-chat
+cmd co near 2 a:+block i:diorite
+expect No results found
+cmd co status
+expect rejected=0
+# Revoking inspect permission must release the previously enabled interaction interceptor.
+cmd setblock 40 110 1 minecraft:stone
+cmd co inspect
+expect Inspector now enabled
+cmd deop Tester
+wait 0.2
+clear-chat
+cmd co inspect
+expect You do not have permission
+clear-blocks
+break 40 110 1
+expect-block 40 110 1 0
