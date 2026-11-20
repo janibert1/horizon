@@ -42,8 +42,8 @@ cmd dhs pregen status
 expect No pre-generator running in world world.
 cmd dhs pregen stop
 expect No pre-generator running in world world.
-cmd dhs trim world 0 0 1000
-expect Trimming LODs outside view distance of 1000 blocks in world world
+cmd dhs trim world 100000 100000 100
+expect Trimming LODs outside view distance of 100 blocks in world world
 expect Trimming of 1 LODs in world completed.
 cmd dhs pause
 expect DHS has been paused.
