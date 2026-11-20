@@ -1,0 +1,30 @@
+death-chest:
+  enabled: true
+  expiry-hours: 168
+  max-chests: 8
+
+item-cleanup:
+  enabled: true
+  interval-seconds: 120
+  min-item-age-seconds: 180
+  player-range-blocks: 96
+
+animal-limits:
+  enabled: true
+  radius-blocks: 32
+  soft-cap-per-species: 64
+  limited-types:
+    - CHICKEN
+    - COW
+    - PIG
+    - SHEEP
+    - RABBIT
+  exempt-named: true
+
+minecart-limits:
+  enabled: true
+  radius-blocks: 24
+  soft-cap: 64
+  limit-types:
+    - CHEST_MINECART
+    - HOPPER_MINECART

@@ -1,0 +1,8 @@
+{
+  "imported": "fixture",
+  "config": {
+    "item-cleanup": {"enabled": true, "interval-seconds": 2, "min-item-age-seconds": 2, "player-range-blocks": 5},
+    "animal-limits": {"enabled": true, "radius-blocks": 32, "soft-cap-per-species": 2, "limited-types": ["COW"], "exempt-named": true},
+    "minecart-limits": {"enabled": true, "radius-blocks": 24, "soft-cap": 1, "limit-types": ["CHEST_MINECART"]}
+  }
+}

@@ -1,0 +1,40 @@
+# LoadGuard: minecart cap (cap 1), item clean-up outside player range, breeding cap for cows (cap 2) with pigs as control
+wait 8
+cmd scoreboard objectives add lg dummy
+# --- minecarts: the first spawns, the second is refused; a hopper minecart is not limited
+cmd summon minecraft:chest_minecart ~ ~ ~
+cmd summon minecraft:chest_minecart ~2 ~ ~
+cmd summon minecraft:hopper_minecart ~ ~ ~
+wait 2
+cmd execute store result score #chest lg if entity @e[type=minecraft:chest_minecart]
+cmd scoreboard players get #chest lg
+expect #chest has 1 [lg]
+cmd execute store result score #hopper lg if entity @e[type=minecraft:hopper_minecart]
+cmd scoreboard players get #hopper lg
+expect #hopper has 1 [lg]
+# --- items: one beside the player stays, one 60 blocks away is cleaned up after min age + interval
+cmd summon minecraft:item ~ ~1 ~ {Item:{id:"minecraft:stone",count:1},PickupDelay:32767}
+cmd summon minecraft:item ~60 ~1 ~ {Item:{id:"minecraft:dirt",count:1},PickupDelay:32767}
+cmd execute store result score #far lg if entity @e[type=minecraft:item,distance=40..80]
+cmd scoreboard players get #far lg
+expect #far has 1 [lg]
+wait 8
+cmd execute store result score #far lg if entity @e[type=minecraft:item,distance=40..80]
+cmd scoreboard players get #far lg
+expect #far has 0 [lg]
+cmd execute store result score #near lg if entity @e[type=minecraft:item,distance=..5]
+cmd scoreboard players get #near lg
+expect #near has 1 [lg]
+# --- breeding: cows over the cap lose their baby, pigs (not limited) keep it
+cmd summon minecraft:cow ~ ~ ~5 {InLove:600}
+cmd summon minecraft:cow ~1 ~ ~5 {InLove:600}
+cmd summon minecraft:pig ~ ~ ~-5 {InLove:600}
+cmd summon minecraft:pig ~1 ~ ~-5 {InLove:600}
+wait 10
+cmd execute store result score #pigs lg if entity @e[type=minecraft:pig,nbt={Age:-24000}]
+cmd scoreboard players get #pigs lg
+expect-none #pigs has 0 [lg]
+cmd execute store result score #cows lg if entity @e[type=minecraft:cow]
+cmd scoreboard players get #cows lg
+expect #cows has 2 [lg]
+expect Breeding blocked here: too many nearby cow.
