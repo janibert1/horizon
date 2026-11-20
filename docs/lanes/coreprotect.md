@@ -1,6 +1,6 @@
 # CoreProtect lane — 19/11/2026
 
-**Status: partial port; NOT cutover-ready.** The final protocol rerun is in progress after fixing a guest-chat condition bypass exposed by its negative control.
+**Status: partial port; NOT cutover-ready.** The real dedicated protocol suite passes on 20/11/2026. Remaining Java parity gaps are listed below.
 Historical Bukkit metadata conversion is conservative and several engine coverage paths remain incomplete. This document intentionally distinguishes implemented code
 from behaviour proved against a real game.
 
@@ -25,11 +25,11 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 
 | Java feature | Horizon implementation | Evidence / outstanding work |
 |---|---|---|
-| `/co`, `/core`, `/coreprotect` | Registered; original permission nodes/defaults checked | Real protocol aliases/permission denial passed; final negative-control rerun pending |
+| `/co`, `/core`, `/coreprotect` | Registered; original permission nodes/defaults checked | Real protocol aliases, absent-user and permission-denial controls passed |
 | lookup, `l`, page, `l <page>` | FIFO asynchronous queries, seven rows/page, saved filters, stable row ordering | Unit store/injection checks and real seven-row pagination passed |
 | inspect toggle and click inspect | Cancels left/right interaction while enabled; exact block/container/sign lookup | Real click-inspect cancellation/toggle passed; permission revocation needs checking |
-| rollback / restore | Worker prepares durable operation journal; tick applies at most 64 steps / 5 ms; conflicts skipped | Real block/container round trips and intervening-container conflict protection passed; final conditional-marker rerun pending |
-| undo | Persistent prior applied transitions, inverse operation and rollback-bit marking | Persistent journal tests and real undo command passed; final conditional-marker rerun pending |
+| rollback / restore | Worker prepares durable operation journal; tick applies at most 64 steps / 5 ms; conflicts skipped | Real block/container round trips, world-state markers and intervening-container conflict protection passed |
+| undo | Persistent prior applied transitions, inverse operation and rollback-bit marking | Persistent journal tests and real undo/world-state round trip passed |
 | purge | Old records in bounded summary-only chunks; indexed orphan snapshot/entity cleanup; no tick-thread SQLite | Synthetic chunked purge plus real no-op purge passed; cannot purge read-only history |
 | near | Cuboid nearby lookup, default 5 horizontal/vertical | Parser implemented; real game proof pending |
 | status / stats / version | Worker ready, queue, writes, rejection/failure counts and pause state | Counters exercised by queue test |
@@ -42,7 +42,7 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 | explosion/fire/liquid/piston/growth | Raw committed writes observed; explosion scopes and position-local fire/fluid/piston hints | Attribution/secondary propagation not fully equivalent to Java; growth/fluid/decay hints added; tree ownership/liquid lineage not implemented |
 | normal container add/remove | Committed player menu deltas at physical slots, double chest halves; hopper successful push/pull | Real dedicated chest shift-click, quantity rollback/restore and named-chest conflict checks passed; pots/vehicle placeholders/other machines/direct plugin mutations incomplete |
 | spawn-egg entity placement | Player block/fluid/offspring and dispenser paths after entity data application; reversible UUID snapshots | Non-mob placement (boats/frames/armor stands) and broader spawn sources incomplete |
-| killed mobs | Post-cancellation snapshot with stable UUID and living health; delayed player-killer UUID where available | Real cow kill lookup and UUID recreation/removal passed; precise snapshot position regression pending; full passenger references, player/non-mob deaths and all damage causes need work |
+| killed mobs | Post-cancellation snapshot with stable UUID and living health; delayed player-killer UUID where available | Real cow kill lookup, precise-position UUID recreation and removal passed; full passenger references, player/non-mob deaths and all damage causes need work |
 | chat/command | Accepted hook path, then asynchronous log; auth command passwords redacted | Real accepted chat, auth command redaction passed; muted/cancelled-message proof pending |
 | signs | Post-filter/post-cancellation rewritten text and side in `co_sign`; block snapshots retain sign NBT | Sign placement/break and both-side protocol checks pending |
 | login/logout | Join/quit records in `co_session`, cached location | Real reconnect lookup includes login and previous logout; stop flush exercised by harness |
@@ -117,31 +117,42 @@ Source path, size and modification timestamp guard resume against a different/ch
 Java deserialization/execution in the importer. It does not fix unsupported Bukkit metadata, merge independent
 histories, or validate every reference in a 5 GiB database automatically.
 
-## Validation recorded so far
+## Validation
 
 - `nc_hp.sh cargo test -p hplug-plugin-coreprotect --no-default-features --lib`:
   **22 passed; 0 failed** (0.08 s). Covers parser negatives, source/config gates,
   canonical dictionaries/state, journal/flags and cross-table same-second commit order,
   conservative Bukkit conversion/refusal, immutable history overlays, pagination/count,
   orphan cleanup, queue/query bounds and resumable import with byte-identical source.
-- Strict pure all-target Clippy previously passed; final rerun queued behind the protocol run.
+- Strict pure all-target Clippy: **PASS** (1.42 s, warnings denied).
 - Full-feature Clippy remains blocked by an existing `horizon-core` unknown lint
   `clippy::chunks_exact_to_as_chunks`; no unrelated source was changed to bypass it.
+  The full engine/plugin feature combination compiled in the protocol run.
 - Queue admission, 20,000 events: **0.390 microseconds/event**, rejected=0, unoptimized netcup build.
   This excludes canonical snapshot encoding, database latency and live server load.
-- Committed-observer unit test previously passed; final nested source-hint rerun queued.
-- Second real protocol run: **FAIL** on the false conditional-marker negative control.
-  Guest chat resolved a `say` leaf under `execute if` and broadcast it without the condition.
-  Separate engine fix `82363eb71d` restricts that fast path to direct chat commands;
-  wrapped commands use the existing command executor. Final protocol rerun pending.
-  The second run's container transactions/CAS, pagination, permissions, reconnect,
-  entity kill/rollback/restore, redaction and purge assertions passed with rejected=0.
-  Its world marker assertions alone were not valid proof until the dispatch fix.
-- Second-run formatter metrics: plain **60,952 samples, mean 0.831 us, max 321.904 us**;
-  block entity **22 samples, mean 54.107 us, max 130.476 us**. These measure actual
-  formatter work only. Individual full-inventory captures exceed 50 us; this fixture
-  does not prove the complete event-overhead target or production performance.
-- Thirteen engine/SDK dependency patches checked/applied sequentially in an isolated
+- Final committed-observer unit: **1 passed; 0 failed; 2279 filtered out**. Includes
+  failed/unchanged/suppressed writes and single-use hints across nested world scopes.
+- `HP_ONLY=coreprotect nc_hp.sh hp test coreprotect`:
+  **`[PASS] coreprotect`** (20/11/2026, incremental build 4.98 s; three scripts,
+  one headless client at a time). Scratch server:
+  `/tmp/hp-test-coreprotect-i1d9gz8b/server.log`. Proves block rollback/restore/undo,
+  inspect cancellation, pagination, real chest shift-click quantity rollback/restore,
+  named-chest conflict preservation/chain rollback, permission denial, reconnect
+  sessions, preview non-mutation, cow kill/recreation at exact coordinates/removal,
+  auth-command redaction and no-op purge. Status asserts rejected=0.
+- The fixture retains a false conditional-marker control. It found an existing guest
+  chat shortcut bypassing execute conditions, fixed separately in `82363eb71d`.
+  Captured SystemChat announcement translation and fresh-response controls are
+  isolated in SDK/tool patch `f92dab9edc`. These fixes make positive world markers
+  meaningful; earlier failing runs are not counted as validation.
+- Final actual formatter metrics: plain **108,722 samples, mean 0.900 us,
+  max 1650.013 us**; block entity **22 samples, mean 48.102 us, max 120.250 us**.
+  The block-entity fixture includes ten full 27-slot custom-item chest deletions.
+  These are per-snapshot formatter costs, excluding dispatch/admission/database;
+  a block event can encode before and after. Full-inventory captures and scheduler
+  tails exceed 50 us. This does **not** prove the whole-event overhead target under
+  production load, nor a per-event latency ceiling.
+- Fourteen engine/SDK dependency patches checked/applied sequentially in an isolated
   worktree of pinned `ti-nov12b` (`784ab350b6`).
 - No production data writes/imports or service restarts; no cutover-readiness claim.
 
