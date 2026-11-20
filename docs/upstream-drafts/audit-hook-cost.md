@@ -1,0 +1,3 @@
+# Resident audit observation cost
+
+`hplug::audit::hook_metrics()` reports count, mean-computable total nanoseconds and maximum for the actual resident-block observer path: pre-write snapshot plus post-write snapshot, actor hints, bounded lineage and all subscribers' synchronous callbacks. The underlying world mutation, neighbour work and asynchronous database writes are excluded. Buckets distinguish whether the pre-write snapshot contained block-entity NBT; these are sampled workloads, not a guarantee for arbitrary inventories or bursts. Existing `snapshot_metrics()` remains the formatter-only breakdown. With no active subscriber, neither clocks nor metric atomics run.

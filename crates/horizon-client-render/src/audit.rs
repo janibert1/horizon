@@ -238,6 +238,25 @@ pub struct SnapshotMetrics {
 static SNAPSHOTS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static SNAPSHOT_NS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static SNAPSHOT_MAX: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static HOOK_SAMPLES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static HOOK_NS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static HOOK_MAX: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+/// Resident-write observation cost: both snapshots, attribution, lineage and subscriber dispatch.
+/// Excludes the underlying world write, neighbour work and asynchronous database writes.
+pub fn hook_metrics() -> [SnapshotMetrics; 2] {
+    std::array::from_fn(|i| SnapshotMetrics {
+        samples: HOOK_SAMPLES[i].load(Ordering::Relaxed),
+        total_ns: HOOK_NS[i].load(Ordering::Relaxed),
+        max_ns: HOOK_MAX[i].load(Ordering::Relaxed),
+    })
+}
+pub(crate) fn record_hook_cost(block_entity: bool, duration: std::time::Duration) {
+    let i = usize::from(block_entity);
+    let ns = duration.as_nanos().min(u64::MAX as u128) as u64;
+    HOOK_SAMPLES[i].fetch_add(1, Ordering::Relaxed);
+    HOOK_NS[i].fetch_add(ns, Ordering::Relaxed);
+    HOOK_MAX[i].fetch_max(ns, Ordering::Relaxed);
+}
 pub fn snapshot_metrics() -> [SnapshotMetrics; 2] {
     std::array::from_fn(|i| SnapshotMetrics {
         samples: SNAPSHOTS[i].load(Ordering::Relaxed),

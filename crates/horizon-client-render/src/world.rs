@@ -336,7 +336,9 @@ impl World {
         let audit_before = if crate::audit::active() {
             let old = self.block(x, y, z);
             if old != state {
+                let started = std::time::Instant::now();
                 crate::audit::capture(self, [x, y, z], old.0)
+                    .map(|snapshot| (snapshot, started.elapsed()))
             } else {
                 None
             }
@@ -358,8 +360,11 @@ impl World {
             if watches(previous) || watches(state.0) {
                 self.watched_writes.push(((x, y, z), previous, state.0));
             }
-            if let Some(before) = audit_before {
+            if let Some((before, before_cost)) = audit_before {
+                let block_entity = before.nbt.is_some();
+                let started = std::time::Instant::now();
                 crate::audit::block(self, [x, y, z], before, state.0);
+                crate::audit::record_hook_cost(block_entity, before_cost + started.elapsed());
             }
             self.revision = self.revision.wrapping_add(1);
             if let Some(log) = &mut self.block_log {
