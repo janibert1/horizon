@@ -35,7 +35,7 @@ unchanged and must pass in the eventual combined hp run.
 | Flag(s) | Current enforcement |
 |---|---|
 | build, block-break, block-place | Real break/start-dig, use/placement paths, native `can_build`, WorldEdit writes; personal claims remain separate |
-| use, interact, chest-access, lighter | Action/container hooks. Container fallback and mob interaction sometimes use player position, so exact remote target behavior remains unproven |
+| use, interact, chest-access, lighter | Action/container hooks. Entity actions use the target entity position; container-open fallback still uses the player position |
 | pvp, mob-damage, invincible, fall-damage | Attack/damage hooks with per-tick player snapshots; tests for projectile/secondary damage are still needed |
 | creeper-explosion, tnt, ghast-fireball, wither-damage, breeze-charge-explosion, other-explosion | Native blast block list filtered according to the actual source kind. This **does not cancel explosion entity damage or every priming path** |
 | fire-spread, lava-fire | Cancellable fire hooks; detailed cause parity remains to verify |
@@ -50,7 +50,7 @@ unchanged and must pass in the eventual combined hp run.
 | deny-message | Stored text used on denied actions |
 | sleep, ride, block-trampling, enderman/ravager/snow-golem/wither/dragon block changes, natural-hunger-drain | Existing native cancellable hooks now dispatch these rules; runtime coverage pending |
 | heal/feed delay, amount, minimum/maximum | Per-player wall-clock timers, native status setters and maximum-health attribute; zero delay selects the bound, negative amounts respect creative/invincible protection |
-| remaining standard flags | Persisted/queryable but **not enforced**: receive-chat (no recipient filter), exact natural regeneration cause (generic heal hook has no cause), weather/time locks (not wired), deny-spawn sets for all spawn paths, vehicle damage/destroy flags, potion splash, item-frame rotation, anvil/dripleaf, unclassified growth/mob grief categories. Some hooks exist but adapters still need implementation; these are not all engine gaps |
+| remaining standard flags | Persisted/queryable but **not enforced**: receive-chat (no recipient filter), exact natural regeneration cause (generic heal hook has no cause), weather/time locks (not wired), deny-spawn sets for all spawn paths, vehicle damage through every damage source, potion splash and unclassified growth/mob grief categories. Direct attacks on paintings, frames, armor stands and vehicles now use their specific flags; frame rotation and anvil/dripleaf/bed/anchor clicks have adapters, with runtime coverage pending. Some hooks exist but adapters still need implementation; these are not all engine gaps |
 
 The flags above marked implemented have compiled adapters, **not a blanket runtime
 proof**. WorldGuard's broader global config, blacklist/database loggers, protections,
@@ -94,7 +94,7 @@ true. No live player records or secrets were copied into tracked tests/docs.
 - First pure region test: **1 passed** (live-shaped spawn/contest import, denied
   actions, priority, inheritance, member groups, parent-cycle rejection).
 - All-worlds migration test: **1 passed**, including the empty Nether file and
-  all contest plots; total WorldGuard pure tests: **2 passed**.
+  all contest plots; the final WorldGuard pure suite has **4 passed, 0 failed** (20 November), including the independent live-jar build policy and scoped permissions/vital bounds.
 - CLI conversion succeeded: 13 regions across four worlds, including all plots.
 - Runtime adapter `cargo check` passes at the checkpoint.
 - `test.script` exercises real denied/allowed breaking, flag groups, memberships,
@@ -104,4 +104,6 @@ true. No live player records or secrets were copied into tracked tests/docs.
   before that run succeeds. Pure tests do not prove live protection coverage,
   every Java permission/flag default, movement correction or multiworld packets.
 
-Seven build-policy outcomes were independently obtained from the installed WorldGuard 7.0.19 jar using RegionResultSet.testState(subject, Flags.BUILD): local membership against global deny/allow, unclaimed global allow, higher implicit-region priority against a lower explicit allow, and child membership against its parent. Rust regression cases now pin those outputs; their execution is pending the shared build lock. Failed reload retains the last valid store; initial invalid storage fails region rules closed. Synthetic claims spawn regions retain claims' denial wording. Owner changes mirror to claims without silently promoting owners to members.
+Seven build-policy outcomes were independently obtained from the installed WorldGuard 7.0.19 jar using RegionResultSet.testState(subject, Flags.BUILD): local membership against global deny/allow, unclaimed global allow, higher implicit-region priority against a lower explicit allow, and child membership against its parent. Rust regression cases now pin those outputs; the final pure regression suite passed. Failed reload retains the last valid store; initial invalid storage fails region rules closed. Synthetic claims spawn regions retain claims' denial wording. Owner changes mirror to claims without silently promoting owners to members.
+
+`test2.script` adds parent inheritance and child override during real breaking, priority persistence, WorldEdit bulk edits refused/allowed by block-place flags, rejected parent cycles and invalid flags. Both scripts clear old chat before each new command, preventing stale success matches. Runtime results remain pending.
