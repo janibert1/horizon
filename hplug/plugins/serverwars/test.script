@@ -1,0 +1,61 @@
+# Lobby, invitations, access/game changes, delete confirmation and the queue's failure path with ONE client
+# (config fixture: two game types, a fake server slug, backend 127.0.0.1:9 = nothing listens, so every API call fails).
+wait 3
+cmd sw lobby join
+expect There is no Serverwar to join.
+cmd sw queue enter
+expect Cannot enter the queue. First create a Serverwar
+cmd sw lobby create open race
+expect is starting a new Serverwar
+expect Created a Serverwar lobby.
+cmd serverwars lobby create open pvp
+expect A Serverwar lobby already exists.
+cmd sw lobby join
+expect Already in the Serverwar lobby.
+cmd sw lobby set game pvp
+expect Set the game to pvp.
+cmd sw lobby set game pvp
+expect Nothing changed.
+cmd sw lobby set game nonsense
+expect is not available as a game type
+cmd sw lobby set access invite-only
+expect Set the access type to invite-only.
+cmd sw lobby invite Tester
+expect is already in the Serverwar.
+cmd sw lobby uninvite Tester
+expect is already in the Serverwar.
+cmd sw lobby invite accept
+expect No invitation found.
+cmd sw lobby delete
+expect Confirm you want to delete the Serverwar lobby
+cmd sw queue enter
+expect Entering queue...
+expect Something went wrong. See console logs for more information.
+cmd sw queue leave
+expect Not in a queue.
+cmd sw bogus
+expect Unknown or incomplete command
+cmd sw lobby leave
+expect Left the Serverwar.
+cmd sw lobby leave
+expect Not in a Serverwar.
+cmd sw queue enter
+expect Not enough players in the Serverwar yet 0/1
+cmd sw lobby join
+expect No invitation found.
+cmd sw lobby set access open
+expect Set the access type to open.
+cmd sw lobby join
+expect Joined the Serverwar.
+cmd sw lobby kick Tester
+expect Kicked Tester from the Serverwar.
+cmd sw lobby join
+expect Joined the Serverwar.
+cmd sw lobby delete confirm
+expect The Serverwar lobby has been deleted.
+cmd sw lobby delete confirm
+expect There is no Serverwar to delete.
+cmd sw config reload
+expect Config reloaded.
+cmd sw match enter
+expect-none Unknown or incomplete command

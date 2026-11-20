@@ -1,0 +1,11 @@
+{
+  "backend_url": "http://127.0.0.1:9",
+  "server_secret": "test-secret-not-real",
+  "locale": "en_US",
+  "transfer_on_match_ready": true,
+  "game_types_override": [
+    {"name": "pvp", "material": "IRON_SWORD", "description": ["Compete in duels against players of the other server, then fight as a team."]},
+    {"name": "race", "material": "LEATHER_BOOTS", "description": ["Reach the finish as fast as you can."]}
+  ],
+  "server_override": {"uuid": "00000000-0000-0000-0000-000000000001", "slug": "testsmp"}
+}

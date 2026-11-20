@@ -1,0 +1,15 @@
+# The permission model: Guest (not op) has the default-true nodes only. Join/leave/menu work; create, set, delete,
+# queue and config are hidden ("Unknown or incomplete command") as Brigadier hides a node whose requirement fails.
+# client: Guest
+wait 3
+cmd sw lobby join
+expect There is no Serverwar to join.
+cmd sw lobby create open pvp
+expect Unknown or incomplete command
+expect-none Created a Serverwar lobby.
+cmd sw queue enter
+expect Unknown or incomplete command
+expect-none Entering queue
+cmd sw config reload
+expect Unknown or incomplete command
+expect-none Config reloaded.
