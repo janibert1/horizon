@@ -1,0 +1,66 @@
+# Veinminer (fixture imports the live plugins/Veinminer settings: cooldown 20, maxChain 100, radius 1, need correct tool)
+cmd veinminer settings maxChain
+expect maxChain is currently set to 100
+cmd veinminer settings cooldown 5
+expect cooldown set to 5
+cmd veinminer settings bogus
+expect Unknown setting bogus
+cmd veinminer blocks add minecraft:stone
+expect to veinminer blocks
+cmd veinminer blocks add minecraft:stone
+expect is already a veinminer block
+cmd veinminer blocks remove minecraft:stone
+expect from veinminer blocks
+cmd veinminer blocks remove minecraft:stone
+expect is not a veinminer block
+cmd veinminer groups create Wood
+expect Created group
+cmd veinminer groups edit Wood add-block #minecraft:logs
+expect to group
+cmd veinminer groups edit Wood add-block #minecraft:logs
+expect is already in group
+cmd veinminer groups remove Wood
+expect Removed group
+cmd veinminer groups presets Logs
+expect Added preset group
+cmd veinminer groups
+expect Ores
+wait 8
+# a platform and veins: iron line (5..8,100,2) + diagonal (9,101,3), isolated control at 12, diamond pair with a stone pickaxe
+cmd fill 0 99 0 14 99 8 minecraft:stone
+cmd fill 5 100 2 8 100 2 minecraft:iron_ore
+cmd setblock 9 101 3 minecraft:iron_ore
+cmd setblock 12 100 2 minecraft:iron_ore
+cmd fill 5 100 6 6 100 6 minecraft:diamond_ore
+cmd tp @s 6.5 100 0.5
+cmd gamemode survival @s
+cmd effect give @s minecraft:haste 1000 100 true
+cmd give @s minecraft:iron_pickaxe
+wait 1
+break 5 100 2
+wait 3
+cmd execute if block 8 100 2 minecraft:air
+expect Test passed
+cmd execute if block 9 101 3 minecraft:air
+expect Test passed
+cmd execute if block 12 100 2 minecraft:iron_ore
+expect Test passed
+# wrong tool: stone pickaxe cannot drop diamond, so no vein (neighbour stays)
+cmd item replace entity @s weapon.mainhand with minecraft:stone_pickaxe
+wait 1
+break 5 100 6
+wait 3
+cmd execute if block 6 100 6 minecraft:diamond_ore
+expect Test passed
+# toggle off: a new iron line stays whole after one break
+cmd veinminer toggle
+expect Veinminer functions disabled
+cmd item replace entity @s weapon.mainhand with minecraft:iron_pickaxe
+cmd fill 5 100 4 8 100 4 minecraft:iron_ore
+wait 2
+break 5 100 4
+wait 3
+cmd execute if block 8 100 4 minecraft:iron_ore
+expect Test passed
+cmd veinminer toggle
+expect Veinminer functions enabled
