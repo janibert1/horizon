@@ -158,6 +158,14 @@ impl Game<'_> {
             return false;
         };
         let parse = self.parse_as(host.hub.guests[i].permission, command);
+        // The fast chat path cannot execute redirect modifiers. In particular,
+        // an executable `say` leaf under `execute if` must keep its condition.
+        if !matches!(
+            parse.context.literals.first().map(String::as_str),
+            Some("say" | "me" | "msg" | "tell" | "w")
+        ) {
+            return false;
+        }
         let Ok((context, id)) = parse.executable() else {
             return false;
         };
