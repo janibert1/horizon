@@ -14,18 +14,100 @@ pub fn item(bytes: &[u8], material: &str) -> Result<String> {
 }
 fn item_value(root: &V, material: &str) -> Result<String> {
     let mut components = BTreeMap::new();
+    let mut potion = BTreeMap::new();
+    let mut book = BTreeMap::new();
     for group in j::list(root)? {
         for map in j::list(group)? {
-            for (key, value) in j::map(map)? {
+            let fields = j::map(map)?;
+            if fields.iter().any(|(k, _)| *k == "RED") {
+                let color = rgb(map)?;
+                if material.contains("leather_") || material.ends_with("wolf_armor") {
+                    if components
+                        .insert("minecraft:dyed_color", color.to_string())
+                        .is_some()
+                    {
+                        return Err("duplicate dye color".into());
+                    }
+                } else if material.contains("potion") || material.ends_with("tipped_arrow") {
+                    potion.insert("custom_color", color.to_string());
+                } else {
+                    return Err("unmapped Bukkit color data".into());
+                }
+                continue;
+            }
+            for (key, value) in fields {
                 let (component, text) = match key {
                     "==" if j::string(value)? == "ItemMeta" => continue,
                     "meta-type"
                         if matches!(
                             j::string(value)?,
-                            "UNSPECIFIC" | "ENCHANTED" | "DAMAGEABLE"
+                            "UNSPECIFIC"
+                                | "ENCHANTED"
+                                | "DAMAGEABLE"
+                                | "LEATHER_ARMOR"
+                                | "POTION"
+                                | "MAP"
+                                | "BOOK"
+                                | "BOOK_SIGNED"
                         ) =>
                     {
                         continue;
+                    }
+                    "potion-type" | "base-potion-type" => {
+                        potion.insert(
+                            "potion",
+                            quote(&crate::data::material(
+                                &j::string(value)?.to_ascii_lowercase(),
+                            )),
+                        );
+                        continue;
+                    }
+                    "map-id" => ("minecraft:map_id", j::integer(value)?.to_string()),
+                    "map-color" => ("minecraft:map_color", rgb(value)?.to_string()),
+                    "title" => {
+                        book.insert("title", format!("{{raw:{}}}", quote(j::string(value)?)));
+                        continue;
+                    }
+                    "author" => {
+                        book.insert("author", quote(j::string(value)?));
+                        continue;
+                    }
+                    "generation" => {
+                        let n = j::integer(value)?;
+                        if !(0..=3).contains(&n) {
+                            return Err("invalid book generation".into());
+                        }
+                        book.insert("generation", n.to_string());
+                        continue;
+                    }
+                    "resolved" => {
+                        book.insert(
+                            "resolved",
+                            if j::boolean(value)? { "1b" } else { "0b" }.into(),
+                        );
+                        continue;
+                    }
+                    "pages" => {
+                        let pages = j::list(value)?;
+                        if pages.len() > 100 {
+                            return Err("book exceeds page limit".into());
+                        }
+                        book.insert(
+                            "pages",
+                            format!(
+                                "[{}]",
+                                pages
+                                    .iter()
+                                    .map(|v| Ok(format!("{{raw:{}}}", text(v)?)))
+                                    .collect::<Result<Vec<_>>>()?
+                                    .join(",")
+                            ),
+                        );
+                        continue;
+                    }
+                    "modifiers" => ("minecraft:attribute_modifiers", attribute_modifiers(value)?),
+                    "ItemFlags" | "item-flags" => {
+                        ("minecraft:tooltip_display", tooltip_flags(value)?)
                     }
                     "Damage" | "damage" => ("minecraft:damage", j::integer(value)?.to_string()),
                     "repair-cost" => ("minecraft:repair_cost", j::integer(value)?.to_string()),
@@ -78,6 +160,26 @@ fn item_value(root: &V, material: &str) -> Result<String> {
             }
         }
     }
+    if !potion.is_empty() {
+        components.insert("minecraft:potion_contents", compound(&potion));
+    }
+    if !book.is_empty() {
+        let written = material.ends_with("written_book");
+        if written && (!book.contains_key("title") || !book.contains_key("author")) {
+            return Err("incomplete written book metadata".into());
+        }
+        if !written && book.keys().any(|k| *k != "pages") {
+            return Err("written book fields on unwritten item".into());
+        }
+        components.insert(
+            if written {
+                "minecraft:written_book_content"
+            } else {
+                "minecraft:writable_book_content"
+            },
+            compound(&book),
+        );
+    }
     Ok(format!(
         "{{id:{},count:1,components:{{{}}}}}",
         quote(material),
@@ -87,6 +189,155 @@ fn item_value(root: &V, material: &str) -> Result<String> {
             .collect::<Vec<_>>()
             .join(",")
     ))
+}
+fn compound(map: &BTreeMap<&str, String>) -> String {
+    format!(
+        "{{{}}}",
+        map.iter()
+            .map(|(k, v)| format!("{}:{v}", quote(k)))
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+fn rgb(value: &V) -> Result<i64> {
+    if let Ok(n) = j::integer(value) {
+        if (0..=0xffffff).contains(&n) {
+            return Ok(n);
+        }
+    }
+    let mut rgb = [None; 3];
+    for (key, value) in j::map(value)? {
+        match key {
+            "==" if j::string(value)? == "Color" => {}
+            "RED" | "GREEN" | "BLUE" => {
+                let n = j::integer(value)?;
+                if !(0..=255).contains(&n) {
+                    return Err("invalid color channel".into());
+                }
+                let i = match key {
+                    "RED" => 0,
+                    "GREEN" => 1,
+                    _ => 2,
+                };
+                if rgb[i].replace(n).is_some() {
+                    return Err("duplicate color channel".into());
+                }
+            }
+            _ => return Err(format!("unknown color field {key}")),
+        }
+    }
+    match rgb {
+        [Some(r), Some(g), Some(b)] => Ok((r << 16) | (g << 8) | b),
+        _ => Err("incomplete color".into()),
+    }
+}
+fn tooltip_flags(value: &V) -> Result<String> {
+    let flags = j::list(value)?
+        .iter()
+        .map(|v| match j::string(v)? {
+            "HIDE_ATTRIBUTES" => Ok("minecraft:attribute_modifiers"),
+            "HIDE_ENCHANTS" => Ok("minecraft:enchantments"),
+            "HIDE_UNBREAKABLE" => Ok("minecraft:unbreakable"),
+            "HIDE_DESTROYS" => Ok("minecraft:can_break"),
+            "HIDE_PLACED_ON" => Ok("minecraft:can_place_on"),
+            "HIDE_DYE" => Ok("minecraft:dyed_color"),
+            "HIDE_POTION_EFFECTS" => Ok("minecraft:potion_contents"),
+            _ => Err("unsupported tooltip flag".into()),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(format!(
+        "{{hidden_components:[{}]}}",
+        flags.iter().map(|f| quote(f)).collect::<Vec<_>>().join(",")
+    ))
+}
+fn attribute_modifiers(value: &V) -> Result<String> {
+    let mut out = Vec::new();
+    for group in j::list(value)? {
+        for (attribute, data) in j::map(group)? {
+            let mut fields = BTreeMap::new();
+            for (k, v) in j::map(data)? {
+                if !matches!(
+                    k,
+                    "key" | "uuid" | "name" | "operation" | "amount" | "slot" | "slot-group"
+                ) {
+                    return Err(format!("unknown attribute field {k}"));
+                }
+                if fields.insert(k, v).is_some() {
+                    return Err("duplicate attribute field".into());
+                }
+            }
+            let id = if let Some(v) = fields.get("key") {
+                j::string(v)?.to_owned()
+            } else {
+                let u = j::string(fields.get("uuid").ok_or("attribute has no stable id")?)?
+                    .replace('-', "");
+                if u.len() != 32 || !u.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    return Err("invalid attribute UUID".into());
+                }
+                format!("coreprotect:{u}")
+            };
+            let amount = match fields.get("amount").ok_or("missing attribute amount")? {
+                V::Float(v) if v.is_finite() => *v,
+                V::Int(v) => f64::from(*v),
+                _ => return Err("invalid attribute amount".into()),
+            };
+            let operation = *fields
+                .get("operation")
+                .ok_or("missing attribute operation")?;
+            let op = match operation {
+                V::Int(0) => "add_value",
+                V::Int(1) => "add_multiplied_base",
+                V::Int(2) => "add_multiplied_total",
+                _ => match j::string(operation)? {
+                    "ADD_NUMBER" | "ADD_VALUE" => "add_value",
+                    "ADD_SCALAR" | "ADD_MULTIPLIED_BASE" => "add_multiplied_base",
+                    "MULTIPLY_SCALAR_1" | "ADD_MULTIPLIED_TOTAL" => "add_multiplied_total",
+                    _ => return Err("unknown attribute operation".into()),
+                },
+            };
+            let slot = fields
+                .get("slot-group")
+                .or_else(|| fields.get("slot"))
+                .map(|v| j::string(v))
+                .transpose()?
+                .unwrap_or("any")
+                .to_ascii_lowercase();
+            let slot = match slot.as_str() {
+                "hand" => "mainhand",
+                "off_hand" => "offhand",
+                s if matches!(
+                    s,
+                    "any"
+                        | "mainhand"
+                        | "offhand"
+                        | "head"
+                        | "chest"
+                        | "legs"
+                        | "feet"
+                        | "armor"
+                        | "body"
+                ) =>
+                {
+                    s
+                }
+                _ => return Err("unknown attribute slot".into()),
+            };
+            let name = attribute.trim_start_matches("minecraft:");
+            let name = name
+                .strip_prefix("generic.")
+                .or_else(|| name.strip_prefix("horse."))
+                .or_else(|| name.strip_prefix("zombie."))
+                .unwrap_or(name);
+            out.push(format!(
+                "{{type:{},id:{},amount:{amount}d,operation:{},slot:{}}}",
+                quote(&crate::data::material(name)),
+                quote(&crate::data::material(&id)),
+                quote(op),
+                quote(slot)
+            ));
+        }
+    }
+    Ok(format!("[{}]", out.join(",")))
 }
 fn text(v: &V) -> Result<String> {
     let s = j::string(v)?;
@@ -441,6 +692,48 @@ mod block_tests {
             block(
                 include_bytes!("../tests/fixtures/shulker.bin"),
                 "minecraft:white_banner"
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod extended_item_tests {
+    use super::*;
+    #[test]
+    fn serialized_leather_flags_modifiers_and_rich_book_pages_preserve_components() {
+        let leather = item(
+            include_bytes!("../tests/fixtures/special-item.bin"),
+            "minecraft:leather_chestplate",
+        )
+        .unwrap();
+        let f = crate::snbt::fields(&leather);
+        let components = crate::snbt::fields(f["components"]);
+        assert_eq!(components["minecraft:dyed_color"], "1193046");
+        assert_eq!(
+            components["minecraft:tooltip_display"],
+            "{hidden_components:[\"minecraft:attribute_modifiers\"]}"
+        );
+        assert_eq!(
+            components["minecraft:attribute_modifiers"],
+            "[{type:\"minecraft:attack_damage\",id:\"fixture:reach\",amount:1.25d,operation:\"add_value\",slot:\"mainhand\"}]"
+        );
+        let book = item(
+            include_bytes!("../tests/fixtures/book.bin"),
+            "minecraft:written_book",
+        )
+        .unwrap();
+        let outer = crate::snbt::fields(&book);
+        let components = crate::snbt::fields(outer["components"]);
+        let content = crate::snbt::fields(components["minecraft:written_book_content"]);
+        assert_eq!(content["title"], "{raw:\"Fixture\"}");
+        assert_eq!(content["author"], "\"Tester\"");
+        assert!(book.contains("\\\"bold\\\"") || book.contains("\"bold\":true"));
+        assert!(
+            item(
+                include_bytes!("../tests/fixtures/unknown-item.bin"),
+                "minecraft:diamond_sword"
             )
             .is_err()
         );

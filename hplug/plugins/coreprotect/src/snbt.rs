@@ -33,7 +33,29 @@ pub fn fields(s: &str) -> BTreeMap<String, &str> {
             '}' | ']' => depth -= 1,
             ',' if depth == 0 => {
                 let field = &s[start..i];
-                if let Some((key, value)) = field.split_once(':') {
+                // Namespaced component keys are quoted and contain a colon themselves.
+                let mut quoted = None;
+                let mut escaped = false;
+                let separator = field.char_indices().find_map(|(i, c)| {
+                    if escaped {
+                        escaped = false;
+                        return None;
+                    }
+                    if let Some(q) = quoted {
+                        if c == '\\' {
+                            escaped = true;
+                        } else if c == q {
+                            quoted = None;
+                        }
+                    } else if matches!(c, '\"' | '\'') {
+                        quoted = Some(c);
+                    } else if c == ':' {
+                        return Some(i);
+                    }
+                    None
+                });
+                if let Some(i) = separator {
+                    let (key, value) = (&field[..i], &field[i + 1..]);
                     out.insert(key.trim().trim_matches(['\"', '\'']).into(), value.trim());
                 }
                 start = i + 1;
