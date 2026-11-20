@@ -4,9 +4,9 @@ use crate::world::World;
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{
-        Arc, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -77,7 +77,70 @@ struct Context {
     dimension: String,
     actor: Actor,
     capture: Capture,
-    hints: Arc<RwLock<HashMap<[i32; 3], (String, String)>>>,
+    hints: Arc<RwLock<HashMap<[i32; 3], Actor>>>,
+}
+type LineageKey = (String, [i32; 3]);
+#[derive(Default)]
+struct Lineage {
+    entries: HashMap<LineageKey, (Actor, u64)>,
+    order: VecDeque<(LineageKey, u64)>,
+    next: u64,
+}
+static LINEAGE: std::sync::LazyLock<Mutex<Lineage>> =
+    std::sync::LazyLock::new(|| Mutex::new(Lineage::default()));
+fn remember(dimension: &str, pos: [i32; 3], actor: &Actor, after: &str) {
+    let key = (dimension.to_owned(), pos);
+    let mut lineage = LINEAGE.lock().unwrap_or_else(|p| p.into_inner());
+    if actor.uuid.is_none() {
+        // Keep a removed sapling's provenance through its immediately following feature placement.
+        if !matches!(
+            after.split('[').next(),
+            Some("minecraft:air" | "minecraft:cave_air" | "minecraft:void_air")
+        ) {
+            lineage.entries.remove(&key);
+        }
+        return;
+    }
+    lineage.next = lineage.next.wrapping_add(1);
+    let sequence = lineage.next;
+    if lineage.order.len() >= 65536 {
+        if let Some((old, sequence)) = lineage.order.pop_front() {
+            if lineage
+                .entries
+                .get(&old)
+                .is_some_and(|(_, s)| *s == sequence)
+            {
+                lineage.entries.remove(&old);
+            }
+        }
+    }
+    lineage
+        .entries
+        .insert(key.clone(), (actor.clone(), sequence));
+    lineage.order.push_back((key, sequence));
+}
+/// Provenance is bounded in memory and exists only for blocks observed in this process.
+pub fn source_actor(pos: [i32; 3], cause: &str) -> Actor {
+    let mut actor = current_actor();
+    if actor.uuid.is_none() {
+        let world = CONTEXT.with(|c| c.borrow().as_ref().map(|c| c.dimension.clone()));
+        if let Some(world) = world {
+            if let Some((source, _)) = LINEAGE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .entries
+                .get(&(world, pos))
+            {
+                actor = source.clone();
+            }
+        }
+    }
+    actor.cause = cause.into();
+    actor
+}
+/// RAII ownership for a synchronous feature, including all its committed branch/leaf writes.
+pub fn feature_scope(pos: [i32; 3], cause: &str) -> Option<Box<dyn std::any::Any>> {
+    active().then(|| Box::new(actor_scope(source_actor(pos, cause))) as Box<dyn std::any::Any>)
 }
 /// Subscribe during plugin construction. Dropping the token unregisters the observer.
 pub struct Subscription(Observer);
@@ -86,6 +149,9 @@ impl Drop for Subscription {
         let mut observers = OBSERVERS.write().unwrap_or_else(|p| p.into_inner());
         observers.retain(|o| !Arc::ptr_eq(o, &self.0));
         ENABLED.store(!observers.is_empty(), Ordering::Release);
+        if observers.is_empty() {
+            *LINEAGE.lock().unwrap_or_else(|p| p.into_inner()) = Lineage::default();
+        }
     }
 }
 pub fn subscribe(f: impl Fn(&Event) + Send + Sync + 'static) -> Subscription {
@@ -204,17 +270,19 @@ pub fn block(world: &World, pos: [i32; 3], before: BlockSnapshot, state: u32) {
     let context = CONTEXT.with(|c| c.borrow().clone());
     if let Some(c) = context {
         let mut actor = current_actor();
-        if let Some((name, cause)) = c
+        if let Some(hint) = c
             .hints
             .write()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&pos)
         {
             if actor.uuid.is_none() {
-                actor.name = name;
+                actor.uuid = hint.uuid;
+                actor.name = hint.name;
             }
-            actor.cause = cause;
+            actor.cause = hint.cause;
         }
+        remember(&c.dimension, pos, &actor, &after.state);
         emit(Event {
             dimension: c.dimension,
             pos,
@@ -246,12 +314,52 @@ pub fn hint(pos: [i32; 3], name: &str, cause: &str) {
     if !active() {
         return;
     }
+    let mut actor = current_actor();
+    CONTEXT.with(|c| {
+        if let Some(c) = c.borrow().as_ref() {
+            let mut hints = c.hints.write().unwrap_or_else(|p| p.into_inner());
+            if actor.uuid.is_none() {
+                if let Some(previous) = hints.get(&pos).filter(|a| a.uuid.is_some()) {
+                    actor = previous.clone();
+                } else {
+                    actor.name = name.into();
+                }
+            }
+            actor.cause = cause.into();
+            hints.insert(pos, actor);
+        }
+    });
+}
+/// Pre-event source relationship only; a canceled/failed write never publishes it.
+pub fn hint_from(from: [i32; 3], to: [i32; 3], name: &str, cause: &str) {
+    if !active() {
+        return;
+    }
+    let prior = if from == to {
+        CONTEXT.with(|c| {
+            c.borrow().as_ref().and_then(|c| {
+                c.hints
+                    .read()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .get(&to)
+                    .filter(|a| a.uuid.is_some())
+                    .cloned()
+            })
+        })
+    } else {
+        None
+    };
+    let mut actor = prior.unwrap_or_else(|| source_actor(from, cause));
+    actor.cause = cause.into();
+    if actor.uuid.is_none() {
+        actor.name = name.into();
+    }
     CONTEXT.with(|c| {
         if let Some(c) = c.borrow().as_ref() {
             c.hints
                 .write()
                 .unwrap_or_else(|p| p.into_inner())
-                .insert(pos, (name.into(), cause.into()));
+                .insert(to, actor);
         }
     });
 }
@@ -324,5 +432,26 @@ mod tests {
         assert_eq!(events[3].actor.cause, "buckets");
         assert_eq!(events[3].actor.uuid, Some(1));
         assert_eq!(events[4].actor.cause, "test");
+        drop(events);
+        let _environment = scope(
+            "world",
+            Actor::default(),
+            Arc::new(|_, _, state| BlockSnapshot {
+                state: state.to_string(),
+                nbt: None,
+            }),
+        );
+        hint_from([1, 70, 1], [5, 70, 5], "#water", "water-flow");
+        hint([5, 70, 5], "#water", "water-flow");
+        w.set(5, 70, 5, BlockStateId(1)).unwrap();
+        {
+            let _feature = feature_scope([1, 70, 1], "tree-growth");
+            w.set(6, 70, 6, BlockStateId(1)).unwrap();
+        }
+        let events = rows.lock().unwrap();
+        assert_eq!(events[5].actor.uuid, Some(1));
+        assert_eq!(events[5].actor.cause, "water-flow");
+        assert_eq!(events[6].actor.uuid, Some(1));
+        assert_eq!(events[6].actor.cause, "tree-growth");
     }
 }

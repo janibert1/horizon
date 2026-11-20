@@ -268,6 +268,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// `ConfiguredFeature.place(level, generator, level.random, pos)`. The
     /// feature draws from a copy of the level random that replaces it after.
     pub(crate) fn place_configured_feature(&mut self, name: &str, pos: BlockPos) -> bool {
+        let _observer = self.level.feature_observer_scope(pos,name);
         let b = self.b;
         let Some(features) = b.live_features() else {
             return false;

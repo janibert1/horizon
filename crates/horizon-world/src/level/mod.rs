@@ -353,6 +353,9 @@ pub enum Spread {
 
 /// The world as seen by block behaviour. Implemented by the game and tests.
 pub trait LevelAccess {
+    /// Optional RAII observer context for synchronous feature placement; no allocation by default.
+    fn feature_observer_scope(&self, _pos:BlockPos, _name:&str) -> Option<Box<dyn std::any::Any>> { None }
+
     /// `WorldBorder.isWithinBounds(BlockPos)` for block movement.
     fn within_world_border(&self, _pos: BlockPos) -> bool {
         true
