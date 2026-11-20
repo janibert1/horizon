@@ -5,6 +5,7 @@ use crate::{
 use std::collections::BTreeMap;
 
 pub const MAX_BLOCKS: usize = 8_000_000;
+pub const MAX_ENTITIES: usize = 16_384;
 #[derive(Clone, Debug, PartialEq)]
 pub struct BiomeClipboard {
     pub palette: Vec<String>,
@@ -45,11 +46,13 @@ impl Clipboard {
     }
     /// Rotate around the copy origin, retaining negative paste offsets.
     pub fn rotate_y(&mut self, quarter_turns: i32) -> Result<(), String> {
-        if !self.entities.is_empty() {
-            return Err("Clipboard entities cannot yet be rotated safely".into());
-        }
         for _ in 0..quarter_turns.rem_euclid(4) {
             let old = self.clone();
+            let entities = old
+                .entities
+                .iter()
+                .map(|e| transform_entity(e, old.size, 0, false, 0))
+                .collect::<Result<Vec<_>, _>>()?;
             self.size = [old.size[2], old.size[1], old.size[0]];
             self.offset = [
                 -old.offset[2] - old.size[2] as i32 + 1,
@@ -75,10 +78,7 @@ impl Clipboard {
                 .iter()
                 .map(|s| transform_state(s, 0, false))
                 .collect();
-            // Entity positions/yaw and block-entity internals need their own transformations.
-            if !self.entities.is_empty() {
-                return Err("Clipboard entities cannot yet be rotated safely".into());
-            }
+            self.entities = entities;
         }
         Ok(())
     }
@@ -86,10 +86,12 @@ impl Clipboard {
         if axis > 2 {
             return Err("Invalid flip axis".into());
         }
-        if !self.entities.is_empty() {
-            return Err("Clipboard entities cannot yet be flipped safely".into());
-        }
         let old = self.clone();
+        let entities = old
+            .entities
+            .iter()
+            .map(|e| transform_entity(e, old.size, axis, true, 0))
+            .collect::<Result<Vec<_>, _>>()?;
         self.offset[axis] = -old.offset[axis] - old.size[axis] as i32 + 1;
         for n in 0..old.blocks.len() {
             let mut p = old.pos(n);
@@ -113,9 +115,128 @@ impl Clipboard {
             .iter()
             .map(|s| transform_state(s, axis, true))
             .collect();
+        self.entities = entities;
         Ok(())
     }
 }
+fn numeric(value: &Nbt) -> Option<f64> {
+    match value {
+        Nbt::Double(n) => Some(f64::from_bits(*n)),
+        Nbt::Float(n) => Some(f64::from(f32::from_bits(*n))),
+        _ => value.int().map(f64::from),
+    }
+}
+pub fn entity_position(value: &Nbt) -> Result<[f64; 3], String> {
+    let Some(Nbt::List(_, values)) = value.get("Pos") else {
+        return Err("Entity position is missing".into());
+    };
+    if values.len() != 3 {
+        return Err("Entity position must have three coordinates".into());
+    }
+    let mut p = [0.0; 3];
+    for i in 0..3 {
+        p[i] = numeric(&values[i])
+            .filter(|v| v.is_finite())
+            .ok_or("Entity coordinate must be finite")?;
+    }
+    Ok(p)
+}
+fn transform_entity(
+    entity: &Nbt,
+    size: [u32; 3],
+    axis: usize,
+    flip: bool,
+    depth: usize,
+) -> Result<Nbt, String> {
+    if depth > 32 {
+        return Err("Entity passenger nesting limit".into());
+    }
+    let mut p = entity_position(entity)?;
+    if flip {
+        p[axis] = f64::from(size[axis]) - p[axis];
+    } else {
+        p = [f64::from(size[2]) - p[2], p[1], p[0]];
+    }
+    let Nbt::Compound(mut data) = entity.clone() else {
+        return Err("Entity compound required".into());
+    };
+    data.insert(
+        "Pos".into(),
+        Nbt::List(6, p.into_iter().map(|n| Nbt::Double(n.to_bits())).collect()),
+    );
+    if let Some(Nbt::List(_, values)) = data.get_mut("Rotation") {
+        if values.len() != 2 {
+            return Err("Entity rotation must have yaw and pitch".into());
+        }
+        let mut yaw = numeric(&values[0])
+            .filter(|n| n.is_finite())
+            .ok_or("Invalid entity yaw")?;
+        let mut pitch = numeric(&values[1])
+            .filter(|n| n.is_finite())
+            .ok_or("Invalid entity pitch")?;
+        if !flip {
+            yaw += 90.0;
+        } else if axis == 0 {
+            yaw = -yaw;
+        } else if axis == 2 {
+            yaw = 180.0 - yaw;
+        } else {
+            pitch = -pitch;
+        }
+        *values = vec![
+            Nbt::Float((yaw.rem_euclid(360.0) as f32).to_bits()),
+            Nbt::Float((pitch as f32).to_bits()),
+        ];
+    }
+    if let Some(Nbt::List(_, values)) = data.get_mut("Motion") {
+        if values.len() != 3 {
+            return Err("Entity motion must have three coordinates".into());
+        }
+        let mut p = [0.0; 3];
+        for i in 0..3 {
+            p[i] = numeric(&values[i])
+                .filter(|n| n.is_finite())
+                .ok_or("Invalid entity motion")?;
+        }
+        if flip {
+            p[axis] = -p[axis];
+        } else {
+            p = [-p[2], p[1], p[0]];
+        }
+        *values = p.into_iter().map(|n| Nbt::Double(n.to_bits())).collect();
+    }
+    for key in ["Facing", "facing"] {
+        if let Some(value) = data.get_mut(key)
+            && let Some(n) = value.int()
+        {
+            let name = match n {
+                0 => "down",
+                1 => "up",
+                2 => "north",
+                3 => "south",
+                4 => "west",
+                5 => "east",
+                _ => continue,
+            };
+            let n = match direction(name, axis, flip) {
+                "down" => 0,
+                "up" => 1,
+                "north" => 2,
+                "south" => 3,
+                "west" => 4,
+                _ => 5,
+            };
+            *value = Nbt::Byte(n);
+        }
+    }
+    if let Some(Nbt::List(_, passengers)) = data.get_mut("Passengers") {
+        for passenger in passengers {
+            *passenger = transform_entity(passenger, size, axis, flip, depth + 1)?;
+        }
+    }
+    Ok(Nbt::Compound(data))
+}
+
 fn direction(s: &str, axis: usize, flip: bool) -> &str {
     if !flip {
         match s {
@@ -404,11 +525,17 @@ pub fn load_with_legacy(
         }
     }
     if let Some(Nbt::List(_, v)) = root.get("Entities") {
+        if v.len() > MAX_ENTITIES {
+            return Err("Too many schematic entities".into());
+        }
         c.entities = v.iter().map(normalize_entity).collect::<Result<_, _>>()?;
     }
     Ok(c)
 }
 pub fn save(c: &Clipboard, version: i32) -> Result<Vec<u8>, String> {
+    if c.entities.len() > MAX_ENTITIES {
+        return Err("Too many schematic entities".into());
+    }
     if ![2, 3].contains(&version) {
         return Err("Write formats: sponge.2, sponge.3".into());
     }
@@ -718,6 +845,9 @@ fn legacy(
         }
     }
     if let Some(Nbt::List(_, v)) = t.get("Entities") {
+        if v.len() > MAX_ENTITIES {
+            return Err("Too many schematic entities".into());
+        }
         c.entities = v.clone();
     }
     Ok(c)
@@ -980,5 +1110,55 @@ mod tests {
         assert_eq!(c.biomes.as_ref().unwrap().blocks, vec![0, 1, 0, 1]);
         c.flip(2).unwrap();
         assert_eq!(c.biomes.as_ref().unwrap().blocks, vec![1, 0, 1, 0]);
+    }
+    #[test]
+    fn entity_formats_and_transforms_preserve_location_and_rotation() {
+        let e = Nbt::compound([
+            ("id", Nbt::String("minecraft:pig".into())),
+            (
+                "Pos",
+                Nbt::List(
+                    6,
+                    [0.25f64, 1.5, 2.75]
+                        .into_iter()
+                        .map(|v| Nbt::Double(v.to_bits()))
+                        .collect(),
+                ),
+            ),
+            (
+                "Rotation",
+                Nbt::List(
+                    5,
+                    [0.0f32, 10.0]
+                        .into_iter()
+                        .map(|v| Nbt::Float(v.to_bits()))
+                        .collect(),
+                ),
+            ),
+        ]);
+        let mut c = Clipboard {
+            size: [2, 3, 4],
+            offset: [-1, 0, -2],
+            palette: vec!["minecraft:air".into()],
+            blocks: vec![0; 24],
+            block_entities: BTreeMap::new(),
+            entities: vec![e],
+            biomes: None,
+            data_version: 3465,
+        };
+        for version in [2, 3] {
+            assert_eq!(load(&save(&c, version).unwrap()).unwrap(), c);
+        }
+        c.rotate_y(1).unwrap();
+        assert_eq!(entity_position(&c.entities[0]).unwrap(), [1.25, 1.5, 0.25]);
+        assert_eq!(
+            c.entities[0].get("Rotation"),
+            Some(&Nbt::List(
+                5,
+                vec![Nbt::Float(90.0f32.to_bits()), Nbt::Float(10.0f32.to_bits())]
+            ))
+        );
+        c.flip(0).unwrap();
+        assert_eq!(entity_position(&c.entities[0]).unwrap(), [2.75, 1.5, 0.25]);
     }
 }

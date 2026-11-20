@@ -12,6 +12,10 @@ use std::{
     time::Instant,
 };
 
+#[path = "entities.rs"]
+mod entity_ops;
+use entity_ops::{EntityDelta, EntityWork, tick_entities};
+
 #[derive(Clone)]
 struct Session {
     dimension: String,
@@ -103,6 +107,7 @@ struct Change {
 struct History {
     dimension: String,
     changes: Arc<Vec<Change>>,
+    entities: Arc<Vec<EntityDelta>>,
 }
 #[derive(Clone)]
 enum Operation {
@@ -140,6 +145,7 @@ enum Operation {
     },
     History {
         changes: Arc<Vec<Change>>,
+        entities: Arc<Vec<EntityDelta>>,
         reverse: bool,
     },
     Count(Option<Mask>),
@@ -153,6 +159,22 @@ struct Transfer {
     remove: bool,
     step: i32,
 }
+fn request_pristine(
+    ctx: &Ctx,
+    dimension: &str,
+    chunk: [i32; 2],
+    callback: Box<dyn FnOnce(Result<NativeBlockEdit, String>) + Send + 'static>,
+) -> bool {
+    #[cfg(feature = "pristine-generation")]
+    {
+        ctx.host.pristine_chunk(dimension, chunk, callback)
+    }
+    #[cfg(not(feature = "pristine-generation"))]
+    {
+        let _ = (ctx, dimension, chunk, callback);
+        false
+    }
+}
 type PristineResult = Arc<Mutex<Option<Result<NativeBlockEdit, String>>>>;
 struct Pristine {
     chunk: [i32; 2],
@@ -164,6 +186,8 @@ struct Pristine {
     started: Instant,
 }
 struct Job {
+    entity_work: Option<EntityWork>,
+    entities: Vec<EntityDelta>,
     pristine: Option<Pristine>,
     pending: Option<Pos>,
     held_chunk: Option<[i32; 2]>,
@@ -191,15 +215,21 @@ struct Job {
     counts: BTreeMap<String, u64>,
     clip: Option<Clipboard>,
     pattern_clip: Option<Arc<Clipboard>>,
+    pattern_tags: HashMap<String, Vec<String>>,
     fast: bool,
     rng: u64,
     started: Instant,
     history_kind: u8,
 }
+enum SchematicOutcome {
+    Loaded(Clipboard),
+    Saved,
+    Shared(String),
+}
 struct SchematicTask {
     uuid: u128,
     name: String,
-    result: Arc<Mutex<Option<Result<Clipboard, String>>>>,
+    result: Arc<Mutex<Option<Result<SchematicOutcome, String>>>>,
     started: Instant,
 }
 static SCHEMATIC_TASKS: Mutex<Vec<SchematicTask>> = Mutex::new(Vec::new());
@@ -289,9 +319,16 @@ fn point(p: &hplug::Player) -> Pos {
 fn err(e: impl ToString) -> String {
     e.to_string()
 }
+fn has_permission(ctx: &Ctx, uuid: u128, name: &str, node: &str) -> bool {
+    if config(ctx)["no-op-permissions"].as_bool().unwrap_or(false) {
+        hplug::permission_matches(&hplug::read_permissions(ctx.host), uuid, name, node)
+    } else {
+        ctx.has_perm(uuid, name, node)
+    }
+}
 fn permission(ctx: &Ctx, node: &str) -> Result<(), String> {
     if let Some(p) = ctx.try_player() {
-        if !ctx.has_perm(p.uuid, &p.name, node) {
+        if !has_permission(ctx, p.uuid, &p.name, node) {
             return Err(format!("Missing permission: {node}"));
         }
     }
@@ -440,6 +477,7 @@ fn selected(ctx: &Ctx) -> Result<Region, String> {
 }
 fn busy(uuid: u128) -> bool {
     JOBS.lock().unwrap().iter().any(|j| j.uuid == uuid)
+        || entity_ops::butcher_busy(uuid)
         || SCHEMATIC_TASKS
             .lock()
             .unwrap()
@@ -477,7 +515,7 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
     };
     let maximum = cfg_i(ctx, &["limits", "max-blocks-changed", "maximum"], -1);
     let default = cfg_i(ctx, &["limits", "max-blocks-changed", "default"], -1);
-    let unrestricted = ctx.has_perm(p.uuid, &p.name, "worldedit.limit.unrestricted");
+    let unrestricted = has_permission(ctx, p.uuid, &p.name, "worldedit.limit.unrestricted");
     let requested = if s.limit_set {
         s.limit
     } else if default < 0 {
@@ -490,7 +528,7 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
     } else {
         maximum as usize
     });
-    let disallowed = if ctx.has_perm(p.uuid, &p.name, "worldedit.anyblock") {
+    let disallowed = if has_permission(ctx, p.uuid, &p.name, "worldedit.anyblock") {
         HashSet::new()
     } else {
         config(ctx)["limits"]["disallowed-blocks"]
@@ -502,6 +540,40 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
             })
             .unwrap_or_default()
     };
+    let mut tags = std::collections::BTreeSet::new();
+    match &op {
+        Operation::Set(p)
+        | Operation::Replace(_, p)
+        | Operation::Walls(p, _)
+        | Operation::Overlay(p)
+        | Operation::Hollow(_, p)
+        | Operation::Line(p, ..)
+        | Operation::Shell(p)
+        | Operation::Generate(p, _)
+        | Operation::Pyramid(p, _)
+        | Operation::Flood { pattern: p, .. } => p.tags(&mut tags),
+        _ => {}
+    }
+    if tags.len() > 16 {
+        return Err("At most 16 tags per pattern".into());
+    }
+    let mut pattern_tags: HashMap<String, Vec<String>> =
+        tags.into_iter().map(|tag| (tag, vec![])).collect();
+    if !pattern_tags.is_empty() {
+        for id in 0..65536 {
+            let Some(name) = ctx.host.registry_name("minecraft:block", id) else {
+                break;
+            };
+            for (tag, values) in &mut pattern_tags {
+                if ctx.host.block_name_in_tag(&name, tag).unwrap_or(false) {
+                    values.push(name.clone());
+                }
+            }
+        }
+    }
+    if pattern_tags.values().any(Vec::is_empty) {
+        return Err("Pattern tag contains no blocks".into());
+    }
     let clip = if let Operation::Copy { origin, .. } = op {
         let (lo, hi) = region.bounds();
         let size = std::array::from_fn(|i| (i64::from(hi[i]) - i64::from(lo[i]) + 1) as u32);
@@ -524,6 +596,8 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
         limit
     };
     JOBS.lock().unwrap().push_back(Job {
+        entity_work: None,
+        entities: vec![],
         pristine: None,
         pending: None,
         held_chunk: None,
@@ -551,6 +625,7 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
         counts: BTreeMap::new(),
         clip,
         pattern_clip: s.clipboard,
+        pattern_tags,
         fast: s.fast,
         rng: s.rng,
         started: Instant::now(),
@@ -562,8 +637,31 @@ fn queue(ctx: &mut Ctx, region: Region, op: Operation, history_kind: u8) -> Resu
 struct WorldView<'a, 'b> {
     ctx: &'a Ctx<'b>,
     dimension: &'a str,
+    job: &'a Job,
+}
+fn world_view<'a, 'b>(ctx: &'a Ctx<'b>, job: &'a Job) -> WorldView<'a, 'b> {
+    WorldView {
+        ctx,
+        dimension: &job.dimension,
+        job,
+    }
 }
 impl View for WorldView<'_, '_> {
+    fn hand(&self) -> Option<String> {
+        self.ctx
+            .main_hand_item(self.job.uuid)
+            .map(|s| s.item.to_string())
+    }
+    fn clipboard_block(&self, p: Pos) -> Option<String> {
+        let c = self.job.pattern_clip.as_ref()?;
+        let (lo, _) = self.job.region.bounds();
+        let q = std::array::from_fn(|i| (p[i] - lo[i]).rem_euclid(c.size[i] as i32));
+        c.state(q).map(str::to_owned)
+    }
+    fn tag_block(&self, tag: &str, r: f64) -> Option<String> {
+        let list = self.job.pattern_tags.get(tag)?;
+        list.get((r * list.len() as f64) as usize).cloned()
+    }
     fn block(&self, p: Pos) -> Option<String> {
         self.ctx
             .host
@@ -604,14 +702,11 @@ fn may_edit(ctx: &Ctx, j: &Job, p: Pos, action: &str) -> bool {
             .is_none_or(|f| f(ctx, j.uuid, &j.name, &j.dimension, p, action))
 }
 fn desired(ctx: &Ctx, j: &Job, p: Pos, old: &Snapshot, r: f64, hand: &str) -> Option<Snapshot> {
-    let view = WorldView {
-        ctx,
-        dimension: &j.dimension,
-    };
+    let view = world_view(ctx, j);
     let (lo, hi) = j.region.bounds();
     let pattern = |pattern: &Pattern| {
         pattern
-            .choose(r, hand, || {
+            .resolve(&view, p, r, hand, || {
                 let clip = j.pattern_clip.as_ref()?;
                 let q = std::array::from_fn(|i| (p[i] - lo[i]).rem_euclid(clip.size[i] as i32));
                 clip.state(q).map(str::to_owned)
@@ -993,11 +1088,14 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
     let count = j.changes.len();
     let copied = j.clip.as_ref().map(|c| c.blocks.len());
     if (reason.is_some() || j.skipped > 0)
-        && let Operation::History { changes, .. } = &j.op
+        && let Operation::History {
+            changes, entities, ..
+        } = &j.op
     {
         let original = History {
             dimension: j.dimension.clone(),
             changes: changes.clone(),
+            entities: entities.clone(),
         };
         if j.history_kind == 1 {
             s.undo.push_back(original);
@@ -1008,10 +1106,12 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
     if let Some(c) = j.clip {
         s.clipboard = Some(Arc::new(c));
     }
-    if !j.changes.is_empty() {
+    let entity_count = j.entities.len();
+    if !j.changes.is_empty() || !j.entities.is_empty() {
         let h = History {
             dimension: j.dimension.clone(),
             changes: Arc::new(j.changes),
+            entities: Arc::new(j.entities),
         };
         if j.history_kind == 1 {
             s.redo.push_back(h);
@@ -1023,10 +1123,22 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
         }
         let size = cfg_i(ctx, &["history", "size"], 15).clamp(0, 1000) as usize;
         let max_blocks = cfg_i(ctx, &["history", "max-blocks"], 1_000_000).max(0) as usize;
-        while s.undo.iter().map(|h| h.changes.len()).sum::<usize>() > max_blocks {
+        while s
+            .undo
+            .iter()
+            .map(|h| h.changes.len() + h.entities.len())
+            .sum::<usize>()
+            > max_blocks
+        {
             s.undo.pop_front();
         }
-        while s.redo.iter().map(|h| h.changes.len()).sum::<usize>() > max_blocks {
+        while s
+            .redo
+            .iter()
+            .map(|h| h.changes.len() + h.entities.len())
+            .sum::<usize>()
+            > max_blocks
+        {
             s.redo.pop_front();
         }
         while s.undo.len() > size {
@@ -1050,7 +1162,7 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
         )
     } else {
         format!(
-            "Edit complete: {count} blocks changed; {} scanned, {} skipped ({:.2}s).{}",
+            "Edit complete: {count} blocks changed; {entity_count} entities changed; {} scanned, {} skipped ({:.2}s).{}",
             j.read,
             j.skipped,
             j.started.elapsed().as_secs_f64(),
@@ -1060,18 +1172,27 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
     ctx.tell(j.uuid, msg);
 }
 fn tick(ctx: &mut Ctx) {
+    entity_ops::tick_butcher(ctx);
     {
         let mut tasks = SCHEMATIC_TASKS.lock().unwrap();
         tasks.retain(|task| {
             let result = task.result.lock().unwrap_or_else(|e| e.into_inner()).take();
             match result {
-                Some(Ok(c)) => {
+                Some(Ok(SchematicOutcome::Loaded(c))) => {
                     let n = c.blocks.len();
                     sessions().entry(task.uuid).or_default().clipboard = Some(Arc::new(c));
                     ctx.tell(
                         task.uuid,
                         format!("Schematic loaded: {} ({n} blocks).", task.name),
                     );
+                    false
+                }
+                Some(Ok(SchematicOutcome::Saved)) => {
+                    ctx.tell(task.uuid, format!("Schematic saved: {}.", task.name));
+                    false
+                }
+                Some(Ok(SchematicOutcome::Shared(url))) => {
+                    ctx.tell(task.uuid, format!("Schematic shared: {url}"));
                     false
                 }
                 Some(Err(e)) => {
@@ -1220,7 +1341,8 @@ fn tick(ctx: &mut Ctx) {
             if j.pristine.as_ref().is_none_or(|data| data.chunk != chunk) {
                 let waiting: PristineResult = Arc::new(Mutex::new(None));
                 let output = waiting.clone();
-                if !ctx.host.pristine_chunk(
+                if !request_pristine(
+                    ctx,
                     &j.dimension,
                     chunk,
                     Box::new(move |result| {
@@ -1297,14 +1419,7 @@ fn tick(ctx: &mut Ctx) {
             recursive, source, ..
         } = &j.op
         {
-            if !source.matches(
-                &WorldView {
-                    ctx,
-                    dimension: &j.dimension,
-                },
-                p,
-                0.0,
-            ) {
+            if !source.matches(&world_view(ctx, &j), p, 0.0) {
                 continue;
             }
             let recursive = *recursive;
@@ -1320,16 +1435,9 @@ fn tick(ctx: &mut Ctx) {
         }
         let r = rand(&mut j.rng);
         if let Operation::Count(m) = &j.op {
-            if m.as_ref().is_none_or(|m| {
-                m.matches(
-                    &WorldView {
-                        ctx,
-                        dimension: &j.dimension,
-                    },
-                    p,
-                    r,
-                )
-            }) {
+            if m.as_ref()
+                .is_none_or(|m| m.matches(&world_view(ctx, &j), p, r))
+            {
                 *j.counts.entry(before.state.clone()).or_default() += 1;
             }
             continue;
@@ -1370,25 +1478,15 @@ fn tick(ctx: &mut Ctx) {
             }
         }
         if !matches!(j.op, Operation::History { .. })
-            && (!j.mask.matches(
-                &WorldView {
-                    ctx,
-                    dimension: &j.dimension,
-                },
-                p,
-                r,
-            ) || !j.gmask.matches(
-                &WorldView {
-                    ctx,
-                    dimension: &j.dimension,
-                },
-                p,
-                r,
-            ))
+            && (!j.mask.matches(&world_view(ctx, &j), p, r)
+                || !j.gmask.matches(&world_view(ctx, &j), p, r))
         {
             continue;
         }
-        let after = if let Operation::History { changes, reverse } = &j.op {
+        let after = if let Operation::History {
+            changes, reverse, ..
+        } = &j.op
+        {
             Some(if *reverse {
                 changes[changes.len() - j.read].before.clone()
             } else {
@@ -1483,6 +1581,8 @@ fn tick(ctx: &mut Ctx) {
         }
     }
     if done && reason.is_none() && (after_capture(&mut j) || next_transfer(&mut j)) {
+        JOBS.lock().unwrap().push_back(j);
+    } else if done && reason.is_none() && j.entity_work.is_some() && !tick_entities(ctx, &mut j) {
         JOBS.lock().unwrap().push_back(j);
     } else if done {
         finish(ctx, j, reason);
@@ -1659,6 +1759,50 @@ fn load_schematic_file(path: &std::path::Path) -> Result<Clipboard, String> {
     c.data_version = horizon_world::datafix::CURRENT;
     Ok(c)
 }
+fn save_schematic_file(
+    path: &std::path::Path,
+    c: &Clipboard,
+    version: i32,
+    overwrite: bool,
+    uuid: u128,
+) -> Result<(), String> {
+    use std::io::Write;
+    let bytes = schematic::save(c, version)?;
+    let temp = path.with_extension(format!("schem.{uuid:032x}.tmp"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(err)?;
+    let result = (|| {
+        file.write_all(&bytes).map_err(err)?;
+        file.sync_all().map_err(err)?;
+        drop(file);
+        if overwrite {
+            std::fs::rename(&temp, path).map_err(err)
+        } else {
+            std::fs::hard_link(&temp, path).map_err(err)
+        }
+    })();
+    let _ = std::fs::remove_file(&temp);
+    result
+}
+fn sharing_endpoint(ctx: &Ctx) -> Option<String> {
+    if let Some(s) = config(ctx)["sharing"]["endpoint"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    {
+        return Some(s.into());
+    }
+    #[cfg(feature = "sharing-service")]
+    {
+        Some(horizon_addresses::WORLDEDIT_PASTE.into())
+    }
+    #[cfg(not(feature = "sharing-service"))]
+    {
+        None
+    }
+}
 fn schem(ctx: &mut Ctx, a: &Args) -> Result<(), String> {
     let sub = a.get(0).map(String::as_str).unwrap_or("list");
     permission(ctx, &format!("worldedit.schematic.{sub}"))?;
@@ -1669,12 +1813,28 @@ fn schem(ctx: &mut Ctx, a: &Args) -> Result<(), String> {
  let name=a.get(1).ok_or("//schem load <name>")?.clone();let path=path_for(ctx,&name)?;let uuid=ctx.player_uuid().ok_or("Player required")?;
  if busy(uuid){return Err("An edit or schematic load is already running".into());}
  let result=Arc::new(Mutex::new(None));let output=result.clone();
- ctx.host.spawn_task(Box::new(move||{*output.lock().unwrap_or_else(|e|e.into_inner())=Some(load_schematic_file(&path));}),Box::new(|_|{}));
+ ctx.host.spawn_task(Box::new(move||{*output.lock().unwrap_or_else(|e|e.into_inner())=Some(load_schematic_file(&path).map(SchematicOutcome::Loaded));}),Box::new(|_|{}));
  SCHEMATIC_TASKS.lock().unwrap().push(SchematicTask{uuid,name,result,started:Instant::now()});ctx.reply("Schematic loading.");
  },
- "save"=>{let first=a.get(1).ok_or("//schem save [sponge.2|sponge.3] <name> [-f]")?;let format_first=matches!(first.as_str(),"sponge.2"|"sponge.3"|"sponge"|"schem");let name=if format_first{a.get(2).ok_or("Schematic filename required")?}else{first};let c=sessions().get(&ctx.player_uuid().ok_or("Player required")?).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;let format=if format_first{first.as_str()}else{a.get(2).filter(|s|!s.starts_with('-')).map(String::as_str).unwrap_or("sponge.3")};let version=match format{"sponge.2"=>2,"sponge.3"|"sponge"|"schem"=>3,_=>return Err("Unknown writable schematic format".into())};let p=path_for(ctx,name)?;if p.exists()&&!a.0.iter().any(|s|s=="-f"){return Err("File exists; add -f to overwrite".into());}let bytes=schematic::save(&c,version)?;let tmp=p.with_extension("schem.tmp");std::fs::write(&tmp,bytes).map_err(err)?;std::fs::rename(tmp,p).map_err(err)?;ctx.reply(format!("Schematic saved: {name}."));},
+ "save"=>{
+ let first=a.get(1).ok_or("//schem save [sponge.2|sponge.3] <name> [-f]")?;
+ let format_first=matches!(first.as_str(),"sponge.2"|"sponge.3"|"sponge"|"schem");let name=if format_first{a.get(2).ok_or("Schematic filename required")?}else{first};
+ let uuid=ctx.player_uuid().ok_or("Player required")?;if busy(uuid){return Err("An edit or schematic task is already running".into());}
+ let c=sessions().get(&uuid).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;
+ let format=if format_first{first.as_str()}else{a.get(2).filter(|s|!s.starts_with('-')).map(String::as_str).unwrap_or("sponge.3")};let version=match format{"sponge.2"=>2,"sponge.3"|"sponge"|"schem"=>3,_=>return Err("Unknown writable schematic format".into())};
+ let path=path_for(ctx,name)?;let overwrite=a.0.iter().any(|s|s=="-f");if path.exists()&&!overwrite{return Err("File exists; add -f to overwrite".into());}
+ let result=Arc::new(Mutex::new(None));let output=result.clone();ctx.host.spawn_task(Box::new(move||{*output.lock().unwrap_or_else(|e|e.into_inner())=Some(save_schematic_file(&path,&c,version,overwrite,uuid).map(|_|SchematicOutcome::Saved));}),Box::new(|_|{}));
+ SCHEMATIC_TASKS.lock().unwrap().push(SchematicTask{uuid,name:name.clone(),result,started:Instant::now()});ctx.reply("Schematic saving.");
+ },
  "delete"=>{let p=path_for(ctx,a.get(1).ok_or("//schem delete <name>")?)?;std::fs::remove_file(p).map_err(err)?;ctx.reply("Schematic deleted.");},
- "share"=>return Err("Schematic sharing requires an upload-service integration; use the saved .schem file".into()),_=>return Err("//schem load|save|list|delete|formats|share".into()),}
+ "share"=>{
+ let uuid=ctx.player_uuid().ok_or("Player required")?;if busy(uuid){return Err("An edit or schematic task is already running".into());}
+ let endpoint=sharing_endpoint(ctx).ok_or("Schematic sharing requires sharing.endpoint until the service address support is enabled")?;
+ let c=sessions().get(&uuid).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;let author=ctx.try_player().unwrap().name.clone();
+ let name=a.get(1).cloned().unwrap_or_else(||format!("{author}-clipboard"));let result=Arc::new(Mutex::new(None));let output=result.clone();let task_name=name.clone();
+ ctx.host.spawn_task(Box::new(move||{let value=schematic::save(&c,2).and_then(|bytes|crate::sharing::share(&endpoint,&bytes,&task_name,&author)).map(SchematicOutcome::Shared);*output.lock().unwrap_or_else(|e|e.into_inner())=Some(value);}),Box::new(|_|{}));
+ SCHEMATIC_TASKS.lock().unwrap().push(SchematicTask{uuid,name,result,started:Instant::now()});ctx.reply("Schematic sharing.");
+ },_=>return Err("//schem load|save|list|delete|formats|share".into()),}
     Ok(())
 }
 fn command(ctx: &mut Ctx, name: &str, a: &Args) -> Result<(), String> {
@@ -1731,15 +1891,27 @@ fn command(ctx: &mut Ctx, name: &str, a: &Args) -> Result<(), String> {
  "generate"|"gen"=>{let pat=pattern_arg(a,0)?;let expr=Expr::parse(&a.rest(1))?;queue(ctx,selected(ctx)?,Operation::Generate(pat,expr),0)?;},
  "sphere"|"hsphere"|"cyl"|"hcyl"=>{let pat=pattern_arg(a,0)?;let r=positive(a,1,1)?;let reg=radius_region(ctx,r,if name.ends_with("cyl"){Some(number(a,2,1)?)}else{None})?;let op=if name.starts_with('h'){Operation::Shell(pat)}else{Operation::Set(pat)};queue(ctx,reg,op,0)?;},
  "pyramid"|"hpyramid"=>{let r=positive(a,1,1)?;let p=point(ctx.try_player().ok_or("Player required")?);queue(ctx,Region::cuboid([p[0]-r,p[1],p[2]-r],[p[0]+r,p[1]+r,p[2]+r]),Operation::Pyramid(pattern_arg(a,0)?,name=="hpyramid"),0)?;},
- "copy"|"cut"=>{let origin=point(ctx.try_player().ok_or("Player required")?);queue(ctx,selected(ctx)?,Operation::Copy{cut:name=="cut",origin},0)?;},
- "paste"=>{let p=point(ctx.try_player().ok_or("Player required")?);let c=sessions().get(&ctx.player_uuid().unwrap()).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;if a.0.iter().any(|s|s=="-e")&&!c.entities.is_empty(){return Err("Entity clipboard pasting is not implemented; refused before changing blocks".into());}let lo=std::array::from_fn(|i|p[i]+c.offset[i]);let hi=std::array::from_fn(|i|lo[i]+c.size[i] as i32-1);queue(ctx,Region::cuboid(lo,hi),Operation::Paste{clip:c,origin:p,air:!a.0.iter().any(|s|s=="-a")},0)?;},
+ "copy"|"cut"=>{
+ let player=ctx.try_player().ok_or("Player required")?.clone();let origin=point(&player);let region=selected(ctx)?;let entities=a.0.iter().any(|s|s=="-e");
+ let source=if entities{ctx.host.level_entities(&player.dimension).into_iter().filter(|(_,kind,pos)|kind!="minecraft:player"&&region.contains(pos.map(|v|v.floor() as i32))).collect()}else{VecDeque::new()};
+ if source.len()>schematic::MAX_ENTITIES{return Err("Too many entities in selection".into());}
+ queue(ctx,region,Operation::Copy{cut:name=="cut",origin},0)?;
+ if entities {JOBS.lock().unwrap().iter_mut().find(|j|j.uuid==player.uuid).unwrap().entity_work=Some(EntityWork::Copy{source,cut:name=="cut"});}
+ },
+ "paste"=>{
+ let player=ctx.try_player().ok_or("Player required")?.clone();let p=point(&player);let c=sessions().get(&player.uuid).and_then(|s|s.clipboard.clone()).ok_or("Clipboard is empty")?;
+ let lo=std::array::from_fn(|i|p[i]+c.offset[i]);let hi=std::array::from_fn(|i|lo[i]+c.size[i] as i32-1);
+ queue(ctx,Region::cuboid(lo,hi),Operation::Paste{clip:c.clone(),origin:p,air:!a.0.iter().any(|s|s=="-a")},0)?;
+ if a.0.iter().any(|s|s=="-e"){JOBS.lock().unwrap().iter_mut().find(|j|j.uuid==player.uuid).unwrap().entity_work=Some(EntityWork::Paste{clip:c,origin:p,at:0});}
+ },
  "rotate"|"flip"=>{let u=ctx.player_uuid().ok_or("Player required")?;if busy(u){return Err("Wait for the current edit".into());}let axis=if name=="flip"{let d=direction(ctx,a.get(0).map(String::as_str))?;d.iter().position(|n|*n!=0).unwrap()}else{0};let mut ss=sessions();let c=ss.entry(u).or_default().clipboard.as_mut().ok_or("Clipboard is empty")?;if name=="rotate"{let n=number(a,0,90)?;if n%90!=0{return Err("Rotation currently requires multiples of 90 degrees".into());}Arc::make_mut(c).rotate_y(n/90)?;}else{Arc::make_mut(c).flip(axis)?;}ctx.reply("Clipboard transformed.");},
  "undo"|"redo"=>{
  let u=ctx.player_uuid().ok_or("Player required")?;if busy(u){return Err("Wait for the current edit".into());}
  let h={let mut ss=sessions();let s=ss.entry(u).or_default();if name=="undo"{s.undo.back()}else{s.redo.back()}.cloned().ok_or("History is empty")?};
  if ctx.try_player().unwrap().dimension!=h.dimension{return Err("Return to the edit's dimension first".into());}
  let min=std::array::from_fn(|i|h.changes.iter().map(|c|c.pos[i]).min().unwrap_or(0));let max=std::array::from_fn(|i|h.changes.iter().map(|c|c.pos[i]).max().unwrap_or(0));
- queue(ctx,Region::cuboid(min,max),Operation::History{changes:h.changes,reverse:true},if name=="undo"{1}else{2})?;
+ queue(ctx,Region::cuboid(min,max),Operation::History{changes:h.changes,entities:h.entities.clone(),reverse:true},if name=="undo"{1}else{2})?;
+ if !h.entities.is_empty(){JOBS.lock().unwrap().iter_mut().find(|j|j.uuid==u).unwrap().entity_work=Some(EntityWork::History{changes:h.entities,at:0});}
  let mut ss=sessions();let s=ss.entry(u).or_default();if name=="undo"{s.undo.pop_back();}else{s.redo.pop_back();}
  },
  "clearclipboard"|"clearhistory"=>{let u=ctx.player_uuid().ok_or("Player required")?;let mut ss=sessions();let s=ss.entry(u).or_default();if name=="clearclipboard"{s.clipboard=None;}else{s.undo.clear();s.redo.clear();}ctx.reply("Cleared.");},
@@ -1748,7 +1920,7 @@ fn command(ctx: &mut Ctx, name: &str, a: &Args) -> Result<(), String> {
  "limit"=>{let n=number(a,0,-1)?;if n < -1{return Err("Limit must be -1 or nonnegative".into());}let mut ss=sessions();let s=ss.entry(ctx.player_uuid().ok_or("Player required")?).or_default();s.limit=if n<0{schematic::MAX_BLOCKS}else{n as usize};s.limit_set=true;ctx.reply(format!("Block change limit: {n}."));},
  "fast"=>{let mut ss=sessions();let s=ss.entry(ctx.player_uuid().ok_or("Player required")?).or_default();s.fast=a.get(0).map(|s|s=="on").unwrap_or(!s.fast);ctx.reply(format!("Fast mode: {}.",s.fast));},
  "perf"=>ctx.reply("Edits use at most 256 scanned blocks per batch and a 3ms scan budget; neighbour updates follow //fast. Lighting and chunk sync remain engine-owned."),
- "cancel"=>{let u=ctx.player_uuid().ok_or("Player required")?;let job={let mut q=JOBS.lock().unwrap();q.iter().position(|j|j.uuid==u).and_then(|i|q.remove(i))};if let Some(j)=job{finish(ctx,j,Some("Cancelled".into()));}else{ctx.reply("No active edit.");}},
+ "cancel"=>{let u=ctx.player_uuid().ok_or("Player required")?;let job={let mut q=JOBS.lock().unwrap();q.iter().position(|j|j.uuid==u).and_then(|i|q.remove(i))};if let Some(j)=job{finish(ctx,j,Some("Cancelled".into()));}else if !entity_ops::butcher_cancel(ctx,u){ctx.reply("No active edit.");}},
  "drain"|"fixwater"|"fixlava"|"snow"|"thaw"|"green"|"replacenear"|"removeabove"|"removebelow"=>{let p=point(ctx.try_player().ok_or("Player required")?);let r=positive(a,0,10)?;let reg=radius_region(ctx,r,None)?;let op=match name{"drain"=>Operation::Drain,"fixwater"=>Operation::Fix("minecraft:water".into()),"fixlava"=>Operation::Fix("minecraft:lava".into()),"snow"=>Operation::Snow,"thaw"=>Operation::Thaw,"green"=>Operation::Green,"replacenear"=>Operation::Replace(Mask::parse(a.get(1).ok_or("Source mask required")?)?,pattern_arg(a,2)?),_=>Operation::Set(Pattern::Block("minecraft:air".into()))};let reg=if name=="removeabove"||name=="removebelow"{let h=positive(a,1,256)?;Region::cuboid([p[0]-r,if name=="removebelow"{p[1]-h}else{p[1]+1},p[2]-r],[p[0]+r,if name=="removeabove"{p[1]+h}else{p[1]-1},p[2]+r])}else{reg};queue(ctx,reg,op,0)?;},
  "brush"=>{
  let hollow=a.0.iter().any(|s|s=="-h");let filtered=Args(a.0.iter().filter(|s|s.as_str()!="-h").cloned().collect());let a=&filtered;let kind=a.get(0).map(String::as_str).unwrap_or("none");let kind=if kind=="cyl"{"cylinder"}else{kind};let u=ctx.player_uuid().ok_or("Player required")?;let item=held_item(ctx)?;
@@ -1764,7 +1936,7 @@ fn command(ctx: &mut Ctx, name: &str, a: &Args) -> Result<(), String> {
  else {let tool=match kind{"selwand"|"farwand"=>Tool::FarWand,"info"|"inspect"=>Tool::Info,"repl"=>Tool::Replacer(pattern_arg(a,1)?),"navwand"=>Tool::Navigation,"floodfill"|"flood-fill"=>Tool::FloodFill(pattern_arg(a,1)?,positive(a,2,5)?),"stacker"=>Tool::Stacker(positive(a,1,1)?,a.get(2).map(|s|Mask::parse(s)).transpose()?.unwrap_or(Mask::Any)),"lrbuild"=>Tool::LongRange(pattern_arg(a,1)?,pattern_arg(a,2)?),"deltree"=>Tool::Deltree,_=>return Err("Tools: selwand, farwand, info, inspect, repl, navwand, floodfill, stacker, lrbuild, deltree, none".into())};sessions().entry(u).or_default().tools.insert(item,tool);ctx.reply(format!("Tool bound: {kind}."));}
  },
  "searchitem"=>{let needle=a.rest(0).to_lowercase();let mut matches=Vec::new();for id in 0..65536{let Some(name)=ctx.host.registry_name("minecraft:item",id)else{break;};if name.contains(&needle){matches.push(format!("{name} ({id})"));if matches.len()==100{break;}}}ctx.reply(format!("Items: {}",matches.join(", ")));},
- "butcher"=>{let p=ctx.try_player().ok_or("Player required")?.clone();let radius=positive(a,0,100)?;let mut n=0;for(id,kind,at)in ctx.host.level_entities(&p.dimension){if kind=="minecraft:player"||["item","experience_orb","armor_stand","item_frame","painting","boat","minecart"].iter().any(|s|kind.contains(s)){continue;}if (0..3).map(|i|(at[i]-p.position[i]).powi(2)).sum::<f64>()<=f64::from(radius).powi(2)&&ctx.host.kill_mob(&p.dimension,id){n+=1;}}ctx.reply(format!("Killed {n} mobs."));},
+ "butcher"=>entity_ops::butcher(ctx,a)?, 
  "move"|"stack"=>{
     let p=ctx.try_player().ok_or("Player required")?.clone();let source=selected(ctx)?;let(lo,hi)=source.bounds();let n=positive(a,0,1)?;let d=direction(ctx,a.get(1).map(String::as_str))?;
     let delta=std::array::from_fn(|i|d[i]*if name=="move"{n}else{hi[i]-lo[i]+1});let repeats=if name=="move"{1}else{n};

@@ -4,8 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
+# Enabled once the additive pristine_chunk Host fragment is registered.
+pristine-generation = []
+sharing-service = ["dep:horizon-addresses"]
 default = ["plugin"]
-plugin = ["dep:hplug", "dep:hplug-plugin-claims", "dep:horizon-world"]
+plugin = ["dep:hplug", "dep:hplug-plugin-claims", "dep:horizon-world", "dep:uuid"]
 
 [dependencies]
 hplug = { path = "../../sdk", optional = true }
@@ -15,3 +18,8 @@ serde_yaml = "0.9"
 flate2 = "1"
 hplug-plugin-claims = { path = "../claims", optional = true }
 horizon-world = { path = "../../../crates/horizon-world", optional = true }
+
+ureq = { version = "2.12.1", default-features = false, features = ["tls"] }
+base64 = "0.22"
+horizon-addresses = { path = "../../../crates/horizon-addresses", optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }

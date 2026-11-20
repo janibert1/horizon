@@ -3,6 +3,8 @@ use crate::geometry::Pos;
 pub enum Mask {
     Any,
     None,
+    Hand,
+    Clipboard,
     Existing,
     Solid,
     Surface,
@@ -16,6 +18,15 @@ pub enum Mask {
     Offset(Pos, Box<Mask>),
 }
 pub trait View {
+    fn hand(&self) -> Option<String> {
+        None
+    }
+    fn clipboard_block(&self, _p: Pos) -> Option<String> {
+        None
+    }
+    fn tag_block(&self, _tag: &str, _random: f64) -> Option<String> {
+        None
+    }
     fn block(&self, p: Pos) -> Option<String>;
     fn in_tag(&self, _state: &str, _tag: &str) -> bool {
         false
@@ -140,12 +151,21 @@ impl Mask {
             "*" | "#true" | "#all" => Self::Any,
             "#false" | "#none" => Self::None,
             "#air" => Self::Not(Box::new(Self::Existing)),
+            "#hand" => Self::Hand,
+            "#clipboard" | "#copy" => Self::Clipboard,
             "#existing" | "#ex" => Self::Existing,
             "#solid" => Self::Solid,
             "#surface" => Self::Surface,
             _ => {
                 if let Some(args) = s.strip_prefix("#angle[").and_then(|s| s.strip_suffix(']')) {
-                    let a: Vec<_> = args.split(',').collect();
+                    let a: Vec<_> = if args.contains("][") {
+                        args.split("][").collect()
+                    } else {
+                        args.split(',').collect()
+                    };
+                    if a.len() > 2 {
+                        return Err("Angle expects minimum and maximum".into());
+                    }
                     let lo: f64 = a[0].parse().map_err(|_| "Angle minimum")?;
                     let hi: f64 = a
                         .get(1)
@@ -173,6 +193,10 @@ impl Mask {
         match self {
             Self::Any => true,
             Self::None => false,
+            Self::Hand => v.hand().is_some_and(|want| block_matches(&want, &b())),
+            Self::Clipboard => v
+                .clipboard_block(p)
+                .is_some_and(|want| block_matches(&want, &b())),
             Self::Existing => !is_air(&b()),
             Self::Solid => v.solid(&b()),
             Self::Block(want) => block_matches(want, &b()),
@@ -241,6 +265,8 @@ pub fn block_matches(want: &str, actual: &str) -> bool {
 #[derive(Clone, Debug)]
 pub enum Pattern {
     Block(String),
+    Existing,
+    Tag(String),
     Hand,
     Clipboard,
     Weighted(Vec<(f64, Pattern)>),
@@ -276,10 +302,67 @@ impl Pattern {
             return Ok(Self::Weighted(vec![(w, Self::parse(p)?)]));
         }
         Ok(match s {
+            "#existing" => Self::Existing,
             "#hand" => Self::Hand,
             "#clipboard" | "#copy" => Self::Clipboard,
+            _ if s.starts_with('#') => Self::Tag(s.trim_start_matches('#').to_owned()),
             _ => Self::Block(state(s)?),
         })
+    }
+    pub fn tags(&self, out: &mut std::collections::BTreeSet<String>) {
+        match self {
+            Self::Tag(tag) => {
+                out.insert(if tag.contains(':') {
+                    tag.clone()
+                } else {
+                    format!("minecraft:{tag}")
+                });
+            }
+            Self::Weighted(list) => {
+                for (_, p) in list {
+                    p.tags(out);
+                }
+            }
+            _ => {}
+        }
+    }
+    pub fn resolve(
+        &self,
+        view: &impl View,
+        p: Pos,
+        r: f64,
+        hand: &str,
+        clip: impl Fn() -> Option<String> + Copy,
+    ) -> Option<String> {
+        match self {
+            Self::Existing => view.block(p),
+            Self::Tag(tag) => view.tag_block(
+                &if tag.contains(':') {
+                    tag.clone()
+                } else {
+                    format!("minecraft:{tag}")
+                },
+                r,
+            ),
+            Self::Weighted(list) => {
+                let total = list.iter().map(|(w, _)| w).sum::<f64>();
+                let mut n = r * total;
+                for (weight, pattern) in list {
+                    if n < *weight {
+                        return pattern.resolve(
+                            view,
+                            p,
+                            (n / weight).clamp(0.0, 1.0 - f64::EPSILON),
+                            hand,
+                            clip,
+                        );
+                    }
+                    n -= weight;
+                }
+                list.last()?.1.resolve(view, p, r, hand, clip)
+            }
+            _ => self.choose(r, hand, clip),
+        }
     }
     pub fn choose(
         &self,
@@ -289,6 +372,7 @@ impl Pattern {
     ) -> Option<String> {
         match self {
             Self::Block(s) => Some(s.clone()),
+            Self::Tag(_) | Self::Existing => None,
             Self::Hand => Some(hand.into()),
             Self::Clipboard => clip(),
             Self::Weighted(v) => {
