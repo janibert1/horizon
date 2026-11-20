@@ -244,6 +244,15 @@ fn pump(
                     st.chat.push(t);
                 }
             }
+            cb::DISGUISED_CHAT => {
+                if let Ok(play::Clientbound::DisguisedChat(p)) =
+                    play::Clientbound::decode(id, &body)
+                {
+                    let t = horizon_protocol::text::plain(&p.message, &Default::default());
+                    println!("CHAT: {t}");
+                    st.chat.push(t);
+                }
+            }
             cb::SYSTEM_CHAT => {
                 if let Ok(play::Clientbound::SystemChat(p)) = play::Clientbound::decode(id, &body)
                     && !p.overlay
