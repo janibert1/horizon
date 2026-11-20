@@ -1,0 +1,8 @@
+[package]
+name = "hplug-plugin-vivecraft"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+hplug = { path = "../../sdk" }
+yaml-rust2 = { version = "0.13", default-features = false }

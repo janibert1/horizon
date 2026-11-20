@@ -10,7 +10,7 @@ mod mm;
 
 use crate::api::{ApiErr, Http};
 use crate::state::*;
-use hplug::json::{self, Value, json};
+use hplug::json::{Value, json};
 use hplug::{Args, CmdResult, Ctx, Message, Plugin};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -567,7 +567,9 @@ fn menu_click(ctx: &mut Ctx, window: i32, slot: i32) {
             leave_queue(ctx, Aud::Player(viewer));
             refresh_lobby_menus(ctx);
         }
-        (MenuKind::Lobby, Action::Delete) => op_delete(ctx, &Aud::Player(viewer), false),
+        (MenuKind::Lobby, Action::Delete) => {
+            op_delete(ctx, &Aud::Player(viewer), false);
+        }
         (MenuKind::Lobby, Action::Game) => open_menu_later(ctx, viewer, MenuKind::Game { creating: None }),
         (MenuKind::Lobby, Action::Access) => open_menu_later(ctx, viewer, MenuKind::Access { creating: false }),
         (MenuKind::Access { creating }, Action::PickAccess(a)) => {
@@ -1356,6 +1358,5 @@ mod tests {
         assert_eq!(l.len(), 27);
         assert_eq!(l[11].1, Action::PickAccess(Access::Open));
         assert_eq!(l[15].1, Action::PickAccess(Access::InviteOnly));
-        let _ = json::json!(null);
     }
 }
