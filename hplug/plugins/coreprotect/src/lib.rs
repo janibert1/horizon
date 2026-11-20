@@ -4,6 +4,7 @@ pub mod data;
 pub mod import;
 mod javaser;
 pub mod legacy;
+pub mod messages;
 pub mod params;
 #[cfg(feature = "plugin")]
 mod plugin;

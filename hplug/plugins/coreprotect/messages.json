@@ -1,5 +1,5 @@
 {
-  "help": "CoreProtect - /co lookup|inspect|rollback|restore|purge|near|undo|status|reload|consumer|help; params u: t: r: a: i: e: world: c:; /co l <page>",
+  "help": "CoreProtect - /co lookup|inspect|rollback|restore|purge|near|undo|apply|cancel|status|reload|consumer|help; params u: t: r: a: i: e: world: c:; /co l <page>",
   "no_permission": "CoreProtect - You do not have permission to do that.",
   "inspect_on": "CoreProtect - Inspector now enabled.",
   "inspect_off": "CoreProtect - Inspector now disabled.",
@@ -13,5 +13,8 @@
   "operation_done": "CoreProtect - Operation completed: {applied} applied, {skipped} skipped.",
   "purged": "CoreProtect - Purged {count} records.",
   "error": "CoreProtect - {error}",
-  "snapshot_cost": "CoreProtect - snapshot={kind} samples={samples} mean_us={mean_us} max_us={max_us}"
+  "snapshot_cost": "CoreProtect - snapshot={kind} samples={samples} mean_us={mean_us} max_us={max_us}",
+  "preview": "Preview: {count} reversible changes (no world changes)",
+  "preview_cancelled": "CoreProtect - Preview cancelled.",
+  "preview_busy": "CoreProtect - Preview reset queue is busy; retry after existing previews are cleared."
 }
