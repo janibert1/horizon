@@ -1,7 +1,7 @@
 # Combat tag, command lock and its expiry (config: 6 s tag). One headless client: the tag comes from the admin command
 # `battlelock tag`, because PvP needs two players; the damage path itself is not covered here (see docs/lanes/battlelock.md).
 cmd list
-expect There are
+expect commands.list.players
 cmd battlelock tag Tester
 expect You are now in combat! Do not log out or you will be punished!
 cmd list
@@ -13,4 +13,4 @@ expect-none You cannot use commands
 wait 7
 cmd list
 expect You are no longer in combat. You may now log out safely.
-expect There are
+expect commands.list.players

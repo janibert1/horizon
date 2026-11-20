@@ -5,7 +5,7 @@ wait 1
 cmd damage @e[type=minecraft:villager,tag=vl_a,limit=1] 100 minecraft:player_attack by Tester
 wait 2
 cmd execute if entity @e[type=minecraft:villager,tag=vl_a]
-expect Test failed
+expect commands.execute.conditional.fail
 cmd vill
 expect Usage: /vill <player> <time>
 cmd vill Tester 5x
@@ -16,7 +16,7 @@ cmd vill Tester 1h
 expect Restoring 1 villager(s)...
 expect Restored 1 villager(s) killed by Tester in the last 1h.
 cmd execute if entity @e[type=minecraft:villager,tag=vl_a,nbt={Offers:{Recipes:[{maxUses:7,uses:2}]},Xp:15}]
-expect Test passed
+expect commands.execute.conditional.pass
 cmd vill Tester 1h
 expect No unrestored villager kills found for Tester in the last 1h.
 # negative control: a villager killed with /kill has no player killer -> no record

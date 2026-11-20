@@ -2,12 +2,12 @@
 expect Your combat log NPC has been removed. You are still in combat for
 expect-none lost your items
 cmd execute if items entity @s container.* minecraft:diamond
-expect Test passed
+expect commands.execute.conditional.pass
 cmd execute if entity @e[type=minecraft:villager,tag=battlelock_npc]
-expect Test failed
+expect commands.execute.conditional.fail
 wait 7
-cmd battlelock killafter 20
-expect combat log NPCs are killed after 20 ticks
+cmd battlelock killafter 2
+expect combat log NPCs are killed after 2 ticks
 cmd battlelock tag Tester
 expect You are now in combat!
 wait 1

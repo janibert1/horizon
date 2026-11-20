@@ -2,6 +2,6 @@
 expect Your combat log NPC was killed while you were offline. You have lost your items.
 wait 2
 cmd clear @s minecraft:diamond
-expect No items were found on player Tester
+expect commands.clear.failed.single
 cmd battlelock killafter 0
 expect never

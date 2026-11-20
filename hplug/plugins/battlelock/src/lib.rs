@@ -204,20 +204,19 @@ fn sweep_old(ctx: &mut Ctx) {
     }
 }
 
-fn create_npc(ctx: &mut Ctx, uuid: u128) {
+fn create_npc(ctx: &mut Ctx, uuid: u128) -> bool {
     // Paper `createCombatLogNPC`: nothing when one already stands.
     if st(|s| s.npcs.contains_key(&uuid)) {
-        return;
+        return true;
     }
     let Some(snap) = st(|s| s.snaps.get(&uuid).cloned()) else {
         ctx.log(format!("{uuid:032x} logged out in combat but no snapshot was taken; no NPC"));
-        return;
+        return true;
     };
     let session = st(|s| s.session);
     let nbt = npc_nbt(&snap.name, snap.health, uuid, session);
     let Some(e) = ctx.host.summon(&snap.dim, "minecraft:villager", snap.pos, nbt) else {
-        ctx.log(format!("could not summon the combat log NPC of {}", snap.name));
-        return;
+        return false;
     };
     let ticks = (cfg_int(ctx, "combat-log-despawn-time", 30).max(0) as u64) * 20;
     let despawn = ctx.run_later(ticks, move |c| remove_npc(c, uuid, false, None));
@@ -239,6 +238,7 @@ fn create_npc(ctx: &mut Ctx, uuid: u128) {
             c.console(format!("kill @e[type=minecraft:villager,tag=battlelock_p{uuid:032x},tag=battlelock_s{session}]"));
         });
     }
+    true
 }
 
 /// `removeCombatLogNPC(playerId, died, killerName)`.
@@ -427,11 +427,18 @@ pub fn plugin() -> Plugin {
                 st(|s| s.snaps.remove(&uuid));
                 return;
             }
-            // summon a tick later: the quit hook runs inside the disconnect
-            ctx.run_later(1, move |c| {
-                create_npc(c, uuid);
+            // the NPC must stand before the player can log in again: summon now, a tick later only if the engine
+            // refuses inside the disconnect
+            if create_npc(ctx, uuid) {
                 st(|s| s.snaps.remove(&uuid));
-            });
+            } else {
+                ctx.run_later(1, move |c| {
+                    if !create_npc(c, uuid) {
+                        c.log(format!("could not summon the combat log NPC of {uuid:032x}"));
+                    }
+                    st(|s| s.snaps.remove(&uuid));
+                });
+            }
         })
         .on_join(|ctx| {
             if !st(|s| std::mem::replace(&mut s.started, true)) {
