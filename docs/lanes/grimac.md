@@ -91,5 +91,49 @@ Status: **have** (native, same intent), **new** (added by this lane, log only), 
   `[anticheat] bedrock_prefix` / `bedrock_exempt`.
 * Deploy note: set `[anticheat] alerts = false` when grimcompat is installed, or ops get both the native and the Grim line.
 
-## What is proven / not
-See the end of this file (updated after the tests ran).
+## Tests and what they prove (20/11/2026)
+* `cargo test -p horizon-anticheat`: 30 tests (rules of reach/hitbox, the click/place window, the mouse-step rule
+  incl. float error at every sensitivity, config parsing, bedrock exemption).
+* `cargo test -p hplug-plugin-grimcompat`: 11 tests (rule firing `50:20` -> x50, x70, x90 as in the prod log, prod
+  punishment table, store overrides, bedrock exemption, history sessions, dates).
+* `HP_ONLY=grimcompat hp test grimcompat`: **[PASS]** (4 scripts, run twice). A real horizon-server with the plugin and
+  the native anticheat: `/grim version|alerts|verbose|profile|history|sendalert|spectate|stopspectating|history ... session`; a client
+  sending a pitch of 120 is flagged by `badpackets`, the plugin turns it into `Grim » Tester failed BadPacketsPitch (x1..x3)`
+  in chat (with alerts on) and the console, writes `logs/grimcompat.log`, the third flag's `kick` rule is **suppressed and
+  logged** (the player stays); a legal rotation is no flag (negative control); 40 block uses at once are flagged by `place`
+  (PlaceRate); a Bedrock-named client (`.Alex`) sending the same bad pitch is forgiven by the engine (`(exempt)` in
+  `logs/anticheat.log`, history shows 0 violations) while a Java-named one (`Steve`) is counted (1 violation).
+* False-positive / control run with horizon-bots (`hplug/plugins/grimcompat/fp/run_fp.py`, monitor mode, fresh server):
+
+| scenario | result |
+|---|---|
+| 4 legit Java bots, mixed walk/explore/idle, 30 s | **no flag of reach, hitbox, aim, autoclicker, place, badpackets, timer, ground, combat**; `prediction` 1718 (by design: bots send no keys, see docs/anticheat.md) |
+| 3 Bedrock-named bots (`.Be`), same moves | same; no exempt lines needed |
+| timer 1.5x | `timer` 32 flags (control) |
+| attacks without swing | `combat` 27 flags, attacks dropped (control) |
+| attacks with swing from 5 blocks above (creative reach 5) | `hitbox` 44 flags (control: the bot never looks at its target); no `reach` flag (5 blocks is inside creative reach + 0.5) |
+| 80 block uses a second | `place` 5 flags (control). 100 packets a tick instead is kicked by Horizon's packet-rate limit first |
+| 100 rotations a tick (valid ones) | no `aim`/`badpackets` flag |
+
+## What is NOT proven
+* **Real clients.** Nothing was run with a real Java or Bedrock client. Bots are perfect 20 Hz machines. Real-client
+  validation is still required before any of the new checks gets a threshold above 0: especially `aim` (controllers,
+  touch, Bedrock, smooth camera and spyglass sensitivity changes will trip it), `autoclicker` (22 attacks in 20 ticks is a
+  guess), `reach`/`hitbox` margins (lag), and `place`.
+* `reach` has only unit tests: the bots run in creative (reach 5). A survival run with `--attack` is open.
+* `aim` has no end-to-end control (unit tests with float rounding at 4 sensitivities and a smooth aim bot only).
+* False positives of `prediction`, `timer`, `ground` with real players are the earlier work's open question
+  (docs/anticheat.md), unchanged here. Elevators, water, ice, ladders, elytra, vehicles and knockback are covered
+  by `tools/anticheat_e2e.py --check prediction` with a real Horizon client (needs the horizon-client build, not
+  run here: netcup builds are capped); nothing in this lane changed `prediction`.
+* The alert path is `hook -> queue -> tick delivery`: the hook runs while the hub is out of the game, so tells and
+  `online()` would be lost there (found by the test). An engine fix (call the hook with the hub restored, as the join
+  hooks do) would let alerts go out in the same tick; today they arrive one tick later.
+* `grim.exempt`, `grim.alerts.enable-on-join` read `permissions.json` once at login (and `/grim reload`).
+* GrimAC's discord webhook, proxy alerts, `/grim brands` output and `/grim debug|perf|log` are not ported.
+* The tempban worker on fedora: inert today, and Horizon has no RCON for it (see above).
+
+## Deploying (suggestion, not done)
+`server.toml`: `[anticheat] alerts = false`, `bedrock_prefix = "."`, `bedrock_exempt = ["timer","combat","hitbox","autoclicker","aim","place"]`;
+plugin config `config/hplug/grimcompat.json` empty (prod defaults) and `execute-punishments` left false. Staff get
+`grim.alerts` through `perms` (ops have all). Watch `logs/grimcompat.log` and `logs/anticheat.log` for a week before any threshold is set.
