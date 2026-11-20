@@ -165,7 +165,7 @@ impl Store {
         for row in rows.iter_mut().filter(|r| r.source == 1) {
             let flag:Option<i64>=self.conn.query_row(&format!("SELECT rolled_back FROM {}horizon_history_flags WHERE table_name=?1 AND row_id=?2",self.prefix()),params![row.table,row.rowid],|r|r.get(0)).optional().map_err(err)?;
             if let Some(flag) = flag {
-                row.rolled_back = (row.rolled_back & !1) | flag;
+                row.rolled_back = flag;
             }
         }
         rows.sort_by(|a, b| {
@@ -209,25 +209,56 @@ impl Store {
         }
         let mut seen = HashSet::new();
         let mut result = Vec::new();
-        for row in rows {
+        for mut row in rows {
             if !matches!(row.table.as_str(), "block" | "container" | "item" | "sign") {
                 continue;
             }
             if row.table == "block" && row.action == 2 {
                 continue;
             }
-            if (row.rolled_back & 1 != 0) != restore {
+            let inventory = row.table == "item"
+                || (row.table == "container"
+                    && f.actions
+                        .iter()
+                        .any(|a| a.table == "container" && a.permission == "inventory"));
+            let rollback_bit = if inventory { 2 } else { 1 };
+            if (row.rolled_back & rollback_bit != 0) != restore {
                 continue;
             }
-            let id = row
-                .change_id
-                .map(|id| format!("{}:{id}", row.source))
-                .unwrap_or_else(|| format!("{}:{}:{}", row.source, row.table, row.rowid));
+            if inventory && row.table == "container" && !row.opaque_metadata {
+                let template = match row.change.as_ref() {
+                    Some(Change::Container { before, after, .. }) => {
+                        let stack = if row.action == 1 { after } else { before };
+                        stack.clone()
+                    }
+                    Some(Change::ContainerDelta { stack, .. }) => stack.clone(),
+                    _ => None,
+                }
+                .unwrap_or_else(|| {
+                    format!(
+                        "{{id:{},count:1}}",
+                        serde_json::to_string(&row.material).expect("material")
+                    )
+                });
+                row.change = Some(Change::Item {
+                    added: row.action == 0,
+                    stack: template,
+                    amount: row.detail.parse().map_err(err)?,
+                });
+            }
+            let id = if inventory {
+                format!("{}:{}:{}", row.source, row.table, row.rowid)
+            } else {
+                row.change_id
+                    .map(|id| format!("{}:{id}", row.source))
+                    .unwrap_or_else(|| format!("{}:{}:{}", row.source, row.table, row.rowid))
+            };
             if seen.insert(id) {
                 result.push(Step {
                     record: row,
                     reverse: !restore,
                     mark_rolled: None,
+                    rollback_bit,
                 });
             }
         }
@@ -259,8 +290,13 @@ impl Store {
         let r = &applied.step.record;
         // A history source is immutable. Its rollback state is an overlay in the writable DB.
         if r.source == 0 {
-            let value = i64::from(applied.step.mark_rolled.unwrap_or(applied.step.reverse));
-            if let Some(id) = r.change_id {
+            let mask = if applied.step.rollback_bit == 2 { 2 } else { 1 };
+            let value = if applied.step.mark_rolled.unwrap_or(applied.step.reverse) {
+                mask
+            } else {
+                0
+            };
+            if let Some(id) = r.change_id.filter(|_| mask == 1) {
                 let mut q = tx
                     .prepare(&format!(
                         "SELECT table_name,row_id FROM {p}horizon_link WHERE change_id=?1"
@@ -273,13 +309,13 @@ impl Store {
                     .map_err(err)?;
                 for (table, rowid) in links {
                     if matches!(table.as_str(), "block" | "container" | "item") {
-                        tx.execute(&format!("UPDATE {p}{table} SET rolled_back=(rolled_back & ~1)|?1 WHERE rowid=?2"),params![value,rowid]).map_err(err)?;
+                        tx.execute(&format!("UPDATE {p}{table} SET rolled_back=(rolled_back & ~{mask})|?1 WHERE rowid=?2"),params![value,rowid]).map_err(err)?;
                     }
                 }
             } else if matches!(r.table.as_str(), "block" | "container" | "item") {
                 tx.execute(
                     &format!(
-                        "UPDATE {p}{} SET rolled_back=(rolled_back & ~1)|?1 WHERE rowid=?2",
+                        "UPDATE {p}{} SET rolled_back=(rolled_back & ~{mask})|?1 WHERE rowid=?2",
                         r.table
                     ),
                     params![value, r.rowid],
@@ -288,7 +324,15 @@ impl Store {
             }
         }
         if r.source == 1 {
-            tx.execute(&format!("INSERT INTO {p}horizon_history_flags(table_name,row_id,rolled_back) VALUES(?1,?2,?3) ON CONFLICT(table_name,row_id) DO UPDATE SET rolled_back=excluded.rolled_back"),params![r.table,r.rowid,i64::from(applied.step.mark_rolled.unwrap_or(applied.step.reverse))]).map_err(err)?;
+            let mask = if applied.step.rollback_bit == 2 { 2 } else { 1 };
+            let previous:Option<i64>=tx.query_row(&format!("SELECT rolled_back FROM {p}horizon_history_flags WHERE table_name=?1 AND row_id=?2"),params![r.table,r.rowid],|r|r.get(0)).optional().map_err(err)?;
+            let value = (previous.unwrap_or(r.rolled_back) & !mask)
+                | if applied.step.mark_rolled.unwrap_or(applied.step.reverse) {
+                    mask
+                } else {
+                    0
+                };
+            tx.execute(&format!("INSERT INTO {p}horizon_history_flags(table_name,row_id,rolled_back) VALUES(?1,?2,?3) ON CONFLICT(table_name,row_id) DO UPDATE SET rolled_back=excluded.rolled_back"),params![r.table,r.rowid,value]).map_err(err)?;
         }
         tx.execute(&format!("UPDATE {p}horizon_steps SET applied=1,payload=?1 WHERE operation=?2 AND sequence=?3"),params![serde_json::to_string(applied).map_err(err)?,operation,sequence as i64]).map_err(err)?;
         tx.commit().map_err(err)?;
@@ -551,7 +595,10 @@ fn insert(c: &Connection, p: &str, m: &mut Maps, e: &Entry) -> Result<()> {
                 link("container")?;
             }
         }
-        Change::ContainerDelta { .. } | Change::ContainerInventory { .. } => {
+        Change::ContainerDelta { .. }
+        | Change::ContainerInventory { .. }
+        | Change::PlayerInventory { .. }
+        | Change::PlayerInventoryPair { .. } => {
             return Err("operation-only snapshot cannot be logged as a new event".into());
         }
         Change::Entity { kind, placed, .. } => {
@@ -741,12 +788,13 @@ fn query(
         }.replace("ENTITY_TABLE", &format!("{p}entity"))
         };
         let mut sql = format!(
-            "SELECT v.rowid,v.time,{}, {world},{coords},{action},{mat},{detail},{rolled},{data},{opaque},{extcols},{metadata} FROM {p}{table} v ",
+            "SELECT v.rowid,v.time,{}, {world},{coords},{action},{mat},{detail},{rolled},{data},{opaque},{extcols},{metadata},{} FROM {p}{table} v ",
             if username {
                 "v.user"
             } else {
                 "COALESCE(u.user,'#unknown')"
-            }
+            },
+            if username { "v.uuid" } else { "u.uuid" }
         );
         if !username {
             sql.push_str(&format!(
@@ -826,9 +874,17 @@ fn query(
                 if let Some(code) = a.code {
                     if table == "item" {
                         sql.push_str(if code == 1 {
-                            "v.action IN (1,3,5,10,12)"
+                            if a.permission == "inventory" {
+                                "v.action IN (0,3,4,10,12)"
+                            } else {
+                                "v.action IN (1,3,5,10,12)"
+                            }
                         } else {
-                            "v.action IN (0,2,4,6,7,8,9,11)"
+                            if a.permission == "inventory" {
+                                "v.action IN (1,2,5,6,7,8,9,11)"
+                            } else {
+                                "v.action IN (0,2,4,6,7,8,9,11)"
+                            }
                         });
                     } else {
                         sql.push_str("v.action=?");
@@ -882,6 +938,7 @@ fn query(
                 rowid: r.get(0).map_err(err)?,
                 time: r.get(1).map_err(err)?,
                 actor: r.get(2).map_err(err)?,
+                actor_uuid: r.get(16).map_err(err)?,
                 world: r.get(3).map_err(err)?,
                 pos: [
                     r.get(4).map_err(err)?,
@@ -916,6 +973,40 @@ fn query(
             if mode == QueryMode::Summary {
                 rows.push(record);
                 continue;
+            }
+            if record.change.is_none() && table == "item" {
+                let converted = if record.opaque_metadata {
+                    let bytes: Option<Vec<u8>> = r.get(15).map_err(err)?;
+                    bytes
+                        .as_deref()
+                        .ok_or_else(|| "metadata exceeds conversion bound".to_owned())
+                        .and_then(|b| crate::legacy::item(b, &record.material))
+                } else {
+                    Ok(format!(
+                        "{{id:{},count:1}}",
+                        serde_json::to_string(&record.material).expect("material")
+                    ))
+                };
+                match converted {
+                    Ok(stack) => {
+                        let amount: i64 = c
+                            .query_row(
+                                &format!("SELECT amount FROM {p}item WHERE rowid=?1"),
+                                [record.rowid],
+                                |r| r.get(0),
+                            )
+                            .map_err(err)?;
+                        record.change = Some(Change::Item {
+                            added: matches!(record.action, 0 | 3 | 4 | 10 | 12),
+                            stack,
+                            amount: u32::try_from(amount).map_err(err)?,
+                        });
+                        record.opaque_metadata = false;
+                    }
+                    Err(reason) => record
+                        .detail
+                        .push_str(&format!(" [metadata retained: {reason}]")),
+                }
             }
             if record.change.is_none() && table == "container" && !record.opaque_metadata {
                 let amount = record.detail.parse::<u32>().map_err(err)?;
@@ -1408,5 +1499,137 @@ mod purge_entity_tests {
                 .unwrap(),
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod player_inventory_tests {
+    use super::*;
+    #[test]
+    fn inventory_plans_keep_player_identity_and_invert_container_transfers() {
+        let mut db = Store::memory().unwrap();
+        let uuid = "f3d28cb0-7225-3454-b7c6-3b3ddacb0b8e";
+        db.write_batch(&[Entry {
+            time: 100,
+            actor: Actor {
+                name: "Tester".into(),
+                uuid: Some(uuid.into()),
+            },
+            world: "world".into(),
+            pos: [0, 70, 0],
+            change: Change::Container {
+                slot: 0,
+                before: Some("{id:\"minecraft:stone\",count:2}".into()),
+                after: Some("{id:\"minecraft:diamond\",count:3}".into()),
+            },
+        }])
+        .unwrap();
+        let f = crate::params::Filter::parse(
+            &["a:inventory", "t:1h", "r:#global"].map(str::to_owned),
+            200,
+            None,
+            None,
+            &Config::default(),
+            true,
+        )
+        .unwrap();
+        let steps = db.plan(&f, false).unwrap();
+        assert_eq!(
+            steps.len(),
+            2,
+            "both halves of a changed-item slot affect the player's inventory"
+        );
+        assert!(
+            steps
+                .iter()
+                .all(|s| s.record.actor_uuid.as_deref() == Some(uuid))
+        );
+        assert!(steps.iter().any(|s|matches!(&s.record.change,Some(Change::Item{added:true,amount:2,stack}) if crate::snbt::item(stack)=="minecraft:stone")));
+        assert!(steps.iter().any(|s|matches!(&s.record.change,Some(Change::Item{added:false,amount:3,stack}) if crate::snbt::item(stack)=="minecraft:diamond")));
+        let step = steps[0].clone();
+        assert_eq!(step.rollback_bit, 2);
+        let operation = db
+            .begin_operation("Tester", "rollback", std::slice::from_ref(&step))
+            .unwrap();
+        db.complete_step(
+            operation,
+            0,
+            &Applied {
+                step: step.clone(),
+                before: step.record.change.clone().unwrap(),
+                after: Change::PlayerInventory {
+                    uuid: uuid.into(),
+                    ender: false,
+                    before: vec![None; 41],
+                    after: vec![None; 41],
+                },
+            },
+        )
+        .unwrap();
+        let flag: i64 = db
+            .conn
+            .query_row(
+                "SELECT rolled_back FROM co_container WHERE rowid=?1",
+                [step.record.rowid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(flag, 2);
+        assert_eq!(
+            db.plan(&f, false).unwrap().len(),
+            1,
+            "inventory flags do not mark a sibling item identity"
+        );
+        let physical = crate::params::Filter::parse(
+            &["a:container", "t:1h", "r:#global"].map(str::to_owned),
+            200,
+            None,
+            None,
+            &Config::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            db.plan(&physical, false).unwrap().len(),
+            1,
+            "inventory rollback does not suppress a physical-container rollback"
+        );
+    }
+    #[test]
+    fn legacy_item_metadata_and_quantities_are_reversible_without_rewriting_history() {
+        let mut db = Store::memory().unwrap();
+        db.conn.execute_batch("INSERT INTO co_user VALUES(1,1,'Tester','f3d28cb0-7225-3454-b7c6-3b3ddacb0b8e');INSERT INTO co_world VALUES(1,'world');INSERT INTO co_material_map VALUES(1,'minecraft:bow');INSERT INTO co_item VALUES(100,1,1,0,70,0,1,NULL,2,2,0);").unwrap();
+        let f = crate::params::Filter::parse(
+            &["a:item", "t:1h", "r:#global"].map(str::to_owned),
+            200,
+            None,
+            None,
+            &Config::default(),
+            true,
+        )
+        .unwrap();
+        let steps = db.plan(&f, false).unwrap();
+        assert!(matches!(
+            &steps[0].record.change,
+            Some(Change::Item {
+                added: false,
+                amount: 2,
+                ..
+            })
+        ));
+        let bytes = include_bytes!("../tests/fixtures/item-meta.bin");
+        db.conn
+            .execute("UPDATE co_item SET data=?1", [bytes.as_slice()])
+            .unwrap();
+        let steps = db.plan(&f, false).unwrap();
+        assert!(!steps[0].record.opaque_metadata);
+        assert!(
+            matches!(&steps[0].record.change,Some(Change::Item{stack,..}) if stack.contains("minecraft:custom_name"))
+        );
+        let saved: Vec<u8> = db
+            .conn
+            .query_row("SELECT data FROM co_item", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(saved, bytes);
     }
 }

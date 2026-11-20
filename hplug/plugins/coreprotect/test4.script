@@ -1,0 +1,88 @@
+# A real chest transfer changes the player's inventory; physical contents stay independently reversible.
+cmd clear Tester
+cmd setblock 6 108 0 minecraft:bedrock
+cmd tp Tester 6.5 109 0.5
+cmd item replace entity Tester hotbar.0 with minecraft:diamond 4
+cmd setblock 8 109 0 minecraft:chest
+wait 1
+use 8 109 0
+wait 1
+click 54 0 1
+close
+clear-chat
+cmd co rollback u:Tester t:1h r:0 c:8,109,0 a:-inventory i:diamond
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if data entity Tester Inventory[{Slot:0b,count:4}] run say CP_PLAYER_INVENTORY_ROLLED_BACK
+expect CP_PLAYER_INVENTORY_ROLLED_BACK
+cmd execute if items block 8 109 0 container.0 minecraft:diamond run say CP_PHYSICAL_CONTAINER_PRESERVED
+expect CP_PHYSICAL_CONTAINER_PRESERVED
+clear-chat
+cmd co restore u:Tester t:1h r:0 c:8,109,0 a:-inventory i:diamond
+expect Operation completed: 1 applied, 0 skipped
+cmd execute unless items entity Tester hotbar.0 minecraft:diamond run say CP_PLAYER_INVENTORY_RESTORED
+expect CP_PLAYER_INVENTORY_RESTORED
+clear-chat
+cmd co undo
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if data entity Tester Inventory[{Slot:0b,count:4}] run say CP_PLAYER_INVENTORY_UNDONE
+expect CP_PLAYER_INVENTORY_UNDONE
+cmd item replace entity Tester hotbar.1 with minecraft:emerald 1
+clear-chat
+cmd co undo
+expect Operation completed: 0 applied, 1 skipped
+cmd execute if items entity Tester hotbar.1 minecraft:emerald run say CP_INVENTORY_CONFLICT_PRESERVED
+expect CP_INVENTORY_CONFLICT_PRESERVED
+# Actual item drop, then restore the quantity to the inventory.
+drop
+wait 0.2
+clear-chat
+cmd co lookup u:Tester t:1h r:8 a:-item i:diamond
+expect -item minecraft:diamond
+clear-chat
+cmd co rollback u:Tester t:1h r:8 a:-item i:diamond
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if data entity Tester Inventory[{Slot:0b,count:4}] run say CP_DROPPED_ITEM_QUANTITY_ROLLED_BACK
+expect CP_DROPPED_ITEM_QUANTITY_ROLLED_BACK
+# Viewer-only ghost packets + independent authoritative world checks.
+cmd setblock 9 112 0 minecraft:air
+cmd setblock 9 112 0 minecraft:emerald_block
+clear-chat
+clear-blocks
+cmd co rollback u:Tester t:1h r:0 c:9,112,0 a:+block i:emerald_block #preview
+expect Preview: 1 reversible changes (no world changes)
+expect-block 9 112 0 0
+cmd execute if block 9 112 0 minecraft:emerald_block run say CP_GHOST_PRESERVED_REAL_BLOCK
+expect CP_GHOST_PRESERVED_REAL_BLOCK
+clear-blocks
+cmd co cancel
+expect Preview cancelled
+expect-block-not 9 112 0 0
+clear-chat
+cmd co apply
+expect no pending preview
+clear-chat
+cmd co rollback u:Tester t:1h r:0 c:9,112,0 a:+block i:emerald_block #preview
+expect Preview: 1 reversible changes (no world changes)
+clear-chat
+cmd co apply
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if block 9 112 0 minecraft:air run say CP_PREVIEW_APPLIED_REAL_BLOCK
+expect CP_PREVIEW_APPLIED_REAL_BLOCK
+# Non-mob committed kill snapshots include equipment and tags; rollback/restore must not create drops.
+cmd summon minecraft:armor_stand 7.25 109 2.75 {Tags:["co_stand"],NoGravity:1b,ShowArms:1b}
+cmd kill @e[type=minecraft:armor_stand,tag=co_stand]
+clear-chat
+cmd co lookup u:Tester t:1h r:8 a:kill i:armor_stand
+expect kill minecraft:armor_stand
+clear-chat
+cmd co rollback u:Tester t:1h r:8 a:kill i:armor_stand
+expect Operation completed: 1 applied, 0 skipped
+cmd execute positioned 7.25 109 2.75 if entity @e[type=minecraft:armor_stand,tag=co_stand,distance=..0.05] run say CP_NONMOB_RECREATED
+expect CP_NONMOB_RECREATED
+clear-chat
+cmd co restore u:Tester t:1h r:8 a:kill i:armor_stand
+expect Operation completed: 1 applied, 0 skipped
+cmd execute unless entity @e[type=minecraft:armor_stand,tag=co_stand] run say CP_NONMOB_RESTORED
+expect CP_NONMOB_RESTORED
+cmd co status
+expect rejected=0

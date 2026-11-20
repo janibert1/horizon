@@ -50,6 +50,19 @@ pub enum Change {
         before: Vec<Option<String>>,
         after: Vec<Option<String>>,
     },
+    PlayerInventory {
+        uuid: String,
+        ender: bool,
+        before: Vec<Option<String>>,
+        after: Vec<Option<String>>,
+    },
+    PlayerInventoryPair {
+        uuid: String,
+        before: Vec<Option<String>>,
+        after: Vec<Option<String>>,
+        ender_before: Vec<Option<String>>,
+        ender_after: Vec<Option<String>>,
+    },
     Entity {
         #[serde(default)]
         placed: bool,
@@ -91,6 +104,8 @@ pub struct Record {
     pub change_id: Option<i64>,
     pub time: i64,
     pub actor: String,
+    #[serde(default)]
+    pub actor_uuid: Option<String>,
     pub world: String,
     pub pos: [i32; 3],
     pub action: i64,
@@ -107,6 +122,11 @@ pub struct Step {
     pub reverse: bool,
     #[serde(default)]
     pub mark_rolled: Option<bool>,
+    #[serde(default = "default_rollback_bit")]
+    pub rollback_bit: i64,
+}
+fn default_rollback_bit() -> i64 {
+    1
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Applied {
@@ -165,10 +185,24 @@ impl Change {
             Change::Container { before, after, .. } => {
                 before.as_ref().map_or(0, String::len) + after.as_ref().map_or(0, String::len)
             }
-            Change::ContainerInventory { before, after } => {
+            Change::ContainerInventory { before, after }
+            | Change::PlayerInventory { before, after, .. } => {
                 strings(before)
                     + strings(after)
                     + (before.len() + after.len()) * std::mem::size_of::<Option<String>>()
+            }
+            Change::PlayerInventoryPair {
+                uuid,
+                before,
+                after,
+                ender_before,
+                ender_after,
+            } => {
+                uuid.len()
+                    + [before, after, ender_before, ender_after]
+                        .iter()
+                        .map(|v| strings(v) + v.len() * std::mem::size_of::<Option<String>>())
+                        .sum::<usize>()
             }
             Change::ContainerDelta {
                 material, stack, ..

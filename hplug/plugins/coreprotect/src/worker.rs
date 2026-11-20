@@ -39,6 +39,11 @@ pub enum Request {
         filter: Filter,
         restore: bool,
     },
+    ApplyPreview {
+        owner: String,
+        steps: Vec<Step>,
+        restore: bool,
+    },
     Purge {
         owner: String,
         filter: Filter,
@@ -65,6 +70,10 @@ pub enum Answer {
     Plan {
         operation: i64,
         steps: Vec<Step>,
+    },
+    Preview {
+        steps: Vec<Step>,
+        restore: bool,
     },
     Purged(usize),
     Undo(Vec<Applied>),
@@ -139,6 +148,7 @@ pub fn enqueue(sender: &SyncSender<Request>, counters: &Counters, request: Reque
         &request,
         Request::Lookup { .. }
             | Request::Plan { .. }
+            | Request::ApplyPreview { .. }
             | Request::Purge { .. }
             | Request::Undo { .. }
     );
@@ -268,6 +278,7 @@ fn run(
         let owner = match &request {
             Request::Lookup { owner, .. }
             | Request::Plan { owner, .. }
+            | Request::ApplyPreview { owner, .. }
             | Request::Purge { owner, .. }
             | Request::Undo { owner } => owner.clone(),
             _ => "CONSOLE".into(),
@@ -277,6 +288,7 @@ fn run(
             &request,
             Request::Lookup { .. }
                 | Request::Plan { .. }
+                | Request::ApplyPreview { .. }
                 | Request::Purge { .. }
                 | Request::Undo { .. }
         );
@@ -309,11 +321,38 @@ fn run(
                     owner,
                 } => {
                     let steps = db.plan(&filter, restore)?;
-                    if filter.preview || filter.count {
+                    if filter.preview {
+                        return Ok(Some(Answer::Preview { steps, restore }));
+                    }
+                    if filter.count {
                         return Ok(Some(Answer::Message(format!(
                             "Preview: {} reversible changes (no world changes)",
                             steps.len()
                         ))));
+                    }
+                    let id = db.begin_operation(
+                        &owner,
+                        if restore { "restore" } else { "rollback" },
+                        &steps,
+                    )?;
+                    Ok(Some(Answer::Plan {
+                        operation: id,
+                        steps,
+                    }))
+                }
+                Request::ApplyPreview {
+                    owner,
+                    steps,
+                    restore,
+                } => {
+                    if steps.len() > db.config.max_rows()
+                        || steps
+                            .iter()
+                            .map(|s| serde_json::to_string(s).map_or(usize::MAX, |s| s.len()))
+                            .fold(0usize, usize::saturating_add)
+                            > 33_554_432
+                    {
+                        return Err("preview exceeds operation limits".into());
                     }
                     let id = db.begin_operation(
                         &owner,
@@ -337,6 +376,8 @@ fn run(
                                 Change::Block { .. }
                                     | Change::Container { .. }
                                     | Change::ContainerInventory { .. }
+                                    | Change::PlayerInventory { .. }
+                                    | Change::PlayerInventoryPair { .. }
                             ) {
                                 step.record.change = Some(a.after);
                                 step.reverse = true;

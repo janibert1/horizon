@@ -11,6 +11,9 @@ use std::{
     sync::{Arc, Mutex, OnceLock, RwLock, atomic::Ordering},
 };
 
+static MESSAGES: std::sync::LazyLock<RwLock<crate::messages::Messages>> =
+    std::sync::LazyLock::new(|| RwLock::new(Default::default()));
+
 type SendHandle = (
     std::sync::mpsc::SyncSender<Request>,
     Arc<crate::worker::Counters>,
@@ -29,10 +32,28 @@ struct Operation {
     skipped: usize,
     blocked: HashSet<(String, [i32; 3])>,
 }
+struct Preview {
+    steps: Vec<Step>,
+    restore: bool,
+    expires: i64,
+    blocks: Vec<(String, [i32; 3], String)>,
+    cursor: usize,
+}
+fn remove_preview(state: &mut State, owner: &str) -> Option<Preview> {
+    let preview = state.previews.remove(owner)?;
+    if let Some(uuid) = hplug::parse_uuid(owner) {
+        state
+            .preview_resets
+            .extend(preview.blocks.iter().map(|(w, p, _)| (uuid, w.clone(), *p)));
+    }
+    Some(preview)
+}
 #[derive(Default)]
 struct State {
     worker: Option<Worker>,
     inspect: HashSet<u128>,
+    previews: HashMap<String, Preview>,
+    preview_resets: VecDeque<(u128, String, [i32; 3])>,
     filters: HashMap<String, Filter>,
     pages: HashMap<String, Vec<Record>>,
     operations: VecDeque<Operation>,
@@ -77,6 +98,9 @@ impl Runtime {
         let root = ctx.server_dir().ok_or("server directory unavailable")?;
         let config_path = root.join("plugins/CoreProtect/config.yml");
         let config = Config::load(&config_path)?;
+        let messages =
+            crate::messages::Messages::load(&root.join("plugins/CoreProtect/language.yml"))?;
+        *MESSAGES.write().unwrap() = messages;
         let db = root.join(config.string("horizon-database", "plugins/CoreProtect/database.db"));
         let history = config.string("horizon-history", "");
         let history = (!history.is_empty()).then(|| root.join(history));
@@ -276,7 +300,13 @@ impl Runtime {
                 }
             }
         };
-        let name = if event.actor.name.is_empty() {
+        let tracked = !matches!(
+            event.actor.cause.as_str(),
+            "fluid" | "liquid" | "water" | "lava" | "water-flow" | "lava-flow" | "fluid-spread"
+        ) || c.enabled(&event.dimension, "liquid-tracking");
+        let name = if !tracked {
+            "#liquid".into()
+        } else if event.actor.name.is_empty() {
             event
                 .actor
                 .uuid
@@ -290,7 +320,7 @@ impl Runtime {
             time: now(),
             actor: Actor {
                 name,
-                uuid: event.actor.uuid.map(hplug::uuid_dashed),
+                uuid: event.actor.uuid.filter(|_| tracked).map(hplug::uuid_dashed),
             },
             world: event.dimension.clone(),
             pos: event.pos,
@@ -430,6 +460,62 @@ impl Runtime {
                         blocked: HashSet::new(),
                     });
                 }
+                Ok(Answer::Preview { steps, restore }) => {
+                    state.pending.remove(&reply.owner);
+                    let bytes = steps
+                        .iter()
+                        .map(|s| {
+                            s.record.change.as_ref().map_or(0, Change::bytes)
+                                + s.record.detail.len()
+                                + 1024
+                        })
+                        .fold(0usize, usize::saturating_add);
+                    if hplug::parse_uuid(&reply.owner).is_none()
+                        || bytes > 8_388_608
+                        || steps.len() > 4096
+                        || (state.previews.len() >= 4 && !state.previews.contains_key(&reply.owner))
+                    {
+                        tell(ctx, &reply.owner, &message("error", &[("error", "preview requires a player and at most 4096 changes / 8 MiB; narrow the query".into())]));
+                        continue;
+                    }
+                    let mut blocks = HashMap::new();
+                    for step in &steps {
+                        if let Some(Change::Block { before, after }) = &step.record.change {
+                            let target = if step.reverse { before } else { after };
+                            blocks.insert(
+                                (step.record.world.clone(), step.record.pos),
+                                target.state.clone(),
+                            );
+                        }
+                    }
+                    // Reserve reset capacity as well: cancellation must never discard a ghost reset.
+                    let reserved = state.preview_resets.len()
+                        + state
+                            .previews
+                            .values()
+                            .map(|p| p.blocks.len())
+                            .sum::<usize>();
+                    if reserved.saturating_add(blocks.len()) > 16_384 {
+                        tell(ctx, &reply.owner, &message("preview_busy", &[]));
+                        continue;
+                    }
+                    remove_preview(&mut state, &reply.owner);
+                    tell(
+                        ctx,
+                        &reply.owner,
+                        &message("preview", &[("count", steps.len().to_string())]),
+                    );
+                    state.previews.insert(
+                        reply.owner,
+                        Preview {
+                            steps,
+                            restore,
+                            expires: now() + 300,
+                            blocks: blocks.into_iter().map(|((w, p), s)| (w, p, s)).collect(),
+                            cursor: 0,
+                        },
+                    );
+                }
                 Ok(Answer::Undo(applied)) => {
                     let steps = applied
                         .into_iter()
@@ -462,6 +548,45 @@ impl Runtime {
                     state.pending.remove(&reply.owner);
                     tell(ctx, &reply.owner, &m);
                 }
+            }
+        }
+        let expired = state
+            .previews
+            .iter()
+            .filter(|(_, p)| p.expires <= now())
+            .map(|(o, _)| o.clone())
+            .collect::<Vec<_>>();
+        for owner in expired {
+            remove_preview(&mut state, &owner);
+        }
+        let started = std::time::Instant::now();
+        for _ in 0..64 {
+            let Some((uuid, world, pos)) = state.preview_resets.pop_front() else {
+                break;
+            };
+            ctx.host
+                .audit_preview_block(uuid, dimension(&world), pos, None);
+            if started.elapsed().as_millis() >= 5 {
+                break;
+            }
+        }
+        let mut drawn = 0;
+        for (owner, preview) in &mut state.previews {
+            let Some(uuid) = hplug::parse_uuid(owner) else {
+                continue;
+            };
+            for _ in 0..preview.blocks.len().min(64 - drawn) {
+                let (world, pos, target) = &preview.blocks[preview.cursor];
+                ctx.host
+                    .audit_preview_block(uuid, dimension(world), *pos, Some(target));
+                preview.cursor = (preview.cursor + 1) % preview.blocks.len();
+                drawn += 1;
+                if started.elapsed().as_millis() >= 5 {
+                    break;
+                }
+            }
+            if drawn >= 64 || started.elapsed().as_millis() >= 5 {
+                break;
             }
         }
         let started = std::time::Instant::now();
@@ -589,15 +714,49 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
         "stats" | "version" => "status",
         other => other,
     };
-    if !matches!(action, "lookup" | "lookup.near" | "undo") {
+    if !matches!(
+        action,
+        "lookup" | "lookup.near" | "undo" | "apply" | "cancel"
+    ) {
         require(ctx, &format!("coreprotect.{action}"))?;
-    } else if action != "undo" {
+    } else if matches!(action, "lookup" | "lookup.near") {
         require(ctx, "coreprotect.lookup")?;
     }
     let me = owner(ctx);
     match action {
         "help" => {
             ctx.reply(message("help", &[]));
+        }
+        "apply" | "cancel" => {
+            let mut state = r.state.lock().unwrap();
+            let preview = state.previews.get(&me).ok_or("no pending preview")?;
+            require(
+                ctx,
+                if preview.restore {
+                    "coreprotect.restore"
+                } else {
+                    "coreprotect.rollback"
+                },
+            )?;
+            if action == "apply" && (state.pending.len() >= 4 || state.pending.contains(&me)) {
+                return Err(message("busy", &[]));
+            }
+            let preview = remove_preview(&mut state, &me).expect("preview");
+            if action == "apply" {
+                state.pending.insert(me.clone());
+                drop(state);
+                if let Err(e) = r.queue(Request::ApplyPreview {
+                    owner: me.clone(),
+                    steps: preview.steps,
+                    restore: preview.restore,
+                }) {
+                    r.state.lock().unwrap().pending.remove(&me);
+                    return Err(e);
+                }
+                ctx.reply(message("queued", &[]));
+            } else {
+                ctx.reply(message("preview_cancelled", &[]));
+            }
         }
         "inspect" => {
             let u = ctx.player_uuid().ok_or("inspector requires a player")?;
@@ -637,6 +796,11 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
             for (kind, m) in ["plain", "block_entity"]
                 .into_iter()
                 .zip(audit::snapshot_metrics())
+                .chain(
+                    ["resident_hook_plain", "resident_hook_block_entity"]
+                        .into_iter()
+                        .zip(audit::hook_metrics()),
+                )
             {
                 let mean = if m.samples == 0 {
                     0.0
@@ -672,7 +836,9 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
                 }
             }
             drop(current);
+            let messages = crate::messages::Messages::load(&path.with_file_name("language.yml"))?;
             r.queue(Request::Reload(config.clone()))?;
+            *MESSAGES.write().unwrap() = messages;
             *r.config.write().unwrap() = config;
             ctx.reply(message("reloaded", &[]));
         }
@@ -860,14 +1026,9 @@ fn action_name(r: &Record) -> &str {
     }
 }
 fn message(key: &str, args: &[(&str, String)]) -> String {
-    let v: serde_json::Value =
-        serde_json::from_str(include_str!("../messages.json")).unwrap_or_default();
-    let mut text = v[key].as_str().unwrap_or(key).to_owned();
-    for (k, value) in args {
-        text = text.replace(&format!("{{{k}}}"), value);
-    }
-    text
+    MESSAGES.read().unwrap().render(key, args)
 }
+
 fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
     let row = &step.record;
     if row.opaque_metadata {
@@ -1067,6 +1228,141 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                 after: target.clone(),
             }
         }
+        Change::Item {
+            added,
+            stack,
+            amount,
+        } => {
+            let uuid = row
+                .actor_uuid
+                .as_deref()
+                .and_then(hplug::parse_uuid)
+                .ok_or("historical player UUID is unavailable; inventory retained")?;
+            let (before, _) = ctx.host.player_inventory(uuid, false)?;
+            let before_snbt = before
+                .iter()
+                .map(|s| s.as_ref().map(hplug::item_to_snbt))
+                .collect::<Vec<_>>();
+            let template = hplug::item_from_snbt(stack).ok_or("invalid saved item")?;
+            let max = ctx
+                .host
+                .max_stack_size(&template.item)
+                .ok_or("unknown item")?;
+            // Quantity operations use the 36 main slots, preserving armour/offhand.
+            let mut after_snbt = crate::snbt::delta_stack(
+                &before_snbt[..36],
+                &hplug::item_to_snbt(&template),
+                *amount,
+                *added != step.reverse,
+                max,
+            )?;
+            after_snbt.extend_from_slice(&before_snbt[36..]);
+            let after = parse_slots(&after_snbt)?;
+            // Java item actions 4/5 are transfers between the player's main and ender stores.
+            if row.table == "item" && matches!(row.action, 4 | 5) {
+                let (ender_before, _) = ctx.host.player_inventory(uuid, true)?;
+                let ender_before_snbt = ender_before
+                    .iter()
+                    .map(|s| s.as_ref().map(hplug::item_to_snbt))
+                    .collect::<Vec<_>>();
+                let ender_after_snbt = crate::snbt::delta_stack(
+                    &ender_before_snbt,
+                    &hplug::item_to_snbt(&template),
+                    *amount,
+                    *added == step.reverse,
+                    max,
+                )?;
+                if !ctx.host.audit_replace_inventory_pair(
+                    uuid,
+                    &before,
+                    &after,
+                    &ender_before,
+                    &parse_slots(&ender_after_snbt)?,
+                )? {
+                    return Ok(None);
+                }
+                return Ok(Some(Applied {
+                    step: step.clone(),
+                    before: change.clone(),
+                    after: Change::PlayerInventoryPair {
+                        uuid: hplug::uuid_dashed(uuid),
+                        before: before_snbt,
+                        after: after_snbt,
+                        ender_before: ender_before_snbt,
+                        ender_after: ender_after_snbt,
+                    },
+                }));
+            }
+            if !ctx
+                .host
+                .audit_replace_player_inventory(uuid, false, &before, &after)?
+            {
+                return Ok(None);
+            }
+            Change::PlayerInventory {
+                uuid: hplug::uuid_dashed(uuid),
+                ender: false,
+                before: before_snbt,
+                after: after_snbt,
+            }
+        }
+        Change::PlayerInventory {
+            uuid,
+            ender,
+            before,
+            after,
+        } => {
+            let uuid_value = hplug::parse_uuid(uuid).ok_or("invalid inventory UUID")?;
+            let (expected, target) = if step.reverse {
+                (after, before)
+            } else {
+                (before, after)
+            };
+            if !ctx.host.audit_replace_player_inventory(
+                uuid_value,
+                *ender,
+                &parse_slots(expected)?,
+                &parse_slots(target)?,
+            )? {
+                return Ok(None);
+            }
+            Change::PlayerInventory {
+                uuid: uuid.clone(),
+                ender: *ender,
+                before: expected.clone(),
+                after: target.clone(),
+            }
+        }
+        Change::PlayerInventoryPair {
+            uuid,
+            before,
+            after,
+            ender_before,
+            ender_after,
+        } => {
+            let u = hplug::parse_uuid(uuid).ok_or("invalid inventory UUID")?;
+            let (expected, target, expected_ender, target_ender) = if step.reverse {
+                (after, before, ender_after, ender_before)
+            } else {
+                (before, after, ender_before, ender_after)
+            };
+            if !ctx.host.audit_replace_inventory_pair(
+                u,
+                &parse_slots(expected)?,
+                &parse_slots(target)?,
+                &parse_slots(expected_ender)?,
+                &parse_slots(target_ender)?,
+            )? {
+                return Ok(None);
+            }
+            Change::PlayerInventoryPair {
+                uuid: uuid.clone(),
+                before: expected.clone(),
+                after: target.clone(),
+                ender_before: expected_ender.clone(),
+                ender_after: target_ender.clone(),
+            }
+        }
         Change::Entity {
             kind,
             uuid,
@@ -1074,7 +1370,7 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
             placed,
         } => {
             let uuid = hplug::parse_uuid(uuid).ok_or("invalid entity UUID")?;
-            let existing = ctx.host.find_entity_by_uuid(uuid);
+            let existing = ctx.host.entity_by_uuid(uuid);
             if step.reverse != *placed {
                 if existing.is_some() {
                     return Ok(None);
@@ -1111,7 +1407,7 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                     return Err("entity restore refused".into());
                 }
             } else {
-                let Some((world, id, existing_kind)) = existing else {
+                let Some((world, _id, existing_kind)) = existing else {
                     return Ok(None);
                 };
                 if dimension(&world) != dim || material(&existing_kind) != material(kind) {
@@ -1119,7 +1415,7 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                 }
                 // The generic entity removal host call excludes living mobs.
                 // remove_mob discards without drops or a second death event.
-                if !ctx.host.remove_mob(dim, id) && !ctx.host.remove_entity(dim, id) {
+                if !ctx.host.audit_remove_entity(dim, uuid, kind) {
                     return Ok(None);
                 }
             }
@@ -1133,6 +1429,16 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
         before: change,
         after: actual,
     }))
+}
+fn parse_slots(slots: &[Option<String>]) -> Result<Vec<Option<hplug::ItemStack>>, String> {
+    slots
+        .iter()
+        .map(|s| {
+            s.as_deref()
+                .map(|s| hplug::item_from_snbt(s).ok_or_else(|| "invalid item snapshot".to_owned()))
+                .transpose()
+        })
+        .collect()
 }
 fn horizon_parse(s: &str) -> Result<(hplug::audit::NbtCompound, usize), String> {
     let (tag, used) = hplug::audit::parse_snbt(s)?;
@@ -1201,6 +1507,7 @@ pub fn plugin() -> Plugin {
             state.inspect.remove(&uuid);
             state.last_inspect.remove(&uuid);
             let key = owner(ctx);
+            state.previews.remove(&key);
             state.filters.remove(&key);
             state.pages.remove(&key);
             quit.players.write().unwrap().remove(&uuid);
