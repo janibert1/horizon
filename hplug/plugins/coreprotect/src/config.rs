@@ -130,11 +130,22 @@ impl Config {
         new: &str,
         metadata_changed: bool,
     ) -> bool {
+        let cause = if let Some(cause) = cause.strip_prefix("api:") {
+            if !self.boolean("api-enabled", true) {
+                return false;
+            }
+            cause
+        } else {
+            cause
+        };
         if !player && cause.is_empty() && old == new && !metadata_changed {
             return false;
         }
         let key = match cause {
             "explosion" => "explosions",
+            "buckets" => "buckets",
+            "entity-change" => "entity-change",
+            "block-movement" => "block-movement",
             "piston" | "pistons" => "pistons",
             "block-burn" => "block-burn",
             "block-ignite" => "block-ignite",
@@ -146,7 +157,11 @@ impl Config {
             "mushroom-growth" => "mushroom-growth",
             "leaf-decay" => "leaf-decay",
             _ => {
-                if player {
+                if matches!(old, "minecraft:nether_portal" | "minecraft:end_portal")
+                    || matches!(new, "minecraft:nether_portal" | "minecraft:end_portal")
+                {
+                    "portals"
+                } else if player {
                     if matches!(new, "minecraft:air" | "minecraft:cave_air") {
                         "block-break"
                     } else {
@@ -233,6 +248,54 @@ mod tests {
             false,
             "minecraft:air",
             "minecraft:water",
+            false
+        ));
+    }
+    #[test]
+    fn source_specific_flags_gate_api_buckets_and_entity_changes() {
+        let c = Config::parse(
+            "api-enabled: false\nbuckets: false\nentity-change: false\nportals: false\n",
+        )
+        .unwrap();
+        assert!(!c.record_block(
+            "world",
+            "api:worldedit",
+            true,
+            "minecraft:air",
+            "minecraft:stone",
+            false
+        ));
+        assert!(c.record_block(
+            "world",
+            "worldedit",
+            true,
+            "minecraft:air",
+            "minecraft:stone",
+            false
+        ));
+        assert!(!c.record_block(
+            "world",
+            "buckets",
+            true,
+            "minecraft:air",
+            "minecraft:water",
+            false
+        ));
+        assert!(c.record_block("world", "", true, "minecraft:air", "minecraft:water", false));
+        assert!(!c.record_block(
+            "world",
+            "entity-change",
+            false,
+            "minecraft:stone",
+            "minecraft:air",
+            false
+        ));
+        assert!(!c.record_block(
+            "world",
+            "",
+            false,
+            "minecraft:air",
+            "minecraft:nether_portal",
             false
         ));
     }
