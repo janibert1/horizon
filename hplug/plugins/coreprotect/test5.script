@@ -1,0 +1,37 @@
+# Ender transfers must reverse both stores, with one all-or-none snapshot conflict check.
+cmd clear Tester
+cmd setblock 20 108 0 minecraft:bedrock
+cmd tp Tester 20.5 109 0.5
+cmd item replace entity Tester hotbar.0 with minecraft:diamond 4
+cmd setblock 22 109 0 minecraft:ender_chest
+wait 1
+use 22 109 0
+wait 1
+click 54 0 1
+close
+clear-chat
+cmd co lookup u:Tester t:1h r:0 c:20,109,0 a:-inventory i:diamond
+expect ender-deposit minecraft:diamond
+clear-chat
+cmd co rollback u:Tester t:1h r:0 c:20,109,0 a:-inventory i:diamond
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if data entity Tester Inventory[{Slot:0b,count:4}] unless data entity Tester EnderItems[{id:"minecraft:diamond"}] run say CP_ENDER_TRANSFER_ROLLED_BACK
+expect CP_ENDER_TRANSFER_ROLLED_BACK
+clear-chat
+cmd co restore u:Tester t:1h r:0 c:20,109,0 a:-inventory i:diamond
+expect Operation completed: 1 applied, 0 skipped
+cmd execute unless items entity Tester hotbar.0 minecraft:diamond if data entity Tester EnderItems[{Slot:0b,count:4}] run say CP_ENDER_TRANSFER_RESTORED
+expect CP_ENDER_TRANSFER_RESTORED
+clear-chat
+cmd co undo
+expect Operation completed: 1 applied, 0 skipped
+cmd execute if data entity Tester Inventory[{Slot:0b,count:4}] unless data entity Tester EnderItems[{id:"minecraft:diamond"}] run say CP_ENDER_TRANSFER_UNDONE
+expect CP_ENDER_TRANSFER_UNDONE
+cmd item replace entity Tester enderchest.1 with minecraft:emerald 1
+clear-chat
+cmd co undo
+expect Operation completed: 0 applied, 1 skipped
+cmd execute if data entity Tester EnderItems[{Slot:1b,id:"minecraft:emerald"}] run say CP_ENDER_PAIR_CONFLICT_PRESERVED
+expect CP_ENDER_PAIR_CONFLICT_PRESERVED
+cmd co status
+expect rejected=0

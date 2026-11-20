@@ -1656,3 +1656,49 @@ mod player_inventory_tests {
         assert_eq!(saved, bytes);
     }
 }
+
+#[cfg(test)]
+mod ender_transfer_tests {
+    use super::*;
+    #[test]
+    fn committed_ender_transfers_use_original_actions_and_reversible_player_quantities() {
+        let mut db = Store::memory().unwrap();
+        let uuid = "f3d28cb0-7225-3454-b7c6-3b3ddacb0b8e";
+        let stack = r#"{id:"minecraft:diamond",count:4,components:{"minecraft:custom_name":"Ender fixture"}}"#;
+        let entry = |withdrawn| Entry {
+            time: 100,
+            actor: Actor {
+                name: "Tester".into(),
+                uuid: Some(uuid.into()),
+            },
+            world: "world".into(),
+            pos: [20, 109, 0],
+            change: Change::EnderTransfer {
+                withdrawn,
+                stack: stack.into(),
+                amount: 4,
+            },
+        };
+        db.write_batch(&[entry(false), entry(true)]).unwrap();
+        for (filter, action, added) in [("a:-inventory", 5, false), ("a:+inventory", 4, true)] {
+            let f = Filter::parse(
+                &[filter, "u:Tester", "r:#global", "t:1h"].map(str::to_owned),
+                200,
+                None,
+                None,
+                &Config::default(),
+                true,
+            )
+            .unwrap();
+            let steps = db.plan(&f, false).unwrap();
+            assert_eq!(steps.len(), 1);
+            let step = &steps[0];
+            assert_eq!(step.record.action, action);
+            assert_eq!(step.rollback_bit, 2);
+            assert_eq!(step.record.actor_uuid.as_deref(), Some(uuid));
+            assert!(
+                matches!(&step.record.change,Some(Change::Item{added:a,amount:4,stack:s}) if *a==added && s==stack)
+            );
+        }
+    }
+}
