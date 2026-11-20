@@ -542,12 +542,21 @@ pub fn save(c: &Clipboard, version: i32) -> Result<Vec<u8>, String> {
     if volume(c.size)? != c.blocks.len() || c.size.iter().any(|n| *n > 65535) {
         return Err("Invalid clipboard dimensions".into());
     }
+    // Datafixing can collapse distinct old states to one current state. A
+    // compound cannot contain duplicate palette names, so assign dense IDs
+    // again and remap every block before writing its VarInt.
+    let mut dense = BTreeMap::new();
+    let mut remap = Vec::with_capacity(c.palette.len());
+    for name in &c.palette {
+        let next = dense.len() as u32;
+        remap.push(*dense.entry(name.clone()).or_insert(next));
+    }
     let mut data = Vec::new();
     for &id in &c.blocks {
         if id as usize >= c.palette.len() {
             return Err("Invalid clipboard palette index".into());
         }
-        let mut x = id;
+        let mut x = remap[id as usize];
         loop {
             let mut b = (x & 127) as u8;
             x >>= 7;
@@ -561,10 +570,9 @@ pub fn save(c: &Clipboard, version: i32) -> Result<Vec<u8>, String> {
         }
     }
     let palette = Nbt::compound(
-        c.palette
+        dense
             .iter()
-            .enumerate()
-            .map(|(i, s)| (s.clone(), Nbt::Int(i as i32))),
+            .map(|(s, id)| (s.clone(), Nbt::Int(*id as i32))),
     );
     let entities = Nbt::List(
         10,
@@ -996,6 +1004,34 @@ fn legacy_state(id: u16, meta: u8) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saving_collapsed_palette_preserves_every_block() {
+        let mut c = load(include_bytes!(
+            "../fixture/config/hplug/worldedit/schematics/medieval-house-astra.schem"
+        ))
+        .unwrap();
+        // Model datafixing: several legacy palette states become the same current state.
+        for name in &mut c.palette {
+            if name.contains("stairs") {
+                *name = "minecraft:oak_stairs[facing=north]".into();
+            }
+        }
+        let expected: Vec<_> = c
+            .blocks
+            .iter()
+            .map(|id| c.palette[*id as usize].as_str())
+            .collect();
+        for version in [2, 3] {
+            let saved = load(&save(&c, version).unwrap()).unwrap();
+            let actual: Vec<_> = saved
+                .blocks
+                .iter()
+                .map(|id| saved.palette[*id as usize].as_str())
+                .collect();
+            assert_eq!(actual, expected);
+            assert!(saved.palette.len() < c.palette.len());
+        }
+    }
     #[test]
     fn real_schematics_paste_offsets_and_roundtrip() {
         let samples: [&[u8]; 4] = [
