@@ -1114,7 +1114,12 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                 let Some((world, id, existing_kind)) = existing else {
                     return Ok(None);
                 };
-                if world != dim || existing_kind != *kind || !ctx.host.remove_entity(dim, id) {
+                if dimension(&world) != dim || existing_kind != *kind {
+                    return Ok(None);
+                }
+                // The generic entity removal host call excludes living mobs.
+                // remove_mob discards without drops or a second death event.
+                if !ctx.host.remove_mob(dim, id) && !ctx.host.remove_entity(dim, id) {
                     return Ok(None);
                 }
             }

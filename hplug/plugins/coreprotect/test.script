@@ -6,14 +6,17 @@ cmd setblock 1 109 0 minecraft:stone
 cmd co lookup u:Tester t:1h r:5 a:+block i:stone
 expect Query queued
 expect +block minecraft:stone
+clear-chat
 cmd co rollback u:Tester t:1h r:5 a:+block i:stone
 expect Operation completed: 1 applied, 0 skipped
 cmd execute if block 1 109 0 minecraft:air run say CP_ROLLED_BACK
 expect CP_ROLLED_BACK
+clear-chat
 cmd co restore u:Tester t:1h r:5 a:+block i:stone
 expect Operation completed: 1 applied, 0 skipped
 cmd execute if block 1 109 0 minecraft:stone run say CP_RESTORED
 expect CP_RESTORED
+clear-chat
 cmd co undo
 expect Operation completed: 1 applied, 0 skipped
 cmd execute if block 1 109 0 minecraft:air run say CP_UNDONE
@@ -63,10 +66,12 @@ cmd execute if items block 3 109 0 container.0 minecraft:diamond run say CP_CONT
 expect CP_CONTAINER_ADDED
 cmd co lookup u:Tester t:1h r:5 a:+container i:diamond
 expect +container minecraft:diamond
+clear-chat
 cmd co rollback u:Tester t:1h r:5 a:+container i:diamond
 expect Operation completed: 1 applied, 0 skipped
 cmd execute unless items block 3 109 0 container.0 minecraft:diamond run say CP_CONTAINER_REMOVED
 expect CP_CONTAINER_REMOVED
+clear-chat
 cmd co restore u:Tester t:1h r:5 a:+container i:diamond
 expect Operation completed: 1 applied, 0 skipped
 cmd execute if items block 3 109 0 container.0 minecraft:diamond run say CP_CONTAINER_RESTORED
@@ -103,6 +108,7 @@ use 6 109 0
 wait 1
 click 54 0 1
 close
+clear-chat
 cmd co rollback u:Tester t:1h r:0 c:6,109,0 a:+block i:chest
 expect Operation completed: 0 applied
 cmd execute if items block 6 109 0 container.1 minecraft:diamond run say CP_CONFLICT_PRESERVED_DIAMOND
@@ -112,6 +118,7 @@ use 6 109 0
 wait 1
 click 1 0 1
 close
+clear-chat
 cmd co rollback u:Tester t:1h r:0 c:6,109,0 a:+block i:chest
 expect Operation completed: 2 applied, 0 skipped
 cmd execute if block 6 109 0 minecraft:air run say CP_BLOCK_CHAIN_ROLLED_BACK
