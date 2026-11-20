@@ -23,6 +23,108 @@ fn columns(c: &Connection, table: &str) -> Result<Vec<String>> {
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(err)
 }
+fn frozen_source(path: &Path) -> Result<()> {
+    for suffix in ["-wal", "-journal"] {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        if std::fs::metadata(Path::new(&name)).is_ok_and(|m| m.len() > 0) {
+            return Err("source has a non-empty WAL/journal; create a consistent frozen SQLite backup first".into());
+        }
+    }
+    Ok(())
+}
+#[derive(Debug, serde::Serialize)]
+pub struct DryRun {
+    pub source_bytes: u64,
+    pub page_count: i64,
+    pub page_size: i64,
+    pub tables: Vec<TableSample>,
+}
+#[derive(Debug, serde::Serialize)]
+pub struct TableSample {
+    pub table: String,
+    pub first_rowid: Option<i64>,
+    pub last_rowid: Option<i64>,
+    pub sampled_rows: usize,
+    pub unsupported_metadata: usize,
+}
+/// Bounded first-row samples and schema verification, never creates a destination.
+/// Rowid extents are NOT row counts and a sample is NOT a whole-history compatibility claim.
+pub fn dry_run(source: &Path, sample: usize) -> Result<DryRun> {
+    if sample == 0 || sample > 1000 {
+        return Err("sample must be 1..1000".into());
+    }
+    frozen_source(source)?;
+    let from = store::readonly(source)?;
+    let expected = Connection::open_in_memory().map_err(err)?;
+    expected
+        .execute_batch(include_str!("../schema.sql"))
+        .map_err(err)?;
+    let mut out = DryRun {
+        source_bytes: std::fs::metadata(source).map_err(err)?.len(),
+        page_count: from
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .map_err(err)?,
+        page_size: from
+            .query_row("PRAGMA page_size", [], |r| r.get(0))
+            .map_err(err)?,
+        tables: Vec::new(),
+    };
+    for table in TABLES {
+        let name = format!("co_{table}");
+        if columns(&from, &name)? != columns(&expected, &name)? {
+            return Err(format!("schema mismatch in {name}"));
+        }
+        let first = from
+            .query_row(
+                &format!("SELECT rowid FROM {name} ORDER BY rowid LIMIT 1"),
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        let last = from
+            .query_row(
+                &format!("SELECT rowid FROM {name} ORDER BY rowid DESC LIMIT 1"),
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        let rows: i64 = from
+            .query_row(
+                &format!("SELECT COUNT(*) FROM (SELECT rowid FROM {name} ORDER BY rowid LIMIT ?1)"),
+                [sample as i64],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        let mut unsupported = 0;
+        if matches!(*table, "item" | "container") {
+            let field = if *table == "item" { "data" } else { "metadata" };
+            let mut q=from.prepare(&format!("SELECT m.material,length(v.{field}),CASE WHEN length(v.{field})<=1048576 THEN v.{field} END FROM (SELECT rowid,type,{field} FROM {name} ORDER BY rowid LIMIT ?1) v LEFT JOIN co_material_map m ON m.id=v.type WHERE v.{field} IS NOT NULL AND length(v.{field})>0 ORDER BY v.rowid")).map_err(err)?;
+            let mut cur = q.query([sample as i64]).map_err(err)?;
+            while let Some(row) = cur.next().map_err(err)? {
+                let material: Option<String> = row.get(0).map_err(err)?;
+                let bytes: Option<Vec<u8>> = row.get(2).map_err(err)?;
+                if material
+                    .as_deref()
+                    .zip(bytes.as_deref())
+                    .is_none_or(|(m, b)| crate::legacy::item(b, m).is_err())
+                {
+                    unsupported += 1;
+                }
+            }
+        }
+        out.tables.push(TableSample {
+            table: name,
+            first_rowid: first,
+            last_rowid: last,
+            sampled_rows: rows as usize,
+            unsupported_metadata: unsupported,
+        });
+    }
+    Ok(out)
+}
 /// Destination must be dedicated to this import; original rowids and dictionary ids are preserved.
 /// Each transaction commits both its rows and checkpoint. Repeating a chunk cannot duplicate it.
 pub fn copy(
@@ -38,7 +140,30 @@ pub fn copy(
     if destination.exists() && std::fs::canonicalize(destination).map_err(err)? == src {
         return Err("source and destination must differ".into());
     }
+    frozen_source(&src)?;
+    #[cfg(unix)]
+    if destination.exists() {
+        use std::os::unix::fs::MetadataExt;
+        let a = std::fs::metadata(&src).map_err(err)?;
+        let b = std::fs::metadata(destination).map_err(err)?;
+        if a.dev() == b.dev() && a.ino() == b.ino() {
+            return Err("source and destination are the same file".into());
+        }
+    }
     let from = store::readonly(&src)?;
+    from.execute_batch("BEGIN").map_err(err)?;
+    let schema = Connection::open_in_memory().map_err(err)?;
+    schema
+        .execute_batch(include_str!("../schema.sql"))
+        .map_err(err)?;
+    for table in TABLES {
+        let table = format!("co_{table}");
+        if columns(&schema, &table)? != columns(&from, &table)? {
+            return Err(format!(
+                "schema mismatch in {table}; destination was not opened"
+            ));
+        }
+    }
     let mut to = Connection::open(destination).map_err(err)?;
     store::initialize(&to, "co_")?;
     // A cutover snapshot must be frozen. Size + file identity detects accidental resume on another source.
@@ -144,6 +269,13 @@ pub fn copy(
                 }
             }
             tx.execute("INSERT INTO co_horizon_import(source,table_name,last_rowid,complete) VALUES(?1,?2,?3,?4) ON CONFLICT(source,table_name) DO UPDATE SET last_rowid=excluded.last_rowid,complete=excluded.complete",params![identity,table,last,complete]).map_err(err)?;
+            frozen_source(&src)?;
+            let current = std::fs::metadata(&src).map_err(err)?;
+            if current.len() != meta.len()
+                || current.modified().map_err(err)? != meta.modified().map_err(err)?
+            {
+                return Err("frozen source changed during import; chunk was not committed".into());
+            }
             tx.commit().map_err(err)?;
             progress.rows += rows.len();
             progress.chunks += 1;
@@ -213,6 +345,43 @@ mod tests {
         assert_eq!(copy(&src, &dst, 1, 0).unwrap().rows, 0);
         assert!(copy(&src, &src, 1, 1).is_err());
         drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod dry_run_tests {
+    use super::*;
+    #[test]
+    fn preflight_is_read_only_and_refuses_active_journals_and_schema_mismatch() {
+        let root = std::env::temp_dir().join(format!(
+            "cp-dry-{}-{}",
+            std::process::id(),
+            crate::data::now()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = root.join("history.db");
+        let c = Connection::open(&source).unwrap();
+        c.execute_batch(include_str!("../schema.sql")).unwrap();
+        c.execute_batch("INSERT INTO co_material_map VALUES(7,'minecraft:stone');INSERT INTO co_item VALUES(1,1,1,1,70,1,7,X'aced0005',2,0,0);").unwrap();
+        drop(c);
+        let before = std::fs::read(&source).unwrap();
+        let report = dry_run(&source, 1).unwrap();
+        let items = report.tables.iter().find(|t| t.table == "co_item").unwrap();
+        assert_eq!(items.sampled_rows, 1);
+        assert_eq!(items.unsupported_metadata, 1);
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+        std::fs::write(root.join("history.db-wal"), [1, 2, 3]).unwrap();
+        assert!(dry_run(&source, 1).is_err());
+        assert!(copy(&source, &root.join("destination.db"), 10, 1).is_err());
+        assert!(!root.join("destination.db").exists());
+        std::fs::remove_file(root.join("history.db-wal")).unwrap();
+        let c = Connection::open(&source).unwrap();
+        c.execute_batch("ALTER TABLE co_item ADD COLUMN unrecognized INTEGER;")
+            .unwrap();
+        drop(c);
+        assert!(copy(&source, &root.join("destination.db"), 10, 1).is_err());
+        assert!(!root.join("destination.db").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }
