@@ -1559,6 +1559,9 @@ impl Game<'_> {
         }
         // The root of the stack is the first entity spawned.
         let id = before + 1;
+        if let Some(target)=self.level_entity(id as i32) {
+            if let Some(event)=self.audit_nonmob_event(target,true) { horizon_client::audit::emit(event); }
+        }
         if self.mobs.iter().any(|m| m.id == id) {
             Some(Target::Mob(id))
         } else if self.dropped.iter().any(|e| e.id == id) {

@@ -311,3 +311,48 @@ impl Game<'_> {
         self.native_send(player, horizon_protocol::packets::play::Clientbound::BlockUpdate(horizon_protocol::packets::play::BlockUpdate { pos, state: state.0 as i32 }))
     }
 }
+
+impl Game<'_> {
+    pub(super) fn audit_nonmob_event(&mut self, target: super::commands::Target, placed: bool) -> Option<audit::Event> {
+        use super::commands::Target;
+        if !audit::active() || !self.native_authoritative() { return None; }
+        let id = match target {
+            Target::Stand(id) | Target::Frame(id) | Target::Painting(id) | Target::Boat(id) | Target::Cart(id) | Target::Other(id) => id,
+            _ => return None,
+        };
+        let position = self.target_position(target)?;
+        let kind = self.target_type(target);
+        let uuid = self.uuid_for(id);
+        let nbt = self.entity_nbt(target)?;
+        let uuid = format!("{:032x}", horizon_client::lan::playerdata::ints_uuid(uuid));
+        let nbt = horizon_client::snbt::to_snbt(&nbt);
+        Some(Event { dimension:self.dim.id().into(), pos:position.map(|v|v.floor() as i32), actor:audit::current_actor(),
+            mutation:if placed { Mutation::EntityPlaced { kind,uuid,nbt } } else { Mutation::EntityKilled { kind,uuid,nbt } } })
+    }
+    /// Discards a UUID/type-matched mob or supported non-mob in its loaded dimension, without loot.
+    /// @API:audit_remove_entity@.
+    pub(super) fn native_audit_remove_entity(&mut self, dimension:&str, uuid:u128, kind:&str) -> bool {
+        self.npc_in_level(dimension, |g| {
+            let Some((world,id,actual))=g.native_find_entity_by_uuid(uuid) else { return false; };
+            if world!=dimension || actual!=horizon_client::command::args::normalize(kind) { return false; }
+            if g.native_remove_mob(dimension,id) { return true; }
+            use super::commands::Target;
+            let Some(target)=g.level_entity(id as i32) else { return false; };
+            match target {
+                Target::Stand(_) => g.armor_stands.retain(|e|e.id!=id),
+                Target::Frame(_) => {
+                    if let Some(frame)=g.item_frames.iter().find(|e|e.id==id).cloned() { g.remove_framed_map(&frame); }
+                    g.item_frames.retain(|e|e.id!=id);
+                }
+                Target::Painting(_) => g.paintings.retain(|e|e.id!=id),
+                Target::Boat(_) => { g.release_vehicle_container(id); g.boats.retain(|e|e.id!=id); }
+                Target::Cart(_) => { g.release_vehicle_container(id); g.carts.retain(|e|e.id!=id); }
+                Target::Other(_) => g.others.retain(|e|e.id!=id),
+                _ => return false,
+            }
+            g.persist.raw.remove(&id);
+            g.persist.uuids.remove(&id);
+            true
+        }).unwrap_or(false)
+    }
+}

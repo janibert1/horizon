@@ -1525,6 +1525,7 @@ impl Game<'_> {
         self.apply_vehicle_stack_config(super::commands::Target::Boat(id), &kind, stack, true);
         // BoatItem.use: setYRot(player.getYRot()) after the stack's config.
         self.set_boat_yaw(id, yaw);
+        if let Some(event)=self.audit_nonmob_event(super::commands::Target::Boat(id),true) { horizon_client::audit::emit(event); }
         if self.serving.is_some() || self.options.dedicated.is_some() {
             self.native_vehicle_create(
                 self.boats.last().unwrap().entity_type().as_str(),
@@ -1782,7 +1783,7 @@ impl Game<'_> {
             self.eject_boat_mobs(i, true);
             let id = self.boats[i].id;
             self.release_vehicle_container(id);
-            let b = self.boats.remove(i);
+            let b = { let audit = self.audit_nonmob_event(super::commands::Target::Boat(self.boats[i].id), false); let removed = self.boats.remove(i); if let Some(event)=audit { horizon_client::audit::emit(event); } removed };
             // `AbstractChestBoat.remove` spills the chest through
             // `Containers.dropContents` for every destroying removal reason
             // (the kill below, and a creative hit's discard); that has no

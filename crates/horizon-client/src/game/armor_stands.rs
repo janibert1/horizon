@@ -518,6 +518,7 @@ impl Game<'_> {
         self.post_game_event("minecraft:entity_place", [foot.x, foot.y, foot.z], ctx);
         self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
         self.armor_stands.push(stand);
+        if let Some(id)=self.armor_stands.last().map(|e|e.id) { if let Some(event)=self.audit_nonmob_event(super::commands::Target::Stand(id),true) { horizon_client::audit::emit(event); } }
         if !self.creative {
             self.consume_held();
         }
@@ -841,7 +842,7 @@ impl Game<'_> {
         let at = [at.x, at.y, at.z];
         if creative {
             let (width, height) = stand_box(&self.armor_stands[i]);
-            self.armor_stands.remove(i);
+            { let audit = self.audit_nonmob_event(super::commands::Target::Stand(self.armor_stands[i].id), false); let removed = self.armor_stands.remove(i); if let Some(event)=audit { horizon_client::audit::emit(event); } removed };
             self.audio
                 .play("minecraft:entity.armor_stand.break", Some(at), 1.0, 1.0);
             self.show_breaking_particles(at, f64::from(width), f64::from(height));
@@ -1195,7 +1196,7 @@ impl Game<'_> {
         i: usize,
         source: Option<super::commands::Target>,
     ) {
-        let a = self.armor_stands.remove(i);
+        let a = { let audit = self.audit_nonmob_event(super::commands::Target::Stand(self.armor_stands[i].id), false); let removed = self.armor_stands.remove(i); if let Some(event)=audit { horizon_client::audit::emit(event); } removed };
         let at = [a.position.x, a.position.y, a.position.z];
         let a_id = a.id;
         self.audio

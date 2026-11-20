@@ -2396,6 +2396,7 @@ impl Game<'_> {
         let _ = self.in_target_level(t, |g| g.kill_target_in_level(t));
     }
     fn kill_target_in_level(&mut self, t: Target) {
+        let committed_audit = self.audit_nonmob_event(t, false);
         // Entity.kill (BlockAttachedEntity.kill; ArmorStand's generic_kill hit,
         // which bypasses its invulnerability; a vehicle is no LivingEntity):
         // removed, then ENTITY_DIE by the entity itself. Mobs post theirs as
@@ -2517,6 +2518,7 @@ impl Game<'_> {
             // The commands leave a natural knot out (`without_knots`).
             Target::Knot(_) => {}
         }
+        if let Some(event) = committed_audit { horizon_client::audit::emit(event); }
         // The orbs marked for removal are gone (Entity.kill removes them).
         self.orbs.retain(|o| o.age < u32::MAX / 2);
         if let Some(at) = died {

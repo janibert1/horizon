@@ -300,6 +300,7 @@ impl Game<'_> {
         let ctx = self.player_context(None);
         self.post_game_event("minecraft:entity_place", at, ctx);
         self.paintings.push(candidate);
+        if let Some(id)=self.paintings.last().map(|e|e.id) { if let Some(event)=self.audit_nonmob_event(super::commands::Target::Painting(id),true) { horizon_client::audit::emit(event); } }
         self.world.modified.insert((pos[0] >> 4, pos[2] >> 4));
         if !self.creative {
             self.consume_held();
@@ -355,7 +356,7 @@ impl Game<'_> {
         if self.hanging_break_cancelled("minecraft:painting", pos, by_player) {
             return false;
         }
-        let p = self.paintings.remove(index);
+        let p = { let audit = self.audit_nonmob_event(super::commands::Target::Painting(self.paintings[index].id), false); let removed = self.paintings.remove(index); if let Some(event)=audit { horizon_client::audit::emit(event); } removed };
         let (lo, hi) = p.bounds();
         let at = [
             (lo[0] + hi[0]) / 2.0,
