@@ -121,9 +121,11 @@ histories, or validate every reference in a 5 GiB database automatically.
 
 - `nc_hp.sh cargo check -p hplug-plugin-coreprotect`: PASS (latest complete output 1.61 s; includes hp-client).
 - `nc_hp.sh cargo test -p hplug-plugin-coreprotect --no-default-features --lib`:
-  `test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
-  Latest source snapshot was tested via the wrapper using the isolated pinned-base dependency-series
-  worktree manifest because an unrelated in-progress Vivecraft manifest prevented workspace loading.
+  `test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
+  The 18-test storage/metadata snapshot also passed using the isolated pinned-base dependency-series
+  worktree manifest while an unrelated in-progress Vivecraft manifest prevented workspace loading.
+  Per-world inheritance adds the nineteenth test; a final rerun including empty-world-file inheritance
+  is queued behind the manager-owned warm build.
   Covers parser negatives, canonical dictionary/state round trip, parameter injection control, journal/flags,
   nested stack summary fields, capacity/conflict planning, FIFO query visibility, bounded admission and
   chunked resume with byte-identical source and opaque BLOB preservation.
@@ -158,7 +160,9 @@ raw successful block writes can still be recorded under another category. Generi
 cannot exactly match Bukkit until damage-cause data is carried by the committed death observation.
 `verbose`/silent flags are parsed but detailed progress parity is incomplete. Donation, update checking,
 networking and language.yml translation behavior are not implemented. MySQL fails explicitly. YAML
-`worlds:` overrides are supported; Java's separate per-world-file loading is not implemented. These limits
+`worlds:` overrides and Java's sibling `<world>.yml` files are supported; file values override inline
+world settings and inherit missing keys globally. Empty world files inherit all settings, and
+`language.yml` is excluded from this loader. These limits
 are part of the cutover blockers, rather than claims that retaining a setting implements its behavior.
 
 Purge reads summaries without deserializing historical payloads and deletes entity metadata only after its

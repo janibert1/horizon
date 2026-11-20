@@ -15,6 +15,12 @@ impl Default for Config {
 impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
         let doc = YamlLoader::load_from_str(text).map_err(|e| e.to_string())?;
+        if doc.is_empty() || matches!(doc.first(), Some(Yaml::Null)) {
+            return Ok(Self {
+                values: BTreeMap::new(),
+                worlds: BTreeMap::new(),
+            });
+        }
         let map = doc
             .first()
             .and_then(Yaml::as_hash)
@@ -61,6 +67,37 @@ impl Config {
         let custom = Self::parse(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)?;
         c.values.extend(custom.values);
         c.worlds = custom.worlds;
+        // CoreProtect loads <world>.yml beside config.yml, inheriting missing values globally.
+        // File names identify worlds; language.yml belongs to the message loader.
+        let parent = path.parent().ok_or("config parent")?;
+        for entry in std::fs::read_dir(parent).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                continue;
+            }
+            let file = entry.path();
+            if file.extension().and_then(|s| s.to_str()) != Some("yml")
+                || file == path
+                || file.file_name().and_then(|s| s.to_str()) == Some("language.yml")
+            {
+                continue;
+            }
+            if entry.metadata().map_err(|e| e.to_string())?.len() > 1_048_576 {
+                return Err("world config exceeds 1 MiB".into());
+            }
+            let Some(world) = file.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let settings =
+                Self::parse(&std::fs::read_to_string(&file).map_err(|e| e.to_string())?)?;
+            if c.worlds.len() >= 1024 && !c.worlds.contains_key(world) {
+                return Err("too many world configs".into());
+            }
+            c.worlds
+                .entry(world.into())
+                .or_default()
+                .extend(settings.values);
+        }
         Ok(c)
     }
     pub fn boolean(&self, k: &str, d: bool) -> bool {
@@ -94,5 +131,38 @@ impl Config {
     pub fn max_rows(&self) -> usize {
         self.integer("horizon-max-operation-rows", 100000)
             .clamp(1, 1000000) as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn world_files_inherit_global_settings_and_reload_without_reading_language() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("co-config-{}-{unique}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("config.yml");
+        std::fs::write(
+            &path,
+            "block-break: true\nplayer-messages: false\nworlds:\n  world:\n    block-break: true\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("world.yml"), "block-break: false\n").unwrap();
+        std::fs::write(root.join("world_nether.yml"), "player-messages: true\n").unwrap();
+        std::fs::write(root.join("language.yml"), "[ intentionally not valid YAML").unwrap();
+        std::fs::write(root.join("world_the_end.yml"), "# all values inherited\n").unwrap();
+        let config = Config::load(&path).unwrap();
+        assert!(!config.enabled("minecraft:overworld", "block-break"));
+        assert!(!config.enabled("minecraft:overworld", "player-messages"));
+        assert!(config.enabled("minecraft:the_nether", "block-break"));
+        assert!(config.enabled("minecraft:the_nether", "player-messages"));
+        assert!(config.enabled("minecraft:the_end", "block-break"));
+        std::fs::write(root.join("world.yml"), "block-break: true\n").unwrap();
+        assert!(Config::load(&path).unwrap().enabled("world", "block-break"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
