@@ -118,21 +118,21 @@ histories, or validate every reference in a 5 GiB database automatically.
 
 ## Validation recorded so far
 
-- `nc_hp.sh cargo check -p hplug-plugin-coreprotect`: PASS (latest complete output 46.41 s).
+- `nc_hp.sh cargo check -p hplug-plugin-coreprotect`: PASS (latest complete output 1.61 s; includes hp-client).
 - `nc_hp.sh cargo test -p hplug-plugin-coreprotect --no-default-features --lib`:
-  `test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
+  `test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
   Covers parser negatives, canonical dictionary/state round trip, parameter injection control, journal/flags,
   nested stack summary fields, capacity/conflict planning, FIFO query visibility, bounded admission and
   chunked resume with byte-identical source and opaque BLOB preservation.
-- Standalone Clippy (no default features, all targets, warnings denied): PASS before the latest small changes.
+- Standalone Clippy (no default features, all targets, warnings denied): PASS (latest pure-library metadata/storage changes included).
 - Full-feature Clippy: BLOCKED by existing `horizon-core/src/density/interpolation.rs:100` unknown lint
   `clippy::chunks_exact_to_as_chunks`; no unrelated source was changed to work around it.
 - Queue admission example, 20,000 events: **0.338 microseconds/event**, rejected=0, unoptimized build on netcup.
   This excludes canonical state/NBT snapshot encoding, database latency and a live server load; the full
   <0.05 ms hook-overhead target is **not proved**.
 - Resident/bulk committed-observer unit test: PASS (1 passed, 2279 filtered out).
-- `HP_ONLY=coreprotect nc_hp.sh hp test coreprotect`: **NOT RUN**, manager forbids before 19:00 UTC and the
-  shared fast target is not warm. Readiness watchdog task `98511d26` registered. Prepared scripts include
+- `HP_ONLY=coreprotect nc_hp.sh hp test coreprotect`: **NOT RUN**, manager owns the first full build; the
+  shared fast target is not warm and an engine/SDK/runner/manifest freeze remains active. Readiness watchdog task `98511d26` registered; manager will also notify when ready. Prepared scripts include
   rollback/restore/undo, click-inspect preservation and absent-user / no-permission negative controls.
 - No cutover-readiness claim. No production services restarted.
 

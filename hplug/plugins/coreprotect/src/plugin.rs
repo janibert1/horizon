@@ -664,7 +664,7 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
                 } else {
                     m.total_ns as f64 / m.samples as f64 / 1000.0
                 };
-                ctx.reply(message(
+                let report = message(
                     "snapshot_cost",
                     &[
                         ("kind", kind.into()),
@@ -672,7 +672,9 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
                         ("mean_us", format!("{mean:.3}")),
                         ("max_us", format!("{:.3}", m.max_ns as f64 / 1000.0)),
                     ],
-                ));
+                );
+                ctx.log(report.clone());
+                ctx.reply(report);
             }
         }
         "reload" => {
