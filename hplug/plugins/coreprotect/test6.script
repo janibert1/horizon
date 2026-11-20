@@ -1,0 +1,31 @@
+# Vehicle destruction is observed after accepted damage, with cargo preserved for rollback.
+cmd setblock 31 108 2 minecraft:bedrock
+cmd setblock 32 108 2 minecraft:bedrock
+cmd tp Tester 30.5 109 0.5
+cmd summon minecraft:chest_minecart 31.25 109 2.75 {Tags:["co_cart"],NoGravity:1b,Items:[{Slot:0b,id:"minecraft:diamond",count:2}]}
+cmd damage @e[type=minecraft:chest_minecart,tag=co_cart,limit=1] 100 minecraft:generic
+cmd execute unless entity @e[type=minecraft:chest_minecart,tag=co_cart] run say CP_CART_DAMAGE_REMOVED
+expect CP_CART_DAMAGE_REMOVED
+clear-chat
+cmd co lookup u:Tester t:1h r:4 a:kill i:chest_minecart
+expect kill minecraft:chest_minecart
+clear-chat
+cmd co rollback u:Tester t:1h r:4 a:kill i:chest_minecart
+expect Operation completed: 1 applied, 0 skipped
+cmd execute as @e[type=minecraft:chest_minecart,tag=co_cart,limit=1] if data entity @s Items[{Slot:0b,id:"minecraft:diamond",count:2}] run say CP_CART_CARGO_RECREATED
+expect CP_CART_CARGO_RECREATED
+clear-chat
+cmd co restore u:Tester t:1h r:4 a:kill i:chest_minecart
+expect Operation completed: 1 applied, 0 skipped
+cmd execute unless entity @e[type=minecraft:chest_minecart,tag=co_cart] run say CP_CART_RESTORED
+expect CP_CART_RESTORED
+# Accepted non-lethal damage must not be logged as a kill.
+cmd summon minecraft:minecart 32.25 109 2.75 {Tags:["co_cart_alive"],NoGravity:1b}
+cmd damage @e[type=minecraft:minecart,tag=co_cart_alive,limit=1] 1 minecraft:generic
+cmd execute if entity @e[type=minecraft:minecart,tag=co_cart_alive] run say CP_CART_NONLETHAL_PRESERVED
+expect CP_CART_NONLETHAL_PRESERVED
+clear-chat
+cmd co lookup u:Tester t:1h r:4 a:kill i:minecart
+expect No results found
+cmd co status
+expect rejected=0

@@ -250,78 +250,74 @@ fn tooltip_flags(value: &V) -> Result<String> {
         flags.iter().map(|f| quote(f)).collect::<Vec<_>>().join(",")
     ))
 }
+fn modifier(data: &V) -> Result<(String, f64, &'static str, String)> {
+    let mut fields = BTreeMap::new();
+    for (k, v) in j::map(data)? {
+        if !matches!(
+            k,
+            "key" | "uuid" | "name" | "operation" | "amount" | "slot" | "slot-group"
+        ) {
+            return Err(format!("unknown attribute field {k}"));
+        }
+        if fields.insert(k, v).is_some() {
+            return Err("duplicate attribute field".into());
+        }
+    }
+    let id = if let Some(v) = fields.get("key") {
+        j::string(v)?.to_owned()
+    } else {
+        let u =
+            j::string(fields.get("uuid").ok_or("attribute has no stable id")?)?.replace('-', "");
+        if u.len() != 32 || !u.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err("invalid attribute UUID".into());
+        }
+        format!("coreprotect:{u}")
+    };
+    let amount = match fields.get("amount").ok_or("missing attribute amount")? {
+        V::Float(v) if v.is_finite() => *v,
+        V::Int(v) => f64::from(*v),
+        _ => return Err("invalid attribute amount".into()),
+    };
+    let operation = *fields
+        .get("operation")
+        .ok_or("missing attribute operation")?;
+    let op = match operation {
+        V::Int(0) => "add_value",
+        V::Int(1) => "add_multiplied_base",
+        V::Int(2) => "add_multiplied_total",
+        _ => match j::string(operation)? {
+            "ADD_NUMBER" | "ADD_VALUE" => "add_value",
+            "ADD_SCALAR" | "ADD_MULTIPLIED_BASE" => "add_multiplied_base",
+            "MULTIPLY_SCALAR_1" | "ADD_MULTIPLIED_TOTAL" => "add_multiplied_total",
+            _ => return Err("unknown attribute operation".into()),
+        },
+    };
+    let slot = fields
+        .get("slot-group")
+        .or_else(|| fields.get("slot"))
+        .map(|v| j::string(v))
+        .transpose()?
+        .unwrap_or("any")
+        .to_ascii_lowercase();
+    let slot = match slot.as_str() {
+        "hand" => "mainhand",
+        "off_hand" => "offhand",
+        s if matches!(
+            s,
+            "any" | "mainhand" | "offhand" | "head" | "chest" | "legs" | "feet" | "armor" | "body"
+        ) =>
+        {
+            s
+        }
+        _ => return Err("unknown attribute slot".into()),
+    };
+    Ok((id, amount, op, slot.to_owned()))
+}
 fn attribute_modifiers(value: &V) -> Result<String> {
     let mut out = Vec::new();
     for group in j::list(value)? {
         for (attribute, data) in j::map(group)? {
-            let mut fields = BTreeMap::new();
-            for (k, v) in j::map(data)? {
-                if !matches!(
-                    k,
-                    "key" | "uuid" | "name" | "operation" | "amount" | "slot" | "slot-group"
-                ) {
-                    return Err(format!("unknown attribute field {k}"));
-                }
-                if fields.insert(k, v).is_some() {
-                    return Err("duplicate attribute field".into());
-                }
-            }
-            let id = if let Some(v) = fields.get("key") {
-                j::string(v)?.to_owned()
-            } else {
-                let u = j::string(fields.get("uuid").ok_or("attribute has no stable id")?)?
-                    .replace('-', "");
-                if u.len() != 32 || !u.bytes().all(|c| c.is_ascii_hexdigit()) {
-                    return Err("invalid attribute UUID".into());
-                }
-                format!("coreprotect:{u}")
-            };
-            let amount = match fields.get("amount").ok_or("missing attribute amount")? {
-                V::Float(v) if v.is_finite() => *v,
-                V::Int(v) => f64::from(*v),
-                _ => return Err("invalid attribute amount".into()),
-            };
-            let operation = *fields
-                .get("operation")
-                .ok_or("missing attribute operation")?;
-            let op = match operation {
-                V::Int(0) => "add_value",
-                V::Int(1) => "add_multiplied_base",
-                V::Int(2) => "add_multiplied_total",
-                _ => match j::string(operation)? {
-                    "ADD_NUMBER" | "ADD_VALUE" => "add_value",
-                    "ADD_SCALAR" | "ADD_MULTIPLIED_BASE" => "add_multiplied_base",
-                    "MULTIPLY_SCALAR_1" | "ADD_MULTIPLIED_TOTAL" => "add_multiplied_total",
-                    _ => return Err("unknown attribute operation".into()),
-                },
-            };
-            let slot = fields
-                .get("slot-group")
-                .or_else(|| fields.get("slot"))
-                .map(|v| j::string(v))
-                .transpose()?
-                .unwrap_or("any")
-                .to_ascii_lowercase();
-            let slot = match slot.as_str() {
-                "hand" => "mainhand",
-                "off_hand" => "offhand",
-                s if matches!(
-                    s,
-                    "any"
-                        | "mainhand"
-                        | "offhand"
-                        | "head"
-                        | "chest"
-                        | "legs"
-                        | "feet"
-                        | "armor"
-                        | "body"
-                ) =>
-                {
-                    s
-                }
-                _ => return Err("unknown attribute slot".into()),
-            };
+            let (id, amount, op, slot) = modifier(data)?;
             let name = attribute.trim_start_matches("minecraft:");
             let name = name
                 .strip_prefix("generic.")
@@ -333,7 +329,7 @@ fn attribute_modifiers(value: &V) -> Result<String> {
                 quote(&crate::data::material(name)),
                 quote(&crate::data::material(&id)),
                 quote(op),
-                quote(slot)
+                quote(&slot)
             ));
         }
     }
@@ -467,6 +463,39 @@ pub fn block(bytes: &[u8], material: &str) -> Result<String> {
     Err(format!("unsupported historical block metadata: {material}"))
 }
 
+fn known_name(value: &V, allowed: &[&str]) -> Result<String> {
+    let name = j::string(value)?
+        .trim_start_matches("minecraft:")
+        .to_ascii_lowercase();
+    if !allowed.contains(&name.as_str()) {
+        return Err("unknown entity variant".into());
+    }
+    Ok(crate::data::material(&name))
+}
+fn dye_color(value: &V) -> Result<usize> {
+    [
+        "WHITE",
+        "ORANGE",
+        "MAGENTA",
+        "LIGHT_BLUE",
+        "YELLOW",
+        "LIME",
+        "PINK",
+        "GRAY",
+        "LIGHT_GRAY",
+        "CYAN",
+        "PURPLE",
+        "BLUE",
+        "BROWN",
+        "GREEN",
+        "RED",
+        "BLACK",
+    ]
+    .iter()
+    .position(|v| *v == j::string(value).unwrap_or(""))
+    .ok_or("unknown dye color".into())
+}
+
 /// EntityDeathListener's seven-element list. Historical UUIDs are not stored by Java;
 /// caller supplies a stable, record-derived replacement UUID for idempotent rollback/restore.
 pub fn entity(bytes: &[u8], kind: &str) -> Result<String> {
@@ -498,6 +527,88 @@ pub fn entity(bytes: &[u8], kind: &str) -> Result<String> {
     let info = j::list(&v[2])?;
     let booltag = |v: &V| -> Result<String> { Ok(if j::boolean(v)? { "1b" } else { "0b" }.into()) };
     match kind.trim_start_matches("minecraft:") {
+        "cat" if info.len() == 3 => {
+            nbt.insert(
+                "variant",
+                quote(&known_name(
+                    &info[0],
+                    &[
+                        "tabby",
+                        "black",
+                        "red",
+                        "siamese",
+                        "british_shorthair",
+                        "calico",
+                        "persian",
+                        "ragdoll",
+                        "white",
+                        "jellie",
+                        "all_black",
+                    ],
+                )?),
+            );
+            nbt.insert("CollarColor", format!("{}b", dye_color(&info[1])?));
+            nbt.insert("Sitting", booltag(&info[2])?);
+        }
+        "wolf" if matches!(info.len(), 2 | 3) => {
+            nbt.insert("Sitting", booltag(&info[0])?);
+            nbt.insert("CollarColor", format!("{}b", dye_color(&info[1])?));
+            if info.len() == 3 {
+                nbt.insert(
+                    "variant",
+                    quote(&known_name(
+                        &info[2],
+                        &[
+                            "pale", "spotted", "snowy", "black", "ashen", "rusty", "woods",
+                            "chestnut", "striped",
+                        ],
+                    )?),
+                );
+            }
+        }
+        "fox" if info.len() == 2 => {
+            nbt.insert(
+                "Type",
+                quote(known_name(&info[0], &["red", "snow"])?.trim_start_matches("minecraft:")),
+            );
+            nbt.insert("Sitting", booltag(&info[1])?);
+        }
+        "panda" if info.len() == 2 => {
+            for (field, value) in [("MainGene", &info[0]), ("HiddenGene", &info[1])] {
+                nbt.insert(
+                    field,
+                    quote(
+                        known_name(
+                            value,
+                            &[
+                                "normal",
+                                "lazy",
+                                "worried",
+                                "playful",
+                                "brown",
+                                "weak",
+                                "aggressive",
+                            ],
+                        )?
+                        .trim_start_matches("minecraft:"),
+                    ),
+                );
+            }
+        }
+        "mooshroom" if info.len() == 1 => {
+            nbt.insert(
+                "Type",
+                quote(known_name(&info[0], &["red", "brown"])?.trim_start_matches("minecraft:")),
+            );
+        }
+        "parrot" if info.len() == 1 => {
+            let name = j::string(&info[0])?;
+            let variant = ["RED", "BLUE", "GREEN", "CYAN", "GRAY"]
+                .iter()
+                .position(|v| *v == name)
+                .ok_or("unknown parrot variant")?;
+            nbt.insert("Variant", variant.to_string());
+        }
         "creeper" if info.len() == 1 => {
             nbt.insert("powered", booltag(&info[0])?);
         }
@@ -570,8 +681,20 @@ pub fn entity(bytes: &[u8], kind: &str) -> Result<String> {
     let mut attributes = Vec::new();
     for attr in j::list(&v[5])? {
         let a = j::list(attr)?;
-        if a.len() != 3 || !j::list(&a[2])?.is_empty() {
-            return Err("historical attribute modifiers require migration".into());
+        if a.len() != 3 {
+            return Err("unknown historical attribute layout".into());
+        }
+        let mut modifiers = Vec::new();
+        for value in j::list(&a[2])? {
+            let (id, amount, operation, slot) = modifier(value)?;
+            if slot != "any" {
+                return Err("scoped historical entity modifier cannot be preserved".into());
+            }
+            modifiers.push(format!(
+                "{{id:{},amount:{amount}d,operation:{}}}",
+                quote(&crate::data::material(&id)),
+                quote(operation)
+            ));
         }
         let name = j::string(&a[0])?;
         let name = name.strip_prefix("minecraft:").unwrap_or(name);
@@ -585,8 +708,13 @@ pub fn entity(bytes: &[u8], kind: &str) -> Result<String> {
             V::Int(n) => n as f64,
             _ => return Err("invalid attribute base".into()),
         };
+        let extra = if modifiers.is_empty() {
+            String::new()
+        } else {
+            format!(",modifiers:[{}]", modifiers.join(","))
+        };
         attributes.push(format!(
-            "{{id:{},base:{base}d}}",
+            "{{id:{},base:{base}d{extra}}}",
             quote(&crate::data::material(name))
         ));
     }
@@ -734,6 +862,42 @@ mod extended_item_tests {
             item(
                 include_bytes!("../tests/fixtures/unknown-item.bin"),
                 "minecraft:diamond_sword"
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod variant_entity_tests {
+    use super::*;
+    #[test]
+    fn historical_variants_and_permanent_modifiers_preserve_saved_values() {
+        let wolf = entity(
+            include_bytes!("../tests/fixtures/wolf-meta.bin"),
+            "minecraft:wolf",
+        )
+        .unwrap();
+        let fields = crate::snbt::fields(&wolf);
+        assert_eq!(fields["variant"], "\"minecraft:rusty\"");
+        assert_eq!(fields["CollarColor"], "11b");
+        assert_eq!(fields["Sitting"], "1b");
+        assert_eq!(
+            fields["attributes"],
+            r#"[{id:"minecraft:max_health",base:20d,modifiers:[{id:"fixture:health",amount:2d,operation:"add_value"}]}]"#
+        );
+        let fox = entity(
+            include_bytes!("../tests/fixtures/fox-meta.bin"),
+            "minecraft:fox",
+        )
+        .unwrap();
+        let fields = crate::snbt::fields(&fox);
+        assert_eq!(fields["Type"], "\"snow\"");
+        assert_eq!(fields["Sitting"], "1b");
+        assert!(
+            entity(
+                include_bytes!("../tests/fixtures/unknown-wolf.bin"),
+                "minecraft:wolf"
             )
             .is_err()
         );

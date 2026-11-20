@@ -26,9 +26,9 @@ For an immutable history overlay, configure `horizon-history` to the local froze
 For a standalone migrated database, use a fresh dedicated destination:
 
 ```sh
-target/debug/coreprotect-import FROZEN_SOURCE.db NEW_DATABASE.db 5000 20
+nice -n 19 ionice -c 3 target/debug/coreprotect-import FROZEN_SOURCE.db NEW_DATABASE.db 5000 20
 # Continue the same frozen source/destination; 0 means process the remaining chunks.
-target/debug/coreprotect-import FROZEN_SOURCE.db NEW_DATABASE.db 5000 0
+nice -n 19 ionice -c 3 target/debug/coreprotect-import FROZEN_SOURCE.db NEW_DATABASE.db 5000 0
 ```
 
 Each transaction copies at most the requested number of original rows and atomically advances its table checkpoint. Original rowids, dictionary ids, SQL values and BLOB bytes are preserved. Stop between invocations with `max-chunks`; restarting resumes the last committed checkpoint. An interrupted transaction rolls back. Source path/size/modification time guard resume identity; source size/time and sidecars are checked before each chunk commit. These guards detect ordinary accidental source changes, not adversarial replacement with forged timestamps. Same-path and same-inode destinations are refused; incompatible schemas are rejected before opening the destination. The importer requires an otherwise empty destination and refuses merging existing history. It never invokes Java or executes deserialized classes.
