@@ -1,0 +1,1 @@
+{"config": {"render_distance": 256, "full_data_request_concurrency_limit": 3, "real_time_update_radius": 64, "login_data_sync_radius": 64, "login_data_sync_rc_limit": 5, "lod_refresh_interval": 60, "generate_new_chunks": true, "generate_new_chunks_warning": false, "worlds.world.builder_type": "FastOverworldBuilder", "database_path": "{datadir}/test.sqlite"}}

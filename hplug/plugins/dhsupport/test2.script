@@ -1,0 +1,6 @@
+# client: Guest
+wait 3
+cmd dhs status
+expect I'm sorry, but you do not have permission to perform this command.
+cmd dh
+expect I'm sorry, but you do not have permission to perform this command.

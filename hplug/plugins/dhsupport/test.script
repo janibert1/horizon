@@ -1,0 +1,70 @@
+# Distant Horizons protocol over the real plugin channel: init, config merge, building a LOD section from the running world,
+# serving it again from the database, timestamps, refusals, outdated clients, and the /dhs commands (one client).
+wait 3
+payload distant_horizons:msg 000f000300136d696e6563726166743a6f766572776f726c64
+expect-payload distant_horizons:msg 000f000200136d696e6563726166743a6f766572776f726c6400000005776f726c64
+# the client asks for 512 chunks, 10 requests, radius 200/100, 50 login requests; the live server allows 256/3/64/64/5
+payload distant_horizons:msg 000f000401000002000000000000000000000000000000000a01000000c801000000640000003200000000
+expect-payload distant_horizons:msg 000f00040100000100ffffffffffffffffffffffff00000003010000004001000000400000000500000000
+# detail level 6, section (0,0): not in the database yet -> built from the world, stored, sent
+payload distant_horizons:msg 000f00070000000700136d696e6563726166743a6f766572776f726c64000000000000000600
+expect-payload distant_horizons:msg 000f000a
+expect-payload distant_horizons:msg 000f00080000000701
+# again: now it comes from the database
+payload distant_horizons:msg 000f00070000000800136d696e6563726166743a6f766572776f726c64000000000000000600
+expect-payload distant_horizons:msg 000f00080000000801
+# a timestamp in the far future: the client's copy is current, no data
+payload distant_horizons:msg 000f00070000000900136d696e6563726166743a6f766572776f726c6400000000000000060100007fff00000000
+expect-payload distant_horizons:msg 000f00080000000900
+expect-payload-none distant_horizons:msg 000f000a
+# a detail level other than 6 is refused
+payload distant_horizons:msg 000f00070000000a00136d696e6563726166743a6f766572776f726c64000000000000000500
+expect-payload distant_horizons:msg 000f00060000000a00000003
+# a client with another protocol version is told it is outdated
+payload distant_horizons:msg 000e0003
+expect-payload distant_horizons:msg 000f000100000013
+cmd dhs status
+expect Distant Horizons Support status for world world
+expect Builder type is FastOverworldBuilder
+expect There is 1 player online using Distant Horizons: Tester
+cmd dhs status Tester
+expect Server has sent 2 LODs to them.
+cmd dhs worlds
+expect World list:
+expect  - world (
+cmd dhs config get render_distance
+expect Value of render_distance is 256.
+cmd dhs config set render_distance 128
+expect Set render_distance to 128.
+cmd dhs config unset render_distance
+expect Unset render_distance.
+cmd dhs pregen status
+expect No pre-generator running in world world.
+cmd dhs pregen stop
+expect No pre-generator running in world world.
+cmd dhs trim world 0 0 1000
+expect Trimming LODs outside view distance of 1000 blocks in world world
+expect Trimming of 1 LODs in world completed.
+cmd dhs pause
+expect DHS has been paused.
+cmd dhs pause
+expect Already paused.
+# paused: a section that is not stored is refused (the first one was trimmed away, so it is gone now)
+payload distant_horizons:msg 000f00070000000b00136d696e6563726166743a6f766572776f726c64000000000000000600
+expect-payload distant_horizons:msg 000f00060000000b00000002
+cmd dhs unpause
+expect DHS has been unpaused.
+cmd dhs unpause
+expect Not paused.
+cmd dhs bogus
+expect Unknown sub-command.
+cmd dhs config nonsense x
+expect Unknown action.
+cmd dh
+expect You have issued a /dh command
+cmd dhs reload
+expect Reload complete.
+cmd dhs worldid minecraft:overworld 00000000-0000-0000-0000-00000000abcd
+expect LODs of minecraft:overworld now come from world id
+cmd dhs worldid minecraft:overworld notauuid
+expect Not a UUID.
