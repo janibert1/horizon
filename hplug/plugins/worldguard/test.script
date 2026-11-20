@@ -1,56 +1,83 @@
 # One op client, bypass disabled in the fixture so protection is really exercised.
 wait 8
+clear-chat
 cmd wg version
 expect reference 7.0.19
+clear-chat
 cmd rg list -w contest
 expect plot9
+clear-chat
 cmd tp @s 94.5 145 -34.5
+clear-chat
 cmd /pos1 96,144,-32
 expect First position set
+clear-chat
 cmd /pos2 99,147,-29
 expect Second position set
+clear-chat
 cmd rg define guarded
 expect Region 'guarded' defined
+clear-chat
 cmd rg flag guarded block-break deny
 expect Flag block-break updated
+clear-chat
 cmd setblock 96 144 -32 minecraft:stone
 wait 1
+clear-chat
 break 96 144 -32
 expect You don't have permission for this area
+clear-chat
 cmd execute if block 96 144 -32 minecraft:stone
 expect conditional.pass
+clear-chat
 cmd rg flag guarded block-break allow
 expect Flag block-break updated
+clear-chat
 break 96 144 -32
 expect-none permission for this area
 wait 1
+clear-chat
 cmd execute if block 96 144 -32 minecraft:air
 expect conditional.pass
+clear-chat
 cmd rg flag guarded block-break none
 expect Flag block-break updated
+clear-chat
 cmd rg flag guarded block-break deny -g nonmembers
 expect Flag block-break updated
+clear-chat
 cmd setblock 96 144 -32 minecraft:stone
+clear-chat
 break 96 144 -32
 expect You don't have permission for this area
+clear-chat
 cmd rg addmember guarded Tester
 expect Added player Tester to region 'guarded'.
+clear-chat
 break 96 144 -32
 expect-none permission for this area
 wait 1
+clear-chat
 cmd execute if block 96 144 -32 minecraft:air
 expect conditional.pass
+clear-chat
 cmd rg addmember -w world spawn Tester
 expect Added player Tester to region 'spawn'.
+clear-chat
 cmd rg removemember -w world spawn Tester
 expect Removed player Tester from region 'spawn'.
+clear-chat
 cmd rg addmember -w world nowhere Tester
 expect Could not find a region by that ID: nowhere
+clear-chat
 cmd rg addmember -w world spawn NoSuchPlayer404
 expect Unknown player
+clear-chat
 cmd rg save
 expect Regions saved
+clear-chat
 cmd rg load
 expect Regions loaded
+clear-chat
 cmd rg info guarded
 expect priority 0

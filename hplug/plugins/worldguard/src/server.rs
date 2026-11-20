@@ -205,6 +205,14 @@ fn denied(ctx: &mut Ctx, p: Pos, flag: &str) -> bool {
     ctx.tell(player.uuid, w.denied_message(p, &s));
     true
 }
+fn entity_position(ctx: &mut Ctx, entity: i32) -> Option<Pos> {
+    let dimension = ctx.try_player()?.dimension.clone();
+    ctx.host
+        .level_entities(&dimension)
+        .into_iter()
+        .find(|(id, _, _)| *id == entity as u32)
+        .map(|(_, _, p)| p.map(|v| v.floor() as i32))
+}
 fn perm(ctx: &Ctx, node: &str) -> Result<(), String> {
     let Some(p) = ctx.try_player() else {
         return Ok(());
@@ -1033,6 +1041,20 @@ pub fn plugin() -> Plugin {
                 if container {
                     return denied(ctx, *pos, "chest-access");
                 }
+                let special = if block.contains("anvil") {
+                    Some("use-anvil")
+                } else if block.contains("big_dripleaf") {
+                    Some("use-dripleaf")
+                } else if block.contains("respawn_anchor") {
+                    Some("respawn-anchors")
+                } else if block.ends_with("_bed") || block.contains("_bed[") {
+                    Some("sleep")
+                } else {
+                    None
+                };
+                if let Some(flag) = special {
+                    return denied(ctx, *pos, flag) || denied(ctx, *pos, "interact");
+                }
                 if ["door", "button", "lever", "gate", "trapdoor"]
                     .iter()
                     .any(|s| block.contains(s))
@@ -1048,10 +1070,15 @@ pub fn plugin() -> Plugin {
                 }
                 denied(ctx, target, "block-place")
             }
-            Action::InteractEntity { .. } => ctx
-                .try_player()
-                .map(|p| p.position.map(|v| v.floor() as i32))
-                .is_some_and(|at| denied(ctx, at, "interact")),
+            Action::InteractEntity { entity, kind } => {
+                let Some(at) = entity_position(ctx, *entity) else {
+                    return false;
+                };
+                if kind.contains("item_frame") && denied(ctx, at, "item-frame-rotation") {
+                    return true;
+                }
+                denied(ctx, at, "interact")
+            }
             Action::ContainerOpen { .. } => ctx
                 .try_player()
                 .map(|p| p.position.map(|v| v.floor() as i32))
@@ -1134,11 +1161,19 @@ pub fn plugin() -> Plugin {
             if let Some(v) = victim {
                 return denied(ctx, v.position.map(|v| v.floor() as i32), "pvp");
             }
-            if kind != "minecraft:player" {
-                denied(ctx, p.position.map(|v| v.floor() as i32), "damage-animals")
-            } else {
-                false
-            }
+            let Some(at) = entity_position(ctx, entity) else {
+                return false;
+            };
+            let flag = match kind {
+                "minecraft:painting" => "entity-painting-destroy",
+                "minecraft:item_frame" => "entity-item-frame-destroy",
+                "minecraft:glow_item_frame" => "entity-glow-item-frame-destroy",
+                "minecraft:armor_stand" => "entity-armor-stand-destroy",
+                s if s.contains("boat") || s.contains("minecart") => "vehicle-destroy",
+                _ => "damage-animals",
+            };
+            let _ = p;
+            denied(ctx, at, flag)
         })
         .on_fire(|f| {
             let world = state()

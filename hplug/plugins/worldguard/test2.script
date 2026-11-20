@@ -1,0 +1,89 @@
+# Parent inheritance, priority, protected bulk editing and invalid mutations.
+clear-chat
+cmd tp @s 158.5 150 -34.5
+clear-chat
+cmd /sel cuboid
+clear-chat
+cmd /pos1 160,150,-32
+clear-chat
+cmd /pos2 162,152,-30
+clear-chat
+cmd rg define policy_parent
+expect Region 'policy_parent' defined
+clear-chat
+cmd rg define policy_child
+expect Region 'policy_child' defined
+clear-chat
+cmd rg setpriority policy_child 10
+expect Region 'policy_child' updated
+clear-chat
+cmd rg setparent policy_child policy_parent
+expect Region 'policy_child' updated
+clear-chat
+cmd rg flag policy_parent block-break deny
+expect Flag block-break updated
+clear-chat
+cmd setblock 160 150 -32 minecraft:stone
+clear-chat
+break 160 150 -32
+expect You don't have permission for this area
+clear-chat
+cmd execute if block 160 150 -32 minecraft:stone
+expect conditional.pass
+clear-chat
+cmd rg flag policy_child block-break allow
+expect Flag block-break updated
+clear-chat
+break 160 150 -32
+expect-none permission for this area
+wait 1
+clear-chat
+cmd execute if block 160 150 -32 minecraft:air
+expect conditional.pass
+clear-chat
+cmd setblock 160 150 -32 minecraft:stone
+clear-chat
+cmd rg flag policy_child block-place deny
+expect Flag block-place updated
+clear-chat
+cmd /set dirt
+expect Edit complete: 0 blocks changed
+clear-chat
+cmd execute if block 160 150 -32 minecraft:stone
+expect conditional.pass
+clear-chat
+cmd rg flag policy_child block-place allow
+expect Flag block-place updated
+clear-chat
+cmd /set dirt
+expect Edit complete: 27 blocks changed
+clear-chat
+cmd execute if block 160 150 -32 minecraft:dirt
+expect conditional.pass
+clear-chat
+cmd rg setparent policy_parent policy_child
+expect Region parent cycle
+clear-chat
+cmd rg info policy_parent
+expect parent None
+clear-chat
+cmd rg flag policy_child invented-flag deny
+expect Unknown flag: invented-flag
+clear-chat
+cmd rg flag policy_child block-place invalid
+expect State flags accept allow, deny, or none
+clear-chat
+cmd rg info policy_child
+expect block-place
+clear-chat
+cmd rg select policy_child
+expect Region 'policy_child' selected.
+clear-chat
+cmd rg save
+expect Regions saved
+clear-chat
+cmd rg load
+expect Regions loaded
+clear-chat
+cmd rg info policy_child
+expect priority 10
