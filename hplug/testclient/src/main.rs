@@ -174,6 +174,7 @@ struct State {
     /// open container window id (0 = none) and its last state id (for `trade`)
     container: i32,
     state_id: i32,
+    block_updates: std::collections::HashMap<[i32;3],i32>,
     /// position of the last sign whose editor the server opened (for `expect-sign-editor` / `sign`)
     sign_editor: Option<[i32; 3]>,
     /// the hashed world seed of every login / respawn packet seen: (packet, seed)
@@ -272,6 +273,9 @@ fn pump(
                     println!("CHAT: {t}");
                     st.chat.push(t);
                 }
+            }
+            cb::BLOCK_UPDATE => {
+                if let Ok(play::Clientbound::BlockUpdate(p))=play::Clientbound::decode(id,&body) { st.block_updates.insert(p.pos,p.state); }
             }
             cb::PLAYER_POSITION => {
                 if let Ok(play::Clientbound::PlayerPosition(p)) =
@@ -465,6 +469,7 @@ fn main() {
                 entities: vec![],
                 container: 0,
                 state_id: 0,
+                block_updates: Default::default(),
                 sign_editor: None,
                 seeds: vec![],
                 payloads: vec![],
@@ -504,6 +509,7 @@ fn main() {
         entities: vec![],
         container: 0,
         state_id: 0,
+                block_updates: Default::default(),
         sign_editor: None,
         seeds: vec![],
         payloads: vec![],
@@ -532,6 +538,20 @@ fn main() {
                 Duration::from_secs_f64(rest.parse().unwrap_or(1.0)),
                 &|_| false,
             ),
+            "clear-blocks" => { st.block_updates.clear(); Ok(()) }
+            "expect-block" | "expect-block-not" => {
+                let values=rest.split_whitespace().map(str::parse::<i32>).collect::<Result<Vec<_>,_>>().unwrap_or_default();
+                if values.len()!=4 { Err("expect-block X Y Z STATE_ID".into()) } else {
+                    let at=[values[0],values[1],values[2]];
+                    let expected=values[3];let equal=verb=="expect-block";
+                    let found=|s:&State| s.block_updates.get(&at).is_some_and(|state|(*state==expected)==equal);
+                    let r=pump(&mut c,&mut st,Duration::from_secs(10),&found);
+                    if found(&st) { println!("PASS {verb} {rest}");Ok(()) } else {println!("FAIL {verb} {rest}");failed+=1;r}
+                }
+            }
+            "drop" => {
+                c.send(&play::Serverbound::PlayerAction(play::PlayerAction { action:4,pos:[0,0,0],direction:0,sequence:1 }).encode()).map_err(e)
+            }
             "cmd" => {
                 println!("> /{rest}");
                 c.send(
