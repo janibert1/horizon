@@ -806,10 +806,7 @@ fn main() {
                 } else {
                     println!("> rot {v:?}");
                     c.send(
-                        &play::Serverbound::MovePlayerPosRot(play::MovePlayerPosRot {
-                            x: st.pos[0],
-                            y: st.pos[1],
-                            z: st.pos[2],
+                        &play::Serverbound::MovePlayerRot(play::MovePlayerRot {
                             yaw: v[0],
                             pitch: v[1],
                             flags: 0,

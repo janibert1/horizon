@@ -41,6 +41,15 @@ struct State {
     spectating: HashMap<u128, Return>,
     history: Vec<String>,
     log: Vec<String>,
+    /// What the flag hook decided, delivered from the next tick task: the hook runs while the hub is
+    /// taken out of the game, so `tell`, `online` and `console` only work from a tick.
+    outbox: Vec<Out>,
+}
+
+enum Out {
+    Alert(String),
+    Verbose(String),
+    Console(String),
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -161,20 +170,34 @@ fn alert_staff(ctx: &mut Ctx, line: &str, console: bool) {
     }
 }
 
-fn tell_verbose(ctx: &mut Ctx, line: &str, console: bool) {
-    let staff: Vec<u128> = {
-        let s = state();
-        ctx.online()
-            .iter()
-            .filter(|p| s.verbose.contains(&p.uuid))
-            .map(|p| p.uuid)
-            .collect()
-    };
-    for uuid in staff {
-        ctx.tell(uuid, line);
+/// Deliver what the flag hook queued (from a tick, where players can be told).
+fn deliver(ctx: &mut Ctx) {
+    let out = std::mem::take(&mut state().outbox);
+    if out.is_empty() {
+        return;
     }
-    if console {
-        println!("{}", logic::plain(line));
+    let online = ctx.online();
+    for item in out {
+        let (line, to_alerts) = match item {
+            Out::Alert(line) => (line, true),
+            Out::Verbose(line) => (line, false),
+            Out::Console(command) => {
+                ctx.console(command);
+                continue;
+            }
+        };
+        let staff: Vec<u128> = {
+            let s = state();
+            let set = if to_alerts { &s.alerts } else { &s.verbose };
+            online
+                .iter()
+                .filter(|p| set.contains(&p.uuid))
+                .map(|p| p.uuid)
+                .collect()
+        };
+        for uuid in staff {
+            ctx.tell(uuid, &line);
+        }
     }
 }
 
@@ -224,11 +247,19 @@ fn flagged(ctx: &mut Ctx, f: &AnticheatFlag) {
         ],
     );
     // /grim verbose shows every flag, without buffers.
-    tell_verbose(ctx, &line, cfg.print_verbose_to_console);
+    if cfg.print_verbose_to_console {
+        println!("{}", logic::plain(&line));
+    }
+    state().outbox.push(Out::Verbose(line.clone()));
     let Some(group) = group else { return };
     for rule in group.rules.iter().filter(|r| r.fires(group_vl)) {
         match rule.command.as_str() {
-            "[alert]" => alert_staff(ctx, &line, cfg.print_alerts_to_console),
+            "[alert]" => {
+                if cfg.print_alerts_to_console {
+                    println!("{}", logic::plain(&line));
+                }
+                state().outbox.push(Out::Alert(line.clone()));
+            }
             "[log]" => state()
                 .log
                 .push(logic::log_line(now, f.name, &display, check_vl, &verbose)),
@@ -248,7 +279,7 @@ fn flagged(ctx: &mut Ctx, f: &AnticheatFlag) {
                         check_vl,
                         &format!("punishment run: {command}"),
                     ));
-                    ctx.console(command);
+                    state().outbox.push(Out::Console(command));
                 } else {
                     state().log.push(logic::log_line(
                         now,
@@ -584,7 +615,8 @@ pub fn plugin() -> Plugin {
         // plugin.yml: command grim (alias grimac); each subcommand has its own grim.* node, checked inside.
         .command("grim [sub:word] [rest:text]", 0, |ctx, args| {
             let sub = args.get(0).cloned();
-            let rest = args.get(1).cloned().unwrap_or_default();
+            // `text` arrives split into words: the rest of the line is those words joined.
+            let rest = args.rest(1);
             grim(ctx, sub.as_deref(), &rest)
         })
         .alias("grimac")
@@ -628,6 +660,7 @@ pub fn plugin() -> Plugin {
             s.spectating.remove(&uuid);
         })
         .on_anticheat_flag(flagged)
+        .every(1, deliver)
         .every(20, |ctx| flush(ctx))
         .on_stop(|ctx| flush(ctx))
 }
