@@ -8,14 +8,14 @@ expect Preview: 8 reversible changes (no world changes)
 cmd execute if block -2 109 -2 minecraft:granite run say CP_PREVIEW_PRESERVED_WORLD
 expect CP_PREVIEW_PRESERVED_WORLD
 cmd setblock 4 108 2 minecraft:bedrock
-cmd summon minecraft:cow 4.5 109 2.5 {Tags:["co_fixture"],NoAI:1b,PersistenceRequired:1b}
+cmd summon minecraft:cow 4.25 109 2.75 {Tags:["co_fixture"],NoAI:1b,PersistenceRequired:1b}
 cmd kill @e[type=minecraft:cow,tag=co_fixture]
 wait 1
 cmd co lookup u:Tester t:1h r:8 a:kill i:cow
 expect kill minecraft:cow
 cmd co rollback u:Tester t:1h r:8 a:kill i:cow
 expect Operation completed: 1 applied, 0 skipped
-cmd execute if entity @e[type=minecraft:cow,tag=co_fixture] run say CP_ENTITY_RECREATED
+cmd execute positioned 4.25 109 2.75 if entity @e[type=minecraft:cow,tag=co_fixture,distance=..0.05] run say CP_ENTITY_RECREATED
 expect CP_ENTITY_RECREATED
 cmd co restore u:Tester t:1h r:8 a:kill i:cow
 expect Operation completed: 1 applied, 0 skipped

@@ -1084,24 +1084,37 @@ fn apply(ctx: &mut Ctx, step: &Step) -> Result<Option<Applied>, String> {
                     return Err("invalid entity NBT".into());
                 }
                 let [x, y, z] = row.pos;
+                let mut position = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
+                if let Some(saved) = tag.get(&"Pos".into()) {
+                    let hplug::audit::NbtTag::List(values) = saved else {
+                        return Err("invalid entity position".into());
+                    };
+                    if values.len() != 3 {
+                        return Err("invalid entity position".into());
+                    }
+                    for (coordinate, value) in position.iter_mut().zip(values) {
+                        *coordinate = match value {
+                            hplug::audit::NbtTag::Double(bits) => f64::from_bits(*bits),
+                            hplug::audit::NbtTag::Float(bits) => f64::from(f32::from_bits(*bits)),
+                            _ => return Err("invalid entity position".into()),
+                        };
+                        if !coordinate.is_finite() {
+                            return Err("invalid entity position".into());
+                        }
+                    }
+                }
                 if ctx
                     .host
-                    .summon_with_uuid(
-                        dim,
-                        kind,
-                        [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
-                        tag,
-                        uuid,
-                    )
+                    .summon_with_uuid(dim, kind, position, tag, uuid)
                     .is_none()
                 {
                     return Err("entity restore refused".into());
                 }
             } else {
-                let Some((world, id, _)) = existing else {
+                let Some((world, id, existing_kind)) = existing else {
                     return Ok(None);
                 };
-                if world != dim || !ctx.host.remove_entity(dim, id) {
+                if world != dim || existing_kind != *kind || !ctx.host.remove_entity(dim, id) {
                     return Ok(None);
                 }
             }
