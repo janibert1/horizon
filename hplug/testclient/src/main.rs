@@ -5,6 +5,7 @@
 //! Script ops (separated by `;`):  wait N (seconds, keeps answering the server) | cmd TEXT (a slash command)
 //!   | chat TEXT | expect TEXT (substring of a chat line that arrives within 10 s) | break X Y Z (start-destroy)
 //!   | chat TEXT (unsigned chat message) | expect-none TEXT (no chat line with TEXT within 3 s)
+//!   | clear-chat (discard received chat before a repeated-response assertion)
 //!   | click SLOT [BUTTON [MODE]] | close (operate a real open container)
 //!   | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
 //!   | expect-sign-editor (the server opened a sign editor within 10 s) | sign X Y Z l1|l2|l3|l4 (write the front of the sign being edited)
@@ -33,6 +34,13 @@ fn arg(name: &str) -> Option<String> {
     a.iter()
         .position(|x| x == name)
         .and_then(|i| a.get(i + 1).cloned())
+}
+// The headless client has no resource-pack language table. Resolve the vanilla
+// announcement used by captured `execute ... run say` without losing its args.
+fn chat_language() -> &'static horizon_protocol::text::Language {
+    static LANGUAGE: std::sync::OnceLock<horizon_protocol::text::Language> =
+        std::sync::OnceLock::new();
+    LANGUAGE.get_or_init(|| [("chat.type.announcement".into(), "[%s] %s".into())].into())
 }
 fn raw(id: i32, f: impl FnOnce(&mut Writer)) -> Vec<u8> {
     let mut w = Writer::new();
@@ -248,7 +256,7 @@ fn pump(
                 if let Ok(play::Clientbound::DisguisedChat(p)) =
                     play::Clientbound::decode(id, &body)
                 {
-                    let t = horizon_protocol::text::plain(&p.message, &Default::default());
+                    let t = horizon_protocol::text::plain(&p.message, chat_language());
                     println!("CHAT: {t}");
                     st.chat.push(t);
                 }
@@ -257,7 +265,7 @@ fn pump(
                 if let Ok(play::Clientbound::SystemChat(p)) = play::Clientbound::decode(id, &body)
                     && !p.overlay
                 {
-                    let t = horizon_protocol::text::plain(&p.content, &Default::default());
+                    let t = horizon_protocol::text::plain(&p.content, chat_language());
                     println!("CHAT: {t}");
                     st.chat.push(t);
                 }
@@ -509,6 +517,10 @@ fn main() {
     for op in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let (verb, rest) = op.split_once(' ').unwrap_or((op, ""));
         let res: Result<(), String> = match verb {
+            "clear-chat" => {
+                st.chat.clear();
+                Ok(())
+            }
             "wait" => pump(
                 &mut c,
                 &mut st,
