@@ -147,47 +147,14 @@ impl Runtime {
                     before.state.split('[').next().unwrap_or(""),
                     after.state.split('[').next().unwrap_or(""),
                 );
-                let key = match event.actor.cause.as_str() {
-                    "explosion" => "explosions",
-                    "piston" | "pistons" => "pistons",
-                    "block-burn" => "block-burn",
-                    "block-ignite" => "block-ignite",
-                    "water-flow" => "water-flow",
-                    "lava-flow" => "lava-flow",
-                    "worldedit" => "worldedit",
-                    "tree-growth" => "tree-growth",
-                    "vine-growth" => "vine-growth",
-                    "mushroom-growth" => "mushroom-growth",
-                    "leaf-decay" => "leaf-decay",
-                    _ => {
-                        if event.actor.uuid.is_some() {
-                            if matches!(new, "minecraft:air" | "minecraft:cave_air") {
-                                "block-break"
-                            } else {
-                                "block-place"
-                            }
-                        } else if new == "minecraft:water" || old == "minecraft:water" {
-                            "water-flow"
-                        } else if new == "minecraft:lava" || old == "minecraft:lava" {
-                            "lava-flow"
-                        } else if new.contains("fire") {
-                            "block-ignite"
-                        } else if old.contains("leaves") && new.ends_with(":air") {
-                            "leaf-decay"
-                        } else if old.contains("sapling") || new.contains("log") {
-                            "tree-growth"
-                        } else if new.contains("mushroom") {
-                            "mushroom-growth"
-                        } else if new.contains("vine") {
-                            "vine-growth"
-                        } else if new.contains("sculk") {
-                            "sculk-spread"
-                        } else {
-                            "natural-break"
-                        }
-                    }
-                };
-                if !c.enabled(&event.dimension, key) {
+                if !c.record_block(
+                    &event.dimension,
+                    &event.actor.cause,
+                    event.actor.uuid.is_some(),
+                    old,
+                    new,
+                    before.nbt != after.nbt,
+                ) {
                     return;
                 }
                 Change::Block {

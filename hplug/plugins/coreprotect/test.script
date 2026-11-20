@@ -18,6 +18,8 @@ cmd co undo
 expect Operation completed: 1 applied, 0 skipped
 cmd execute if block 1 109 0 minecraft:air run say CP_UNDONE
 expect CP_UNDONE
+cmd execute if block 1 109 0 minecraft:diamond_block run say CP_FALSE_WORLD_CONDITION
+expect-none CP_FALSE_WORLD_CONDITION
 # Negative control: absent user cannot match the earlier event.
 cmd co lookup u:DefinitelyAbsent t:1h r:5 a:block
 expect No results found

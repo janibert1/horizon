@@ -120,6 +120,61 @@ impl Config {
             .and_then(Yaml::as_bool)
             .unwrap_or_else(|| self.boolean(key, true))
     }
+    /// Environmental housekeeping (leaf distance/redstone state) is not a block break/place.
+    pub fn record_block(
+        &self,
+        world: &str,
+        cause: &str,
+        player: bool,
+        old: &str,
+        new: &str,
+        metadata_changed: bool,
+    ) -> bool {
+        if !player && cause.is_empty() && old == new && !metadata_changed {
+            return false;
+        }
+        let key = match cause {
+            "explosion" => "explosions",
+            "piston" | "pistons" => "pistons",
+            "block-burn" => "block-burn",
+            "block-ignite" => "block-ignite",
+            "water-flow" => "water-flow",
+            "lava-flow" => "lava-flow",
+            "worldedit" => "worldedit",
+            "tree-growth" => "tree-growth",
+            "vine-growth" => "vine-growth",
+            "mushroom-growth" => "mushroom-growth",
+            "leaf-decay" => "leaf-decay",
+            _ => {
+                if player {
+                    if matches!(new, "minecraft:air" | "minecraft:cave_air") {
+                        "block-break"
+                    } else {
+                        "block-place"
+                    }
+                } else if new == "minecraft:water" || old == "minecraft:water" {
+                    "water-flow"
+                } else if new == "minecraft:lava" || old == "minecraft:lava" {
+                    "lava-flow"
+                } else if new.contains("fire") {
+                    "block-ignite"
+                } else if old.contains("leaves") && new.ends_with(":air") {
+                    "leaf-decay"
+                } else if old.contains("sapling") || new.contains("log") {
+                    "tree-growth"
+                } else if new.contains("mushroom") {
+                    "mushroom-growth"
+                } else if new.contains("vine") {
+                    "vine-growth"
+                } else if new.contains("sculk") {
+                    "sculk-spread"
+                } else {
+                    "natural-break"
+                }
+            }
+        };
+        self.enabled(world, key)
+    }
     pub fn capacity(&self) -> usize {
         self.integer("horizon-queue-capacity", 65536)
             .clamp(64, 1_000_000) as usize
@@ -137,6 +192,50 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn environmental_state_housekeeping_does_not_saturate_block_history() {
+        let c = Config::default();
+        assert!(!c.record_block(
+            "world",
+            "",
+            false,
+            "minecraft:oak_leaves",
+            "minecraft:oak_leaves",
+            false
+        ));
+        assert!(c.record_block(
+            "world",
+            "",
+            true,
+            "minecraft:oak_leaves",
+            "minecraft:oak_leaves",
+            false
+        ));
+        assert!(c.record_block(
+            "world",
+            "tree-growth",
+            false,
+            "minecraft:oak_leaves",
+            "minecraft:oak_leaves",
+            false
+        ));
+        assert!(c.record_block(
+            "world",
+            "",
+            false,
+            "minecraft:stone",
+            "minecraft:air",
+            false
+        ));
+        assert!(!c.record_block(
+            "world",
+            "water-flow",
+            false,
+            "minecraft:air",
+            "minecraft:water",
+            false
+        ));
+    }
     #[test]
     fn world_files_inherit_global_settings_and_reload_without_reading_language() {
         let unique = std::time::SystemTime::now()

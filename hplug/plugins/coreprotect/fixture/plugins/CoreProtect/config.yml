@@ -148,5 +148,5 @@ username-changes: true
 worldedit: true
 
 # Test-only bounded worker settings.
-horizon-queue-capacity: 512
+horizon-queue-capacity: 65536
 horizon-query-timeout-ms: 2000
