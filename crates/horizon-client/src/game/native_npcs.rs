@@ -58,23 +58,25 @@ impl Game<'_> {
     /// The entity of the level in place that `words` names, with its type: the UUIDs the level
     /// remembers, checked against its entities (a remembered id may belong to an entity that is gone).
     fn uuid_holder_here(&self, words: [i32; 4]) -> Option<(u32, String)> {
-        let id = self
-            .persist
+        // Dead holders remain in persistence until cleanup. A restored entity can
+        // already hold the same UUID; a stale first match must not hide that live one.
+        self.persist
             .uuids
             .iter()
-            .find(|(_, w)| **w == words)
-            .map(|(id, _)| *id)?;
-        let t = self.level_entity(i32::try_from(id).ok()?)?;
-        if let Target::Mob(m) = t
-            && !self.mobs.iter().any(|x| x.id == m && !x.removed)
-        {
-            return None;
-        }
-        // The mod API has no natural fence knots (#13036).
-        if let Target::Knot(_) = t {
-            return None;
-        }
-        Some((id, self.target_type(t)))
+            .filter(|(_, w)| **w == words)
+            .find_map(|(&id, _)| {
+                let t = self.level_entity(i32::try_from(id).ok()?)?;
+                if let Target::Mob(m) = t
+                    && !self.mobs.iter().any(|x| x.id == m && !x.removed)
+                {
+                    return None;
+                }
+                // The mod API has no natural fence knots (#13036).
+                if let Target::Knot(_) = t {
+                    return None;
+                }
+                Some((id, self.target_type(t)))
+            })
     }
     /// The `minecraft:marker` entities of the loaded level `dimension`: each one's id, its position
     /// and its `data` compound (empty for a marker saved without data), as `/data get entity <marker>

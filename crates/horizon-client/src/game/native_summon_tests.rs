@@ -146,3 +146,35 @@ fn a_merge_changes_a_field_and_a_player_is_refused() {
             .is_err()
     );
 }
+
+#[test]
+#[ignore = "needs prepared resources in HORIZON_TEST_RESOURCES"]
+fn restored_uuid_is_visible_past_stale_persistence_holders() {
+    let mut game = game();
+    let dim = game.dim.id();
+    let uuid = 0x2244_6688_aacc_eeff_1020_3040_5060_7080u128;
+    let id = game
+        .native_summon_with_uuid(dim, "minecraft:cow", AT, Compound::new(), uuid)
+        .unwrap();
+    let words = horizon_client::lan::playerdata::uuid_ints(uuid);
+    // Model deferred persistence cleanup. Pick the last remembered id as the
+    // living entity so earlier matching entries are guaranteed to be stale.
+    for stale in 10_000..10_016 {
+        game.persist.uuids.insert(stale, words);
+    }
+    let live = *game
+        .persist
+        .uuids
+        .iter()
+        .filter(|(_, value)| **value == words)
+        .last()
+        .unwrap()
+        .0;
+    game.mobs.iter_mut().find(|m| m.id == id).unwrap().id = live;
+    assert_eq!(
+        game.native_entity_by_uuid(uuid),
+        Some((dim.into(), live, "minecraft:cow".into()))
+    );
+    assert!(game.native_audit_remove_entity(dim, uuid, "minecraft:cow"));
+    assert_eq!(game.native_entity_by_uuid(uuid), None);
+}
