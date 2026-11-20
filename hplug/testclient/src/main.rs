@@ -181,6 +181,8 @@ struct State {
     seeds: Vec<(&'static str, i64)>,
     /// every plugin-channel message received: (channel, hex of the data)
     payloads: Vec<(String, String)>,
+    /// `payload` and `cmd` move this: `expect-payload` looks at what arrived after the last request
+    mark: usize,
 }
 
 /// Pump packets for up to `d`, answering the server; returns early when `stop` says so.
@@ -473,6 +475,7 @@ fn main() {
                 sign_editor: None,
                 seeds: vec![],
                 payloads: vec![],
+        mark: 0,
             };
             let r = pump(&mut c, &mut st, Duration::from_secs(8), &|_| false);
             let ok = matches!(&r, Err(m) if m.contains(t.as_str()));
@@ -513,6 +516,7 @@ fn main() {
         sign_editor: None,
         seeds: vec![],
         payloads: vec![],
+        mark: 0,
     };
     if let Some(seconds) = arg("--plugin-stdio") {
         let result = plugin_bridge(&mut c, &mut st, seconds.parse().unwrap_or(120.0));
@@ -554,6 +558,7 @@ fn main() {
             }
             "cmd" => {
                 println!("> /{rest}");
+                st.mark = st.payloads.len();
                 c.send(
                     &play::Serverbound::ChatCommand(play::ChatCommand {
                         command: rest.into(),
@@ -910,6 +915,7 @@ fn main() {
                     Err(m) => Err(m),
                     Ok(data) => {
                         println!("> payload {channel} ({} bytes)", data.len());
+                st.mark = st.payloads.len();
                         c.send(&raw(ids::play::serverbound::CUSTOM_PAYLOAD, |w| {
                             w.string(channel);
                             w.data.extend_from_slice(&data);
@@ -923,7 +929,7 @@ fn main() {
             "expect-payload" | "expect-payload-none" => {
                 let (channel, prefix) = rest.split_once(' ').unwrap_or((rest, ""));
                 let (channel, prefix) = (channel.to_owned(), prefix.trim().to_lowercase());
-                let start = st.payloads.len();
+                let start = st.mark.min(st.payloads.len());
                 let found = |s: &State| s.payloads[start..].iter().any(|(c, h)| *c == channel && h.starts_with(&prefix));
                 let want = verb == "expect-payload";
                 let wait = if want { Duration::from_secs(10) } else { Duration::from_secs(3) };

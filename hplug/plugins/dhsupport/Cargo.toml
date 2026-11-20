@@ -1,0 +1,12 @@
+[package]
+name = "hplug-plugin-dhsupport"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+hplug = { path = "../../sdk" }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+yaml-rust2 = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+xz4rust = "0.2.3"
