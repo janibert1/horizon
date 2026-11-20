@@ -52,7 +52,9 @@ expect Configuration reloaded
 # Real menu transaction: shift-click the first hotbar slot into a chest.
 cmd item replace entity Tester hotbar.0 with minecraft:diamond 3
 cmd setblock 3 109 0 minecraft:chest
+wait 1
 use 3 109 0
+wait 1
 click 54 0 1
 close
 cmd execute if items block 3 109 0 container.0 minecraft:diamond run say CP_CONTAINER_ADDED
