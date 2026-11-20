@@ -51,6 +51,12 @@ pub enum Mutation {
         stack: String,
         amount: u32,
     },
+    /// Accepted personal ender-store transfer; withdrawn means the player gains items.
+    EnderTransfer {
+        withdrawn: bool,
+        stack: String,
+        amount: u32,
+    },
     SignChanged {
         front: bool,
         lines: Vec<String>,

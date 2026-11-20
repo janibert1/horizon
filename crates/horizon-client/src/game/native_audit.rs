@@ -96,6 +96,24 @@ impl Game<'_> {
             },
         });
     }
+    pub(super) fn audit_ender_slot(&self, pos: [i32;3], before:&Option<ItemStack>, after:&Option<ItemStack>) {
+        if !audit::enabled() || !self.native_authoritative() || before == after { return; }
+        let emit = |stack:&ItemStack, amount:u32, withdrawn:bool| {
+            if amount == 0 { return; }
+            let mut actor=audit::current_actor(); actor.cause="ender".into();
+            audit::emit(Event { dimension:self.dim.id().into(), pos, actor,
+                mutation:Mutation::EnderTransfer { withdrawn, amount, stack:horizon_client::snbt::to_snbt(&save::item_to_nbt(stack)) } });
+        };
+        if let (Some(a),Some(b))=(before,after) {
+            let mut a_id=a.clone();let mut b_id=b.clone();a_id.count=1;b_id.count=1;
+            if a_id==b_id {
+                if a.count>b.count { emit(a,a.count-b.count,true); } else { emit(b,b.count-a.count,false); }
+                return;
+            }
+        }
+        if let Some(a)=before { emit(a,a.count,true); }
+        if let Some(b)=after { emit(b,b.count,false); }
+    }
     pub(super) fn audit_item(&mut self, stack: &ItemStack, amount: u32, picked_up: bool) {
         if !audit::enabled() || !self.native_authoritative() || amount == 0 {
             return;

@@ -2843,6 +2843,11 @@ impl Game<'_> {
                     let _actor = horizon_client::audit::actor_scope(horizon_client::audit::Actor {
                         uuid: Some(guest.uuid), name: guest.name.clone(), cause: "container".into(),
                     });
+                    if matches!(slots,Some(Slots::Ender)) {
+                        for (old,new) in before.iter().zip(after.iter()) {
+                            self.audit_ender_slot(guest.position.map(|v|v.floor() as i32),old,new);
+                        }
+                    }
                     let parts = match slots {
                         Some(Slots::Block(key)) if key.1 != super::minecarts::CART_KEY_Y => vec![(key, before.len())],
                         Some(Slots::Double(a,b)) => vec![(a,27),(b,27)],

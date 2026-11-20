@@ -1556,7 +1556,9 @@ impl Game<'_> {
             self.eject_cart_mobs(i);
         }
         self.release_vehicle_container(c.id);
+        let audit=self.audit_nonmob_event(super::commands::Target::Cart(c.id),false);
         self.carts.retain(|x| x.id != c.id);
+        if let Some(event)=audit { horizon_client::audit::emit(event); }
         // ExplosionInteraction.TNT: the tnt_explosion_drop_decay rule.
         let interaction = self.destroy_type("tnt_explosion_drop_decay");
         // MinecartTNT.isPrimed (fuse > -1): a cart that ran into a wall or
@@ -1939,7 +1941,9 @@ impl Game<'_> {
             } else {
                 self.eject_cart_mobs(i);
                 self.release_vehicle_container(id);
+                let audit=self.audit_nonmob_event(super::commands::Target::Cart(id),false);
                 self.carts.remove(i);
+                if let Some(event)=audit { horizon_client::audit::emit(event); }
             }
             // After the ticked cart is stored: a mod reads and changes the cart as it is now.
             self.native_tick_post_one(&round, id, kind);
@@ -2062,7 +2066,9 @@ impl Game<'_> {
         } else {
             self.eject_cart_mobs(i);
             self.release_vehicle_container(c.id);
+            let audit=self.audit_nonmob_event(super::commands::Target::Cart(c.id),false);
             self.carts.remove(i);
+            if let Some(event)=audit { horizon_client::audit::emit(event); }
             self.riding = None;
         }
         // AbstractMinecart.activateMinecart: a powered activator rail ejects
@@ -2201,6 +2207,7 @@ impl Game<'_> {
         self.carts.push(cart);
         let id = self.next_entity;
         self.apply_vehicle_stack_config(super::commands::Target::Cart(id), kind.id(), stack, true);
+        if let Some(event)=self.audit_nonmob_event(super::commands::Target::Cart(id),true) { horizon_client::audit::emit(event); }
         if self.serving.is_some() || self.options.dedicated.is_some() {
             let cart = self.carts.last().unwrap();
             self.native_vehicle_create(
@@ -2452,8 +2459,10 @@ impl Game<'_> {
             self.eject_cart_mobs(i);
             let id = self.carts[i].id;
             self.release_vehicle_container(id);
+            let audit=self.audit_nonmob_event(super::commands::Target::Cart(id),false);
             let mut c = self.carts.remove(i);
             self.explode_cart(&mut c, arrow_velocity.length_squared());
+            if let Some(event)=audit { horizon_client::audit::emit(event); }
             return;
         }
         self.hurt_cart(i, damage, creative, false);
@@ -2533,7 +2542,9 @@ impl Game<'_> {
                 ];
                 self.native_vehicle_destroy(self.carts[i].kind.id(), at);
             }
+            let audit=if tnt_prime { None } else { self.audit_nonmob_event(super::commands::Target::Cart(id),false) };
             let mut c = self.carts.remove(i);
+            if let Some(event)=audit { horizon_client::audit::emit(event); }
             if c.kind == CartKind::Tnt && (fire || speed >= f64::from(0.01f32)) {
                 // MinecartTNT.destroy: prime instead of breaking.
                 if c.fuse < 0 {

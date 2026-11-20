@@ -1345,6 +1345,7 @@ impl Game<'_> {
         // then setYRot(direction.toYRot()).
         self.apply_vehicle_stack_config(super::commands::Target::Boat(id), &kind, &stack, false);
         self.set_boat_yaw(id, yaw);
+        if let Some(event)=self.audit_nonmob_event(super::commands::Target::Boat(id),true) { horizon_client::audit::emit(event); }
         if self.serving.is_some() || self.options.dedicated.is_some() {
             let boat = self.boats.last().unwrap();
             self.native_vehicle_create(
@@ -1399,6 +1400,7 @@ impl Game<'_> {
             &stack,
             false,
         );
+        if let Some(event)=self.audit_nonmob_event(super::commands::Target::Cart(id),true) { horizon_client::audit::emit(event); }
         if self.serving.is_some() || self.options.dedicated.is_some() {
             let cart = self.carts.last().unwrap();
             self.native_vehicle_create(
