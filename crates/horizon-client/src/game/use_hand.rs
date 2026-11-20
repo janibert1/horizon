@@ -28,6 +28,29 @@ impl Game<'_> {
                 self.use_failed = true;
                 return Ok(true);
             }
+            if horizon_client::audit::active() && self.native_authoritative() {
+                let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
+                if let Some(block) = self.pack.assets.registry.state(state) {
+                    let mut pos = hit.pos;
+                    if block.name.ends_with("_door")
+                        && block
+                            .properties
+                            .iter()
+                            .any(|(key, value)| key == "half" && value == "upper")
+                    {
+                        pos[1] -= 1;
+                    }
+                    horizon_client::audit::emit(horizon_client::audit::Event {
+                        dimension: self.dim.id().into(),
+                        pos,
+                        actor: horizon_client::audit::current_actor(),
+                        mutation: horizon_client::audit::Mutation::Interaction {
+                            material: block.name.clone(),
+                            main_hand: self.hand == Hand::Main,
+                        },
+                    });
+                }
+            }
         }
         // MultiPlayerGameMode.useItemOn: blocks react first.
         let block_phase = horizon_client::spans::guard("use_block");

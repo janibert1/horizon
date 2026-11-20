@@ -44,6 +44,11 @@ pub enum Mutation {
         uuid: String,
         nbt: String,
     },
+    /// A block click after both cancellation hook chains have accepted it.
+    Interaction {
+        material: String,
+        main_hand: bool,
+    },
     Chat(String),
     Command(String),
     Item {

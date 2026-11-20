@@ -630,7 +630,14 @@ impl Game<'_> {
                 },
                 mutation: horizon_client::audit::Mutation::SignChanged {
                     front: p.front,
-                    lines: p.lines.to_vec(),
+                    // Persist exactly what the world stored, with both faces in schema order.
+                    lines: sign
+                        .front
+                        .lines
+                        .iter()
+                        .chain(sign.back.lines.iter())
+                        .cloned()
+                        .collect(),
                 },
             });
         }
