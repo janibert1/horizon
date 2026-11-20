@@ -126,7 +126,7 @@ histories, or validate every reference in a 5 GiB database automatically.
   canonical dictionaries/state, journal/flags and cross-table same-second commit order,
   conservative Bukkit conversion/refusal, immutable history overlays, pagination/count,
   orphan cleanup, queue/query bounds and resumable import with byte-identical source.
-- Strict pure all-target Clippy: **PASS** (1.42 s, warnings denied).
+- Strict pure all-target Clippy: **PASS** (1.76 s, warnings denied; parity-clippy.log).
 - Full-feature Clippy remains blocked by an existing `horizon-core` unknown lint
   `clippy::chunks_exact_to_as_chunks`; no unrelated source was changed to bypass it.
   The full engine/plugin feature combination compiled in the protocol run.
@@ -154,7 +154,7 @@ histories, or validate every reference in a 5 GiB database automatically.
   a block event can encode before and after. Full-inventory captures and scheduler
   tails exceed 50 us. This does **not** prove the whole-event overhead target under
   production load, nor a per-event latency ceiling.
-- Original fourteen engine/SDK patches checked/applied and **cargo check passed** (3m22s) on pinned `ti-nov12b` (`784ab350b6`), copying only the PR plugin and no shared SDK. Expanded 22-patch series applies sequentially to that isolated checkout; its compile check is pending. Patch04 excludes the unrelated WorldEdit module line; patch19 context excludes unrelated test-client fields.
+- Original fourteen engine/SDK patches checked/applied and **cargo check passed** (3m22s) on pinned `ti-nov12b` (`784ab350b6`), copying only the PR plugin and no shared SDK. Expanded 22-patch series applies sequentially to that isolated checkout; its **cargo check passes** (1m12s; isolated-expanded-build.log). Patch04 excludes the unrelated WorldEdit module line; patch19 context excludes unrelated test-client fields.
 - Expanded full-feature `cargo check -p hplug-plugin-coreprotect`: **PASS** (34.86s; parity-check2.log). Four-script protocol suite is pending.
 - Synthetic offline importer: **PASS**, 25,000 block rows +1,000 item rows +5 dictionary/user/world rows, 2,953,216-byte source. Batch250, stop after3 chunks (`rows=500 complete=false`), resume119 chunks (`rows=25505 complete=true`). All original rowid/value/BLOB table digests match, checkpoints complete and source SHA-256 unchanged (import-rehearsal.log). Empty-table chunks count toward the limit; no production database was used. This is correctness evidence, not a 5.1 GiB throughput benchmark.
 - No production data writes/imports or service restarts; no cutover-readiness claim.
