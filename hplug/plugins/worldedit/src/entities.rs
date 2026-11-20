@@ -145,10 +145,10 @@ pub(super) fn tick_butcher(ctx: &mut Ctx) {
         if !hplug_plugin_claims::may_build(ctx, task.uuid, &task.dimension, p)
             || !ctx
                 .host
-                .may_build(task.uuid, &task.name, &task.dimension, p, "damage")
+                .may_build(task.uuid, &task.name, &task.dimension, p, "break")
             || !BUILD_CHECK
                 .get()
-                .is_none_or(|f| f(ctx, task.uuid, &task.name, &task.dimension, p, "break"))
+                .is_none_or(|f| f(ctx, task.uuid, &task.name, &task.dimension, p, "damage"))
         {
             continue;
         }

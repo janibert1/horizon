@@ -52,6 +52,7 @@ cmd execute if entity @e[type=minecraft:cow,tag=we_clipboard,x=128,y=170,z=-32,d
 expect conditional.pass
 clear-chat
 cmd tp @s 148.5 170 -32.5
+expect-pos 148.5 170 -32.5 0.5
 clear-chat
 cmd summon minecraft:zombie 148.5 170 -31.5 {NoAI:1b,NoGravity:1b,Tags:["we_butcher"]}
 clear-chat
