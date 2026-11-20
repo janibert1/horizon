@@ -53,6 +53,7 @@ struct State {
     worker: Option<Worker>,
     inspect: HashSet<u128>,
     previews: HashMap<String, Preview>,
+    preview_turn: usize,
     preview_resets: VecDeque<(u128, String, [i32; 3])>,
     filters: HashMap<String, Filter>,
     pages: HashMap<String, Vec<Record>>,
@@ -571,11 +572,23 @@ impl Runtime {
             }
         }
         let mut drawn = 0;
-        for (owner, preview) in &mut state.previews {
-            let Some(uuid) = hplug::parse_uuid(owner) else {
+        let mut viewers = state.previews.keys().cloned().collect::<Vec<_>>();
+        viewers.sort();
+        let per_viewer = 64 / viewers.len().max(1);
+        if !viewers.is_empty() {
+            let rotation = state.preview_turn % viewers.len();
+            viewers.rotate_left(rotation);
+            state.preview_turn = state.preview_turn.wrapping_add(1);
+        }
+        for owner in viewers {
+            if started.elapsed().as_millis() >= 5 {
+                break;
+            }
+            let preview = state.previews.get_mut(&owner).expect("preview viewer");
+            let Some(uuid) = hplug::parse_uuid(&owner) else {
                 continue;
             };
-            for _ in 0..preview.blocks.len().min(64 - drawn) {
+            for _ in 0..preview.blocks.len().min(per_viewer).min(64 - drawn) {
                 let (world, pos, target) = &preview.blocks[preview.cursor];
                 ctx.host
                     .audit_preview_block(uuid, dimension(world), *pos, Some(target));
