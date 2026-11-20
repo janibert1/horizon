@@ -36,6 +36,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 pub mod region_rules;
+pub mod entities;
+pub use entities::{entity_info, nbt_get, nbt_i64, nbt_str, EntityInfo, EntityJoin, Nbt, NbtCompound};
 pub use region_rules::RegionRule;
 
 /// Handle of a scheduled task, for [`Ctx::cancel`]. Paper: `BukkitTask#getTaskId`.
@@ -333,6 +335,7 @@ pub struct Plugin {
     explosion_source: Vec<region_rules::ExplosionSourceFn>,
     cmd_filter: Vec<CommandFilterFn>,
     every: Vec<(u64, TickFn)>,
+    ent: entities::Handlers,
     shared: Mutex<Shared>,
 }
 
@@ -375,6 +378,7 @@ impl Plugin {
             explosion_source: vec![],
             cmd_filter: vec![],
             every: vec![],
+            ent: Default::default(),
             shared: Default::default(),
         }
     }
@@ -670,6 +674,25 @@ impl Plugin {
     /// `Host`, so the closure only sees [`Damage`]. Return true to cancel the damage.
     pub fn on_damage(mut self, f: impl Fn(&Damage) -> bool + Send + Sync + 'static) -> Self {
         self.damage.push(Box::new(f));
+        self
+    }
+    /// Paper: `EntitySpawnEvent` / `CreatureSpawnEvent` / `ItemSpawnEvent` (hook `entity_join_level`): an entity joins a
+    /// level (also when it comes back with its chunk: `loaded_from_disk`). Return true to keep it out (cancel).
+    /// Told for every kind (items, orbs, mobs, vehicles, projectiles, ...).
+    pub fn on_entity_join(mut self, f: impl Fn(&mut Ctx, &EntityJoin) -> bool + Send + Sync + 'static) -> Self {
+        self.ent.join.push(Box::new(f));
+        self
+    }
+    /// Paper: `EntityRemoveEvent`: `(ctx, dimension, entity id, kind)` once an entity left a level for any reason
+    /// (death, pickup, despawn, chunk unload). It is no longer in the level.
+    pub fn on_entity_leave(mut self, f: impl Fn(&mut Ctx, &str, u32, &str) + Send + Sync + 'static) -> Self {
+        self.ent.leave.push(Box::new(f));
+        self
+    }
+    /// Paper: `EntityBreedEvent`: `(ctx, parent, partner, child)` entity ids; the child is already in the level
+    /// (remove it with `Host::remove_mob` to cancel the breeding; the parents keep their cooldown).
+    pub fn on_entity_breed(mut self, f: impl Fn(&mut Ctx, u32, u32, Option<u32>) + Send + Sync + 'static) -> Self {
+        self.ent.breed.push(Box::new(f));
         self
     }
     /// Paper: `EntityTameEvent`: `(entity_type, owner_uuid)`.
@@ -2029,6 +2052,20 @@ impl Hooks for Plugin {
         self.region_rule(RegionRule {dimension:e.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"ride",player:Some(p.uuid),detail:e.vehicle_kind})
     }
     fn entity_join_level(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityJoinLevelEvent<'_>) -> Flow {
+        if !self.ent.join.is_empty() {
+            let cancel = guard(&self.id, "entity_join_level", false, || {
+                let j = EntityJoin { dimension: e.dimension, entity: e.entity, kind: e.kind, pos: e.pos, loaded_from_disk: e.loaded_from_disk };
+                let mut cancel = false;
+                let mut ctx = Ctx { host: &mut *host, uuid: None, player: None, plugin_id: &self.id, shared: &self.shared };
+                for f in &self.ent.join {
+                    cancel |= f(&mut ctx, &j);
+                }
+                cancel
+            });
+            if cancel {
+                return Flow::Cancel;
+            }
+        }
         if e.loaded_from_disk || e.kind=="minecraft:player" {return Flow::Continue;}
         let pos=e.pos.map(|v|v.floor() as i32);
         let player=host.acting_player().map(|p|p.uuid);
@@ -2871,6 +2908,28 @@ impl Hooks for Plugin {
         })
     }
 
+    fn entity_leave_level(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityLeaveLevelEvent<'_>) {
+        if self.ent.leave.is_empty() {
+            return;
+        }
+        guard(&self.id, "entity_leave_level", (), || {
+            let mut ctx = Ctx { host: &mut *host, uuid: None, player: None, plugin_id: &self.id, shared: &self.shared };
+            for f in &self.ent.leave {
+                f(&mut ctx, e.dimension, e.entity, e.kind);
+            }
+        })
+    }
+    fn entity_breed(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityBreedEvent) {
+        if self.ent.breed.is_empty() {
+            return;
+        }
+        guard(&self.id, "entity_breed", (), || {
+            let mut ctx = Ctx { host: &mut *host, uuid: None, player: None, plugin_id: &self.id, shared: &self.shared };
+            for f in &self.ent.breed {
+                f(&mut ctx, e.parent, e.partner, e.child);
+            }
+        })
+    }
     fn entity_tame(&self, host: &mut dyn Host, event: &mut EntityTameEvent<'_>) {
         guard(&self.id, "entity_tame", (), || {
             for f in &self.tame {
