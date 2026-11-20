@@ -91,7 +91,8 @@ rejection counters and emits rate-limited stderr alerts. The tick never waits fo
 write errors retain the batch up to the configured bound; exhausted buffers reject data visibly. Shutdown
 joins the worker outside the tick loop to flush preceding events. Admission also caps an individual event at 1 MiB and queued plus retained event payloads at approximately
 64 MiB without tick-thread serialization. At most 32 queries await replies and four mutation operations
-are pending; this prevents reply-channel loss and unbounded prepared plans. This is bounded loss reporting, not a
+are pending; this prevents reply-channel loss and unbounded prepared plans. Undo journal reads also enforce
+deadline, row and byte limits; disconnected players release their inspector/lookup caches. This is bounded loss reporting, not a
 promise of lossless logging during disk failure or unlimited bursts. A crash between a world write and its
 journal acknowledgement may require manual reconciliation; prepared steps are retained.
 
@@ -121,13 +122,15 @@ histories, or validate every reference in a 5 GiB database automatically.
 - `nc_hp.sh cargo check -p hplug-plugin-coreprotect`: PASS (latest complete output 1.61 s; includes hp-client).
 - `nc_hp.sh cargo test -p hplug-plugin-coreprotect --no-default-features --lib`:
   `test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out`.
+  Latest source snapshot was tested via the wrapper using the isolated pinned-base dependency-series
+  worktree manifest because an unrelated in-progress Vivecraft manifest prevented workspace loading.
   Covers parser negatives, canonical dictionary/state round trip, parameter injection control, journal/flags,
   nested stack summary fields, capacity/conflict planning, FIFO query visibility, bounded admission and
   chunked resume with byte-identical source and opaque BLOB preservation.
-- Standalone Clippy (no default features, all targets, warnings denied): PASS (latest pure-library metadata/storage changes included).
+- Standalone Clippy (no default features, all targets, warnings denied): PASS (2.40 s).
 - Full-feature Clippy: BLOCKED by existing `horizon-core/src/density/interpolation.rs:100` unknown lint
   `clippy::chunks_exact_to_as_chunks`; no unrelated source was changed to work around it.
-- Queue admission example, 20,000 events: **0.338 microseconds/event**, rejected=0, unoptimized build on netcup.
+- Queue admission example, 20,000 events: **0.390 microseconds/event**, rejected=0, unoptimized build on netcup.
   This excludes canonical state/NBT snapshot encoding, database latency and a live server load; the full
   <0.05 ms hook-overhead target is **not proved**.
 - Resident/bulk committed-observer unit test: PASS (1 passed, 2279 filtered out).
