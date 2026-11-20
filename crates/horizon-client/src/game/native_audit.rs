@@ -44,12 +44,22 @@ impl Game<'_> {
                     .get(&key)
                     .filter(|e| e.fits(name))
                     .map(|e| {
-                        horizon_client::snbt::to_snbt(&save::block_entity_data(
-                            key,
-                            e,
-                            name,
-                            world.block_lock(key),
-                        ))
+                        let mut tag = save::block_entity_data(key, e, name, world.block_lock(key));
+                        if let horizon_world::nbt::Tag::Compound(map) = &mut tag {
+                            if let Some(custom) = world.block_names.get(&key) {
+                                map.entry("CustomName".into())
+                                    .or_insert_with(|| custom.clone());
+                            }
+                            if let Some(rolled) = world
+                                .chunks
+                                .get(&(key.0 >> 4, key.2 >> 4))
+                                .and_then(|c| c.saved.as_ref())
+                                .and_then(|s| s.rolled_loot.iter().find(|r| r.pos == key))
+                            {
+                                rolled.restore(map);
+                            }
+                        }
+                        horizon_client::snbt::to_snbt(&tag)
                     });
                 BlockSnapshot { state: text, nbt }
             }),
