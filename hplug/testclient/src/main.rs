@@ -178,6 +178,8 @@ struct State {
     sign_editor: Option<[i32; 3]>,
     /// the hashed world seed of every login / respawn packet seen: (packet, seed)
     seeds: Vec<(&'static str, i64)>,
+    /// every plugin-channel message received: (channel, hex of the data)
+    payloads: Vec<(String, String)>,
 }
 
 /// Pump packets for up to `d`, answering the server; returns early when `stop` says so.
@@ -218,12 +220,13 @@ fn pump(
         let mut r = Reader::new(&body);
         match id {
             cb::CUSTOM_PAYLOAD => {
+                let channel = r.string(32767).map_err(e)?;
+                let hex: String = r.rest().iter().map(|b| format!("{b:02x}")).collect();
                 if arg("--plugin-stdio").is_some() {
-                    let channel = r.string(32767).map_err(e)?;
-                    let hex: String = r.rest().iter().map(|b| format!("{b:02x}")).collect();
                     println!("PLUGIN {channel} {hex}");
                     std::io::stdout().flush().map_err(e)?;
                 }
+                st.payloads.push((channel, hex));
             }
             cb::LOGIN => {
                 if let Ok(play::Clientbound::Login(p)) = play::Clientbound::decode(id, &body) {
@@ -464,6 +467,7 @@ fn main() {
                 state_id: 0,
                 sign_editor: None,
                 seeds: vec![],
+                payloads: vec![],
             };
             let r = pump(&mut c, &mut st, Duration::from_secs(8), &|_| false);
             let ok = matches!(&r, Err(m) if m.contains(t.as_str()));
@@ -502,6 +506,7 @@ fn main() {
         state_id: 0,
         sign_editor: None,
         seeds: vec![],
+        payloads: vec![],
     };
     if let Some(seconds) = arg("--plugin-stdio") {
         let result = plugin_bridge(&mut c, &mut st, seconds.parse().unwrap_or(120.0));
@@ -866,6 +871,56 @@ fn main() {
                 } else {
                     println!("FAIL {verb} {rest} (last seed seen: {last:?})");
                     failed += 1;
+                }
+                Ok(())
+            }
+            // `payload CHANNEL HEX`: send a plugin-channel message (serverbound custom payload)
+            "payload" => {
+                let (channel, hex) = rest.split_once(' ').unwrap_or((rest, ""));
+                let hex = hex.trim();
+                let data: Result<Vec<u8>, String> = if !hex.is_ascii() || hex.len() % 2 != 0 || hex.len() > 65536 {
+                    Err("payload: invalid hex".to_owned())
+                } else {
+                    (0..hex.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|x| x.to_string()))
+                        .collect()
+                };
+                match data {
+                    Err(m) => Err(m),
+                    Ok(data) => {
+                        println!("> payload {channel} ({} bytes)", data.len());
+                        c.send(&raw(ids::play::serverbound::CUSTOM_PAYLOAD, |w| {
+                            w.string(channel);
+                            w.data.extend_from_slice(&data);
+                        }))
+                        .map_err(e)
+                    }
+                }
+            }
+            // `expect-payload CHANNEL HEXPREFIX`: within 10 s the server sent a message on CHANNEL whose data
+            // starts with HEXPREFIX (empty prefix: any message)
+            "expect-payload" | "expect-payload-none" => {
+                let (channel, prefix) = rest.split_once(' ').unwrap_or((rest, ""));
+                let (channel, prefix) = (channel.to_owned(), prefix.trim().to_lowercase());
+                let start = st.payloads.len();
+                let found = |s: &State| s.payloads[start..].iter().any(|(c, h)| *c == channel && h.starts_with(&prefix));
+                let want = verb == "expect-payload";
+                let wait = if want { Duration::from_secs(10) } else { Duration::from_secs(3) };
+                let _ = pump(&mut c, &mut st, wait, &|s| want && found(s));
+                if found(&st) == want {
+                    println!("PASS {verb} {rest}");
+                } else {
+                    let seen: Vec<String> = st.payloads[start..].iter().map(|(c, h)| format!("{c}:{}", &h[..h.len().min(40)])).collect();
+                    println!("FAIL {verb} {rest} (saw {seen:?})");
+                    failed += 1;
+                }
+                Ok(())
+            }
+            // `payload-dump CHANNEL`: print every message seen on CHANNEL (hex)
+            "payload-dump" => {
+                for (c, h) in st.payloads.iter().filter(|(c, _)| c == rest.trim()) {
+                    println!("PAYLOAD {c} {h}");
                 }
                 Ok(())
             }
