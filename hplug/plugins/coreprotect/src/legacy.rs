@@ -200,10 +200,10 @@ fn compound(map: &BTreeMap<&str, String>) -> String {
     )
 }
 fn rgb(value: &V) -> Result<i64> {
-    if let Ok(n) = j::integer(value) {
-        if (0..=0xffffff).contains(&n) {
-            return Ok(n);
-        }
+    if let Ok(n) = j::integer(value)
+        && (0..=0xffffff).contains(&n)
+    {
+        return Ok(n);
     }
     let mut rgb = [None; 3];
     for (key, value) in j::map(value)? {
