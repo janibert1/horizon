@@ -47,6 +47,7 @@ impl Messages {
             "no_results" => "NO_RESULTS",
             "preview_cancelled" => "PREVIEW_CANCELLED",
             "lookup_header" => "LOOKUP_HEADER",
+            "lookup_count" => "LOOKUP_ROWS_FOUND",
             _ => "",
         };
         let (template, prefix) = if let Some(v) = self.overrides.get(key) {
@@ -124,5 +125,33 @@ mod tests {
                 .contains("permission")
         );
         assert!(Messages::parse("NO_PERMISSION: []").is_err());
+    }
+    #[test]
+    fn counts_and_rows_use_local_overrides_without_expanding_argument_text() {
+        let m = Messages::parse("LOOKUP_ROWS_FOUND: '{0} {regel|regels} gevonden.'\nlookup_row: '{actor}: {action} {detail}{rolled_back}'\naction_drop: 'laat vallen'\nrolled_back: ' [teruggedraaid]'\n").unwrap();
+        assert_eq!(
+            m.render("lookup_count", &[("count", "1".into())]),
+            "CoreProtect - 1 regel gevonden."
+        );
+        assert_eq!(
+            m.render("lookup_count", &[("count", "2".into())]),
+            "CoreProtect - 2 regels gevonden."
+        );
+        assert_eq!(
+            m.render(
+                "lookup_row",
+                &[
+                    ("actor", "Tester".into()),
+                    ("action", m.render("action_drop", &[])),
+                    ("detail", "{actor}".into()),
+                    ("rolled_back", m.render("rolled_back", &[])),
+                ]
+            ),
+            "Tester: laat vallen {actor} [teruggedraaid]"
+        );
+        assert_eq!(
+            Messages::default().render("lookup_count", &[("count", "2".into())]),
+            "CoreProtect - 2 results."
+        );
     }
 }

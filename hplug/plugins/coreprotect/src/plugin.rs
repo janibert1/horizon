@@ -439,22 +439,27 @@ impl Runtime {
                         tell(
                             ctx,
                             &reply.owner,
-                            &format!(
-                                "{}. {} {} {} {} @ {},{},{} {}{}",
-                                (page - 1) * 7 + i + 1,
-                                r.time,
-                                r.actor,
-                                action_name(r),
-                                detail,
-                                r.pos[0],
-                                r.pos[1],
-                                r.pos[2],
-                                r.world,
-                                if r.rolled_back & 1 != 0 {
-                                    " [rolled back]"
-                                } else {
-                                    ""
-                                }
+                            &message(
+                                "lookup_row",
+                                &[
+                                    ("index", ((page - 1) * 7 + i + 1).to_string()),
+                                    ("time", r.time.to_string()),
+                                    ("actor", r.actor.clone()),
+                                    ("action", action_name(r)),
+                                    ("detail", detail),
+                                    ("x", r.pos[0].to_string()),
+                                    ("y", r.pos[1].to_string()),
+                                    ("z", r.pos[2].to_string()),
+                                    ("world", r.world.clone()),
+                                    (
+                                        "rolled_back",
+                                        if r.rolled_back & 1 != 0 {
+                                            message("rolled_back", &[])
+                                        } else {
+                                            String::new()
+                                        },
+                                    ),
+                                ],
                             ),
                         );
                     }
@@ -559,9 +564,20 @@ impl Runtime {
                         &message("purged", &[("count", n.to_string())]),
                     );
                 }
-                Ok(Answer::Message(m)) => {
+                Ok(Answer::Count { count, reversible }) => {
                     state.pending.remove(&reply.owner);
-                    tell(ctx, &reply.owner, &m);
+                    tell(
+                        ctx,
+                        &reply.owner,
+                        &message(
+                            if reversible {
+                                "preview"
+                            } else {
+                                "lookup_count"
+                            },
+                            &[("count", count.to_string())],
+                        ),
+                    );
                 }
             }
         }
@@ -1037,22 +1053,27 @@ fn command(r: &Runtime, ctx: &mut Ctx, args: &hplug::Args, label: &str) -> Resul
     }
     Ok(())
 }
-fn action_name(r: &Record) -> &str {
-    match (r.table.as_str(), r.action) {
-        ("block", 0) => "-block",
-        ("block", 1) => "+block",
-        ("block", 2) => "click",
-        ("block", 3) => "kill",
-        ("container", 0) => "-container",
-        ("container", 1) => "+container",
-        ("item", 2) => "drop",
-        ("item", 3) => "pickup",
-        ("item", 4) => "ender-withdraw",
-        ("item", 5) => "ender-deposit",
-        ("session", 0) => "logout",
-        ("session", 1) => "login",
-        (s, _) => s,
-    }
+fn action_name(r: &Record) -> String {
+    let key = match (r.table.as_str(), r.action) {
+        ("block", 0) => "action_block_break",
+        ("block", 1) => "action_block_place",
+        ("block", 2) => "action_click",
+        ("block", 3) => "action_kill",
+        ("container", 0) => "action_container_remove",
+        ("container", 1) => "action_container_add",
+        ("item", 2) => "action_drop",
+        ("item", 3) => "action_pickup",
+        ("item", 4) => "action_ender_withdraw",
+        ("item", 5) => "action_ender_deposit",
+        ("session", 0) => "action_logout",
+        ("session", 1) => "action_login",
+        ("chat", _) => "action_chat",
+        ("command", _) => "action_command",
+        ("sign", _) => "action_sign",
+        ("username", _) => "action_username",
+        (s, _) => return s.into(),
+    };
+    message(key, &[])
 }
 fn message(key: &str, args: &[(&str, String)]) -> String {
     MESSAGES.read().unwrap().render(key, args)

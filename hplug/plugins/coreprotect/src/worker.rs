@@ -77,7 +77,10 @@ pub enum Answer {
     },
     Purged(usize),
     Undo(Vec<Applied>),
-    Message(String),
+    Count {
+        count: usize,
+        reversible: bool,
+    },
 }
 #[derive(Debug)]
 pub struct Reply {
@@ -302,10 +305,10 @@ fn run(
             match request {
                 Request::Lookup { filter, page, .. } => {
                     if filter.count {
-                        return Ok(Some(Answer::Message(format!(
-                            "CoreProtect - {} results.",
-                            db.count(&filter)?
-                        ))));
+                        return Ok(Some(Answer::Count {
+                            count: db.count(&filter)?,
+                            reversible: false,
+                        }));
                     }
                     let rows = db.lookup(&filter, 8, (page - 1) * 7)?;
                     let more = rows.len() > 7;
@@ -325,10 +328,10 @@ fn run(
                         return Ok(Some(Answer::Preview { steps, restore }));
                     }
                     if filter.count {
-                        return Ok(Some(Answer::Message(format!(
-                            "Preview: {} reversible changes (no world changes)",
-                            steps.len()
-                        ))));
+                        return Ok(Some(Answer::Count {
+                            count: steps.len(),
+                            reversible: true,
+                        }));
                     }
                     let id = db.begin_operation(
                         &owner,
@@ -486,6 +489,28 @@ mod tests {
             }
             _ => panic!("wrong reply"),
         }
+        worker
+            .send(Request::Lookup {
+                owner: "Tester".into(),
+                filter: Filter {
+                    count: true,
+                    ..filter.clone()
+                },
+                page: 1,
+            })
+            .unwrap();
+        assert!(matches!(
+            worker
+                .replies
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .answer
+                .unwrap(),
+            Answer::Count {
+                count: 1,
+                reversible: false
+            }
+        ));
         let empty = Filter {
             users: vec!["Absent".into()],
             ..filter

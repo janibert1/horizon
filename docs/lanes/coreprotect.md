@@ -223,3 +223,20 @@ Actual final formatter:108,184 plain snapshots, mean 0.843us /max298.348us;22 bl
 Engine commit `1b60157292` adds committed personal ender-menu transfer deltas and minecart player/dispenser placements, accepted destruction, void removals and TNT/arrow removal paths; dispenser boat placement is also observed. TNT priming alone produces no death observation. CoreProtect writes original `co_item` actions 4/5 and plans main/ender reversal as one paired snapshot operation. The new real ender test checks deposit, rollback, restore, undo and an intervening ender-slot conflict; a cart test checks accepted damage, cargo recreation/removal and a non-lethal negative control. These six-script results are pending; the earlier four-script passing checkpoint remains the published proof.
 
 Legacy conversion additionally accepts known cat/wolf/fox/panda/mooshroom/parrot variant layouts and unscoped permanent attribute modifiers, preserving stable modifier ids, finite amounts and operations. Unknown variants, scoped entity modifiers and unresolved tamed-owner names still refuse conversion. Tests use newly generated synthetic Java-serialization fixtures. Current pure suite: **29 passed, 0 failed** (0.12s); strict pure Clippy: **PASS** (1.94s). Expanded 23-patch isolated plugin build: **PASS** (43.32s). The latest protocol link failed with undefined hidden symbols in cached fast gameplay artifacts; a targeted `horizon-client` fast-cache rebuild is running under the same memory cap and shared lock, with one compiler job. No source error or functional pass is inferred from that linker failure.
+
+
+## UUID recreation and message-catalog follow-up
+
+The six-script `parity-hp4.log` run linked after a targeted cache rebuild but failed
+cow/armor-stand restore: a stale remembered id could hide the live recreated UUID.
+Engine `a803f92470` now skips stale holders when searching native UUIDs. A deterministic
+resource-backed regression is added; a fresh protocol run is required before claiming
+this fix or the ender/cart scenarios pass. The previous four-script checkpoint remains
+historical passing evidence and does not validate this new source.
+
+Lookup row layout, action labels, rollback marker, count and reversible-count replies
+now use local message keys. Worker replies carry numeric counts rather than English
+text, so a reloaded language applies when the reply is displayed. `LOOKUP_ROWS_FOUND`
+uses the original positional count and singular/plural selector. Internal keys cover
+row fields and action labels; arbitrary diagnostic text and the complete Java phrase
+catalog remain incomplete. Default English lookup output is preserved.
