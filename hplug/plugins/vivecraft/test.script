@@ -10,7 +10,7 @@ expect-payload vivecraft:data 0901
 expect-payload vivecraft:data 0e01
 expect-payload vivecraft:data 1701
 expect-payload vivecraft:data 1301
-0f08
+expect-payload vivecraft:data 0f08
 cmd vive list
 expect There is 1 Vivecraft player online.
 expect Tester: Standing VR

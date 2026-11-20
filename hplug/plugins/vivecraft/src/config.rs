@@ -296,7 +296,6 @@ impl Config {
             },
             Kind::Bool => json!(text.eq_ignore_ascii_case("true")),
             Kind::Str => json!(text),
-            _ => unreachable!(),
         };
         if v == e.default {
             self.values.remove(path);
