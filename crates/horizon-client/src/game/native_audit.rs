@@ -278,3 +278,36 @@ impl Game<'_> {
         .unwrap_or(false)
     }
 }
+
+impl Game<'_> {
+    /// Sends one viewer a client-only state, or the current real state for None.
+    /// Never mutates the world. Refuses unloaded blocks and viewers in another dimension.
+    /// @API:audit_preview_block@.
+    pub(super) fn native_audit_preview_block(
+        &mut self,
+        player: u128,
+        dimension: &str,
+        pos: [i32; 3],
+        state: Option<&str>,
+    ) -> bool {
+        if dimension != self.dim.id() {
+            return self.npc_in_level(dimension, |g| g.native_audit_preview_block(player, dimension, pos, state)).unwrap_or(false);
+        }
+        if !self.native_authoritative() || !self.world.loaded(pos[0], pos[2]) {
+            return false;
+        }
+        let here = self.lan_acting_uuid == Some(player) || self.lan.as_ref().is_some_and(|h| h.hub.guests.iter().any(|g| g.uuid == player && g.dimension == dimension));
+        if !here { return false; }
+        let state = match state {
+            None => self.world.block(pos[0], pos[1], pos[2]),
+            Some(text) => {
+                let mut reader = horizon_client::command::Reader::new(text);
+                let Ok(input) = horizon_client::command::block::parse(&mut reader, &self.ui.registries, false) else { return false; };
+                if reader.can_read() || input.nbt.is_some() { return false; }
+                let Ok(state) = self.block_state(&input) else { return false; };
+                state
+            }
+        };
+        self.native_send(player, horizon_protocol::packets::play::Clientbound::BlockUpdate(horizon_protocol::packets::play::BlockUpdate { pos, state: state.0 as i32 }))
+    }
+}
