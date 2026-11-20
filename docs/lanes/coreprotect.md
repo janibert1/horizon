@@ -264,3 +264,14 @@ plain lines, front then back, preserving the opposite face after a side edit. Sc
 covers a lever, ordinary-stone exclusion, inspector-cancelled click exclusion, formatted
 sign input/opposite-face retention, waxed-edit refusal, near bounds and inspector
 permission revocation. These new checks are not yet counted as passing proof.
+
+
+Historical tamed-animal conversion now accepts an explicit reviewed mapping in
+`horizon-owner-uuids: {HistoricalOwnerName: 'verified-uuid'}`. Names match exactly;
+invalid/nil UUIDs, oversized maps and malformed entries reject configuration. Missing
+mappings, missing historical owner names and unknown layouts preserve/refuse the
+record. No current-name lookup, offline UUID synthesis or production evidence is
+queried automatically. The mapping is reloadable and affects conversion on the writer
+thread; original Java BLOBs stay byte-identical. This closes known-owner conversion
+where the migration operator has independent identity evidence, while unresolved
+owner identity remains a cutover blocker. New synthetic tests are queued.

@@ -499,6 +499,16 @@ fn dye_color(value: &V) -> Result<usize> {
 /// EntityDeathListener's seven-element list. Historical UUIDs are not stored by Java;
 /// caller supplies a stable, record-derived replacement UUID for idempotent rollback/restore.
 pub fn entity(bytes: &[u8], kind: &str) -> Result<String> {
+    entity_with_owner(bytes, kind, |_| Ok(None))
+}
+
+/// Resolve historical owner names only through an explicitly reviewed name/UUID map.
+/// The stream itself contains no UUID; no offline UUID or current-name guess is safe.
+pub fn entity_with_owner(
+    bytes: &[u8],
+    kind: &str,
+    resolve: impl Fn(&str) -> Result<Option<[i32; 4]>>,
+) -> Result<String> {
     let root = j::read(bytes)?;
     let v = j::list(&root)?;
     if v.len() != 7 {
@@ -521,8 +531,37 @@ pub fn entity(bytes: &[u8], kind: &str) -> Result<String> {
         nbt.insert("Age", value.to_string());
     }
     let tame = j::list(&v[1])?;
-    if !tame.is_empty() && (tame.len() != 1 || j::boolean(&tame[0])?) {
-        return Err("tamed owner name requires UUID migration".into());
+    if !tame.is_empty() {
+        if !matches!(
+            kind.trim_start_matches("minecraft:"),
+            "cat"
+                | "wolf"
+                | "parrot"
+                | "horse"
+                | "donkey"
+                | "mule"
+                | "llama"
+                | "trader_llama"
+                | "skeleton_horse"
+                | "zombie_horse"
+        ) {
+            return Err("owner data on a non-tameable entity".into());
+        }
+        let tamed = j::boolean(&tame[0])?;
+        if tamed {
+            if tame.len() != 2 {
+                return Err("tamed owner name is missing".into());
+            }
+            let owner = j::string(&tame[1])?;
+            let uuid =
+                resolve(owner)?.ok_or("tamed owner name requires reviewed UUID migration")?;
+            nbt.insert(
+                "Owner",
+                format!("[I;{},{},{},{}]", uuid[0], uuid[1], uuid[2], uuid[3]),
+            );
+        } else if tame.len() != 1 {
+            return Err("unknown untamed entity owner data".into());
+        }
     }
     let info = j::list(&v[2])?;
     let booltag = |v: &V| -> Result<String> { Ok(if j::boolean(v)? { "1b" } else { "0b" }.into()) };

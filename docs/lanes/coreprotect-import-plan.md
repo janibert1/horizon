@@ -42,3 +42,13 @@ Only after the operator reviews those results should the server configuration po
 ## Reproducible synthetic exercise
 
 `tools/import_fixture.py prepare NEW_DIRECTORY --rows 25000` creates 25,000 block rows with sparse dictionary ids and blockdata, 1,000 item rows with known synthetic metadata, and an independent expected manifest. Run dry-run, a three-chunk import with batch 250, then resume to completion. `tools/import_fixture.py verify DIRECTORY` streams every original rowid/value/BLOB and checks table digests, completed checkpoints and the unchanged source SHA-256. The fixture is generated locally and is not production data. Actual run evidence is recorded in `coreprotect.md` once the queued rehearsal completes; no 5.1 GiB throughput claim follows from this small exercise.
+
+
+For historical tamed animals, the legacy stream stores an owner name but no owner
+UUID. Before applying their records, review independent identity evidence and populate
+`horizon-owner-uuids` with exact historical names and verified UUIDs. An empty map is
+the default. Unresolved or malformed identities prevent conversion; the importer itself
+still preserves every original metadata byte and does not manufacture owner identities.
+A name reused by different people needs record-specific review and cannot safely be
+represented by one global mapping; leave it unresolved. The synthetic owner fixture
+contains only `FixtureOwner` and UUID words1,2,3,4.

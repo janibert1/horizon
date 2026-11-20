@@ -154,3 +154,6 @@ horizon-history: ''
 horizon-queue-capacity: 65536
 horizon-query-timeout-ms: 3000
 horizon-max-operation-rows: 100000
+# Reviewed historical Bukkit owner name -> UUID mappings, used only by metadata conversion.
+# Populate from verified migration evidence; names are exact and unresolved owners stay protected.
+horizon-owner-uuids: {}

@@ -55,7 +55,46 @@ impl Config {
         if c.boolean("use-mysql", false) {
             return Err("MySQL backend is not implemented; keep use-mysql: false".into());
         }
+        if let Some(owners) = c.values.get("horizon-owner-uuids") {
+            let owners = owners
+                .as_hash()
+                .ok_or("horizon-owner-uuids must be a mapping")?;
+            if owners.len() > 4096 {
+                return Err("owner UUID map exceeds 4096 entries".into());
+            }
+            for (name, _) in owners {
+                let name = name.as_str().ok_or("owner name must be a string")?;
+                if name.is_empty() || name.len() > 64 {
+                    return Err("invalid historical owner name".into());
+                }
+                c.owner_uuid(name)?;
+            }
+        }
         Ok(c)
+    }
+    pub fn owner_uuid(&self, name: &str) -> Result<Option<[i32; 4]>, String> {
+        let Some(owners) = self.values.get("horizon-owner-uuids") else {
+            return Ok(None);
+        };
+        let owners = owners
+            .as_hash()
+            .ok_or("horizon-owner-uuids must be a mapping")?;
+        let Some(value) = owners.get(&Yaml::String(name.into())) else {
+            return Ok(None);
+        };
+        let value = value.as_str().ok_or("owner UUID must be a string")?;
+        let canonical = value.replace('-', "");
+        if canonical.len() != 32 || !canonical.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid reviewed owner UUID".into());
+        }
+        let uuid =
+            u128::from_str_radix(&canonical, 16).map_err(|_| "invalid reviewed owner UUID")?;
+        if uuid == 0 {
+            return Err("reviewed owner UUID must not be nil".into());
+        }
+        Ok(Some(std::array::from_fn(|i| {
+            (uuid >> (96 - 32 * i)) as i32
+        })))
     }
     pub fn load(path: &Path) -> Result<Self, String> {
         if !path.exists() {

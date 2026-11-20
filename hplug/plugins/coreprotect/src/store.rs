@@ -157,7 +157,18 @@ impl Store {
             let deadline = Instant::now() + Duration::from_millis(self.config.timeout_ms());
             conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
                 .map_err(err)?;
-            let found = query(conn, &prefix, source, f, n, mode, deadline);
+            let found = query(
+                conn,
+                &prefix,
+                source,
+                f,
+                n,
+                mode,
+                QueryContext {
+                    config: &self.config,
+                    deadline,
+                },
+            );
             conn.progress_handler(0, None::<fn() -> bool>)
                 .map_err(err)?;
             rows.extend(found?.0);
@@ -195,7 +206,18 @@ impl Store {
             let deadline = Instant::now() + Duration::from_millis(timeout);
             conn.progress_handler(1000, Some(move || Instant::now() >= deadline))
                 .map_err(err)?;
-            let result = query(conn, &prefix, source, f, 0, QueryMode::Count, deadline);
+            let result = query(
+                conn,
+                &prefix,
+                source,
+                f,
+                0,
+                QueryMode::Count,
+                QueryContext {
+                    config: &self.config,
+                    deadline,
+                },
+            );
             conn.progress_handler(0, None::<fn() -> bool>)
                 .map_err(err)?;
             total += result?.1;
@@ -711,6 +733,10 @@ enum QueryMode {
     Summary,
     Count,
 }
+struct QueryContext<'a> {
+    config: &'a Config,
+    deadline: Instant,
+}
 fn query(
     c: &Connection,
     p: &str,
@@ -718,8 +744,9 @@ fn query(
     f: &Filter,
     limit: usize,
     mode: QueryMode,
-    deadline: Instant,
+    context: QueryContext<'_>,
 ) -> Result<(Vec<Record>, usize)> {
+    let QueryContext { config, deadline } = context;
     let extension = c
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
@@ -1069,7 +1096,11 @@ fn query(
                     .as_deref()
                     .ok_or("missing/oversized historical entity data")
                     .map_err(str::to_owned)
-                    .and_then(|b| crate::legacy::entity(b, &record.material));
+                    .and_then(|b| {
+                        crate::legacy::entity_with_owner(b, &record.material, |name| {
+                            config.owner_uuid(name)
+                        })
+                    });
                 match converted {
                     Ok(nbt) => {
                         record.change = Some(Change::Entity {
@@ -1700,5 +1731,58 @@ mod ender_transfer_tests {
                 matches!(&step.record.change,Some(Change::Item{added:a,amount:4,stack:s}) if *a==added && s==stack)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod reviewed_owner_tests {
+    use super::*;
+    #[test]
+    fn reviewed_owner_mapping_enables_conversion_without_rewriting_history() {
+        let mut db = Store::memory().unwrap();
+        let blob = include_bytes!("../tests/fixtures/tamed-wolf.bin").to_vec();
+        db.conn.execute_batch("INSERT INTO co_user VALUES(1,0,'Fixture',''); INSERT INTO co_world VALUES(1,'world'); INSERT INTO co_entity_map VALUES(1,'minecraft:wolf');").unwrap();
+        db.conn
+            .execute("INSERT INTO co_entity VALUES(1,42,?1)", [&blob])
+            .unwrap();
+        db.conn
+            .execute_batch("INSERT INTO co_block VALUES(42,1,1,0,64,0,1,1,NULL,NULL,3,0)")
+            .unwrap();
+        let mut f = Filter::new(43, Some("world"), None);
+        f.actions = vec![crate::params::action("kill").unwrap()];
+        let refused = db.lookup(&f, 10, 0).unwrap();
+        assert!(refused[0].opaque_metadata);
+        assert!(refused[0].change.is_none());
+        let config = Config::parse(
+            "horizon-owner-uuids: {FixtureOwner: '00000001-0000-0002-0000-000300000004'}",
+        )
+        .unwrap();
+        db.config = config;
+        let converted = db.lookup(&f, 10, 0).unwrap();
+        assert!(!converted[0].opaque_metadata);
+        let Some(Change::Entity { nbt, .. }) = &converted[0].change else {
+            panic!("missing converted entity")
+        };
+        assert_eq!(crate::snbt::fields(nbt)["Owner"], "[I;1,2,3,4]");
+        assert_eq!(crate::snbt::fields(nbt)["variant"], "\"minecraft:rusty\"");
+        assert_eq!(
+            db.conn
+                .query_row("SELECT metadata FROM co_entity WHERE id=1", [], |r| r
+                    .get::<_, Vec<u8>>(0))
+                .unwrap(),
+            blob
+        );
+        db.config = Config::parse(
+            "horizon-owner-uuids: {DifferentOwner: '00000001-0000-0002-0000-000300000004'}",
+        )
+        .unwrap();
+        assert!(db.lookup(&f, 10, 0).unwrap()[0].opaque_metadata);
+        assert!(Config::parse("horizon-owner-uuids: {FixtureOwner: invalid}").is_err());
+        assert!(
+            Config::parse(
+                "horizon-owner-uuids: {FixtureOwner: '00000000-0000-0000-0000-000000000000'}"
+            )
+            .is_err()
+        );
     }
 }
