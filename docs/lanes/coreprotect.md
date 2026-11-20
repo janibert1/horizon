@@ -1,6 +1,6 @@
 # CoreProtect lane — 19/11/2026
 
-**Status: partial port; NOT cutover-ready.** The real dedicated protocol suite passes on 20/11/2026. Remaining Java parity gaps are listed below.
+**Status: partial port; NOT cutover-ready.** The original three-script dedicated protocol suite passes on 20/11/2026. Expanded parity work compiles and has 27 passing pure tests; its four-script protocol run is pending. Remaining Java parity gaps are listed below.
 Historical Bukkit metadata conversion is conservative and several engine coverage paths remain incomplete. This document intentionally distinguishes implemented code
 from behaviour proved against a real game.
 
@@ -36,17 +36,17 @@ command logging, container CAS observations and actual formatter timings. SDK sh
 | consumer | Console-only pause/resume with aliases; status/flush extension | FIFO test; long pauses can exhaust bounded buffers |
 | reload / help | YAML config reload; original keys retained; translated-message foundation | DB path/prefix/history changes refused on reload and require restart; MySQL explicitly rejected |
 | `u: t: r: a: i: e: world: c:` | Users/UUIDs/exclusions, compound times/ranges, xyz radii, global/world/named-world/WE forms, action aliases, includes/excludes | Parser test + parameter binding negative control; not a complete command-parser parity suite |
-| `#count`, `#sum`, `#preview`, verbose/silent | Deadline-bounded counts; textual operation preview | Preview ghost blocks and apply/cancel lifecycle not complete |
+| `#count`, `#sum`, `#preview`, verbose/silent | Deadline-bounded counts; retained preview plans, viewer-only block ghosts, apply/cancel/expiry | Full-feature check passes; expanded protocol proof pending. Non-block changes have summary/plan preview, no client entity/inventory simulation |
 | `r:#we` | SDK selection callback -> inclusive cuboid bounds, no WorldEdit crate dependency | Requires WorldEdit to install the provider; non-cuboid precision not supported |
 | block break/place | Successful resident and bulk writes in server/player/plugin scopes, canonical states and before/after block-entity SNBT | Engine observer unit test and real dedicated writes passed |
-| explosion/fire/liquid/piston/growth | Raw committed writes observed; explosion scopes and position-local fire/fluid/piston hints | Attribution/secondary propagation not fully equivalent to Java; growth/fluid/decay hints added; tree ownership/liquid lineage not implemented |
+| explosion/fire/liquid/piston/growth | Raw committed writes observed; explosion scopes and position-local fire/fluid/piston hints | Bounded 65,536-entry process-local source ownership propagates fluid/fire/piston hints and synchronous feature branches. Attribution after restart/eviction and full Bukkit source parity remain incomplete; expanded observer proof pending |
 | normal container add/remove | Committed player menu deltas at physical slots, double chest halves; hopper successful push/pull | Real dedicated chest shift-click, quantity rollback/restore and named-chest conflict checks passed; pots/vehicle placeholders/other machines/direct plugin mutations incomplete |
-| spawn-egg entity placement | Player block/fluid/offspring and dispenser paths after entity data application; reversible UUID snapshots | Non-mob placement (boats/frames/armor stands) and broader spawn sources incomplete |
-| killed mobs | Post-cancellation snapshot with stable UUID and living health; delayed player-killer UUID where available | Real cow kill lookup, precise-position UUID recreation and removal passed; full passenger references, player/non-mob deaths and all damage causes need work |
+| spawn-egg entity placement | Player block/fluid/offspring and dispenser paths after entity data application; reversible UUID snapshots | Accepted frame/painting/armor-stand/boat placement and command entity load observed; expanded non-mob protocol proof pending. Minecart/natural/other spawn sources remain incomplete |
+| killed mobs | Post-cancellation snapshot with stable UUID and living health; delayed player-killer UUID where available | Real cow kill lookup, precise-position UUID recreation and removal passed; supported non-mob command/direct-damage removal snapshots and loot-free UUID/type-matched removal added; expanded protocol proof pending. Full passenger references, player deaths, minecart/autonomous removal and all damage causes need work |
 | chat/command | Accepted hook path, then asynchronous log; auth command passwords redacted | Real accepted chat, auth command redaction passed; muted/cancelled-message proof pending |
 | signs | Post-filter/post-cancellation rewritten text and side in `co_sign`; block snapshots retain sign NBT | Sign placement/break and both-side protocol checks pending |
 | login/logout | Join/quit records in `co_session`, cached location | Real reconnect lookup includes login and previous logout; stop flush exercised by harness |
-| item drops/pickups | Actual accepted amount with full item SNBT and CoreProtect drop/pickup action codes | Post-event engine path added; item rollback/player-inventory rollback incomplete |
+| item drops/pickups | Actual accepted amount with full item SNBT and CoreProtect drop/pickup action codes | UUID-bound item and container-to-player quantity rollback, inventory-bit flags, snapshot CAS undo, and atomic historical main/ender transfer reversal added. Pure plans pass; real inventory/drop protocol proof pending; not every Java inventory source is observed |
 | username changes | Join queues username observation independently of session logging; writer deduplicates consecutive names and preserves UUID/name identities | Synthetic rename/name-reuse test; cross-database renamed-name lookup should use UUID |
 | CoreProtect API / WorldEdit | Shared opt-in Rust observer bus, `for_plugin`, `log_block`, selection callback | External log_block origin respects api-enabled; for_plugin attributes automatically observed writes; Java/Bukkit API itself is not applicable |
 | Interaction click records | Inspector cancellation and click lookup; ordinary interaction logging uses the existing SDK interaction callback | Cancellation by a later plugin can still suppress the action after this click record; needs a committed-interaction engine observation |
@@ -66,8 +66,8 @@ operations/steps, checkpoint imports and overlay rollback flags for immutable hi
 summary amounts are deltas, not full inventory snapshots. Opaque Java/Bukkit BLOBs are preserved byte-for-byte. A bounded, data-only Java serialization reader
 converts CoreProtect's nested ItemMetaHandler lists/maps: custom/item names (including JSON rich text),
 lore, enchantments/stored enchantments, damage, repair cost and unbreakable flags. Quantity changes match
-complete engine-canonical item identity. Unknown fields, specialized item types, internal compressed NBT,
-attribute modifiers, nested inventories and unsupported flags refuse the whole conversion and remain
+complete engine-canonical item identity. Leather/wolf RGB color, basic potion/map fields, rich written/writable books, known tooltip flags and keyed/UUID attribute modifiers are also converted. Unknown fields, other specialized item types, internal compressed NBT,
+nested inventories and unsupported flags refuse the whole conversion and remain
 visible as retained metadata, rather than producing incomplete replacement items.
 
 Historical entity kills resolve `co_block.data` through the indexed `co_entity.id`. The seven-field Bukkit
@@ -100,11 +100,13 @@ Default paths are under the scratch/server directory, `plugins/CoreProtect/confi
 `plugins/CoreProtect/database.db`. Set `horizon-history` to a **local frozen snapshot** to query existing
 history read-only without converting it. Never point test runs at production player data.
 
-Offline importer (run later at cutover, not on fedora):
+Offline importer (run later at cutover, not on fedora). See [the cutover rehearsal plan](coreprotect-import-plan.md) for source acquisition, preflight, verification, disk planning and operational limits:
 
 ```sh
 # Build through the lane wrapper. No default features avoids linking the game.
 /home/jan/horizon-port/scripts/nc_hp.sh cargo build -p hplug-plugin-coreprotect --no-default-features --bin coreprotect-import
+# Read-only bounded preflight; creates no destination.
+target/debug/coreprotect-import --dry-run SOURCE.db 100
 # SOURCE must be a frozen, consistent snapshot. This command never changes SOURCE.
 target/debug/coreprotect-import SOURCE.db DESTINATION.db 5000 20
 # Resume by repeating; max-chunks=0 processes the rest.
@@ -120,7 +122,7 @@ histories, or validate every reference in a 5 GiB database automatically.
 ## Validation
 
 - `nc_hp.sh cargo test -p hplug-plugin-coreprotect --no-default-features --lib`:
-  **22 passed; 0 failed** (0.08 s). Covers parser negatives, source/config gates,
+  **27 passed; 0 failed** (0.12 s; parity-unit4.log). Covers parser negatives, source/config gates,
   canonical dictionaries/state, journal/flags and cross-table same-second commit order,
   conservative Bukkit conversion/refusal, immutable history overlays, pagination/count,
   orphan cleanup, queue/query bounds and resumable import with byte-identical source.
@@ -152,8 +154,9 @@ histories, or validate every reference in a 5 GiB database automatically.
   a block event can encode before and after. Full-inventory captures and scheduler
   tails exceed 50 us. This does **not** prove the whole-event overhead target under
   production load, nor a per-event latency ceiling.
-- Fourteen engine/SDK dependency patches checked/applied sequentially in an isolated
-  worktree of pinned `ti-nov12b` (`784ab350b6`).
+- Original fourteen engine/SDK patches checked/applied and **cargo check passed** (3m22s) on pinned `ti-nov12b` (`784ab350b6`), copying only the PR plugin and no shared SDK. Expanded 22-patch series applies sequentially to that isolated checkout; its compile check is pending. Patch04 excludes the unrelated WorldEdit module line; patch19 context excludes unrelated test-client fields.
+- Expanded full-feature `cargo check -p hplug-plugin-coreprotect`: **PASS** (34.86s; parity-check2.log). Four-script protocol suite is pending.
+- Synthetic offline importer: **PASS**, 25,000 block rows +1,000 item rows +5 dictionary/user/world rows, 2,953,216-byte source. Batch250, stop after3 chunks (`rows=500 complete=false`), resume119 chunks (`rows=25505 complete=true`). All original rowid/value/BLOB table digests match, checkpoints complete and source SHA-256 unchanged (import-rehearsal.log). Empty-table chunks count toward the limit; no production database was used. This is correctness evidence, not a 5.1 GiB throughput benchmark.
 - No production data writes/imports or service restarts; no cutover-readiness claim.
 
 Synthetic Java serialization fixtures can be regenerated with the stdlib-only developer tool under the
@@ -161,9 +164,8 @@ plugin's `tools/`. Tests check metadata conversion and refusal, malformed/cyclic
 attributes, raw SQLite lookup conversion without BLOB mutation, read-only history flag overlays, exact
 pagination/count and chunked purge, plus byte-limit reservation release. No production metadata is used.
 
-`/co status` reports separate plain/block-entity snapshot samples, mean microseconds and maximum
-microseconds from the actual engine formatter. This includes canonical state and block-entity SNBT
-encoding, but excludes observer dispatch, queue admission and database work. No subscribers means no
+`/co status` reports separate plain/block-entity formatter samples and resident observer samples, mean microseconds and maximum
+microseconds. The resident observer metric sums pre-write capture and post-write capture/actor hints/lineage/subscriber dispatch including queue admission. It excludes the world mutation, neighbour work and asynchronous database work; the buckets identify whether the pre-write snapshot contained block-entity data. Formatter metrics retain their narrower definition. No subscribers means no
 formatting/timing work. Averages from the protocol fixture are not a representative full-server benchmark.
 
 ## Configuration compatibility limits
@@ -171,11 +173,10 @@ formatting/timing work. Averages from the protocol fixture are not a representat
 The original key names/defaults are shipped from the inspected live config. Event-enable keys are applied
 where the corresponding committed hook is available. `block-movement`, `entity-change`, `buckets` and portal material writes are gated on supported source hints;
 explicit `log_block` calls respect `api-enabled`. Position hints survive same-actor nested world scopes
-and are consumed by the first committed write. `liquid-tracking`, `skip-generic-data`, propagated source
-lineage and source-specific parity remain incomplete; raw writes can still use a fallback category. Generic kill-cause suppression
+and are consumed by the first committed write. `liquid-tracking` suppresses inherited fluid attribution when disabled. Bounded process-local source lineage is implemented, but `skip-generic-data` and source-specific parity remain incomplete; raw writes can still use a fallback category. Generic kill-cause suppression
 cannot exactly match Bukkit until damage-cause data is carried by the committed death observation.
 `verbose`/silent flags are parsed but detailed progress parity is incomplete. Donation, update checking,
-networking and language.yml translation behavior are not implemented. MySQL fails explicitly. YAML
+networking remain unimplemented. Local bounded `language.yml` overrides support internal message keys and the original permission/inspector/lookup/reload/preview phrase aliases with positional/named parameters and pipe selectors; load/reload is atomic. Complete Java phrase coverage, all diagnostic translations and automatic language download are incomplete. MySQL fails explicitly. YAML
 `worlds:` overrides and Java's sibling `<world>.yml` files are supported; file values override inline
 world settings and inherit missing keys globally. Empty world files inherit all settings, and
 `language.yml` is excluded from this loader. These limits
@@ -202,3 +203,9 @@ HP_ONLY=coreprotect /home/jan/horizon-port/scripts/nc_hp.sh hp test coreprotect
 ```
 
 The server runs from its scratch game directory. This does not read a live player database or import history.
+
+## Expanded rollback and preview constraints
+
+Player-inventory rollback uses the historical UUID, never a currently matching display name. Container inventory actions are independently marked with rollback bit2, preserving bit1 for physical-container rollback. Quantity planning matches complete canonical item identity in the 36 main slots and preserves armour/offhand. Historical ender actions compare and replace both inventories together. Undo stores the full transition actually applied and refuses intervening slot changes. Missing UUIDs, invalid payloads, unknown items, insufficient quantity/capacity and conflicts preserve the current inventory. Existing engine player eligibility guards apply. Offline player-file access follows the synchronous engine Host inventory API and has no measured tick-latency bound.
+
+Preview holds the exact prepared steps for five minutes, at most four plans /4096 steps /8 MiB per plan. Authoritative world data is unchanged until `/co apply`, which checks the original rollback/restore permission again and applies the retained plan with normal conflict guards. `/co cancel`, replacement and expiry enqueue authoritative resends. Active ghosts plus pending resets are bounded to16,384 positions and tick work is capped at64 sends /5ms; overloaded replacement is refused. Only loaded blocks in the viewer's dimension are sent. Ghost blocks refresh; block-entity visuals, entity recreation and inventory contents are not simulated on the client. Apply/cancel packet and server-world assertions are in the pending expanded protocol fixture.
