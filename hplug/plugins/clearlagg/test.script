@@ -1,0 +1,66 @@
+# ClearLagg (ClearLag++): commands, manual/auto clears with exclusions, kill mobs, nuke, spawn limiter (fixture: interval 6 s, hostile cap 2).
+cmd scoreboard objectives add lg dummy
+# The test client shows vanilla chat as translation keys: checks use `execute if ...` pass/fail.
+cmd clearlag
+expect ClearLag Commands
+cmd cl info
+expect ClearLag Info
+cmd clearlag nextclear
+expect Next auto clear in
+cmd clearlag bogus
+expect This command does not exist
+cmd clearlag clear
+expect Correct Syntax
+cmd clearlag timerules status
+expect Time rules:
+cmd clearlag validate
+expect Config validation passed
+wait 8
+# --- manual item clear honours the excluded-items list (diamond stays)
+cmd summon minecraft:item ~ ~1 ~ {Item:{id:"minecraft:dirt",count:3},PickupDelay:32767}
+cmd summon minecraft:item ~ ~1 ~ {Item:{id:"minecraft:diamond",count:1},PickupDelay:32767}
+cmd clearlag clear items --preview
+expect Would remove
+cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:dirt"}}]
+expect commands.execute.conditional.pass
+cmd clearlag clear items
+expect entities of type items
+cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:dirt"}}]
+expect commands.execute.conditional.fail
+cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:diamond"}}]
+expect commands.execute.conditional.pass
+# --- kill mobs: a plain zombie goes, a named one and a cow stay
+cmd summon minecraft:zombie ~3 ~ ~ {NoAI:1b,Tags:["plain"]}
+cmd summon minecraft:zombie ~3 ~ ~2 {NoAI:1b,CustomName:'"keep"',Tags:["named"]}
+cmd summon minecraft:cow ~-3 ~ ~ {NoAI:1b,Tags:["cow"]}
+cmd clearlag killmobs evil
+expect mobs of type evil
+cmd execute if entity @e[type=minecraft:zombie,tag=plain]
+expect commands.execute.conditional.fail
+cmd execute if entity @e[type=minecraft:zombie,tag=named]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:cow,tag=cow]
+expect commands.execute.conditional.pass
+# --- nuke removes everything but players around the sender
+cmd clearlag nuke 8
+expect within a radius of 8.0
+cmd execute if entity @e[type=minecraft:cow,tag=cow]
+expect commands.execute.conditional.fail
+# --- auto clear (6 s cycle): a dropped dirt disappears, diamond stays
+cmd summon minecraft:item ~ ~1 ~ {Item:{id:"minecraft:dirt",count:1},PickupDelay:32767}
+wait 10
+cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:dirt"}}]
+expect commands.execute.conditional.fail
+cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:diamond"}}]
+expect commands.execute.conditional.pass
+# --- spawn limiter: cap 2 hostile per 3x3 chunks
+cmd kill @e[type=minecraft:zombie]
+wait 3
+cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
+cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
+cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
+cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
+wait 2
+cmd execute store result score #z lg if entity @e[type=minecraft:zombie]
+cmd execute if score #z lg matches ..2
+expect commands.execute.conditional.pass

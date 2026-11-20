@@ -1,0 +1,918 @@
+# ================================================================= #
+#                        ClearLag                                   #
+#                 Created by: fernsehheft                           #
+#                                                                   #
+#                     VERSION: 1.14.4                               #
+# ================================================================= #
+
+
+# --- Discord Webhook Integration ---
+# Sends log messages to a Discord channel.
+discord:
+  webhook-enabled: false
+  webhook-url: ""
+  # --- Periodic Performance Reports ---
+  performance-report:
+    enabled: false
+    # Interval in seconds to send a performance summary to Discord.
+    interval-seconds: 3600 # Default: 1 hour
+
+# --- Auto-Updater ---
+# Check regularly for new updates for the plugin.
+auto-updater:
+  enabled: true
+  # Interval in hours, specifying how often to check for updates.
+  interval-hours: 2
+
+# --- Profiler ---
+# Runs the Spark profiler via /clearlag profile and posts the result link to staff.
+# Requires the Spark plugin to be installed (https://spark.lucko.me/).
+profiler:
+  enabled: true
+
+# --- Auto-Clear Settings ---
+# Automatically clears dropped items and certain entities from the world.
+auto-clear:
+  enabled: true
+  interval-seconds: 300 # Time in seconds between each clear
+  clear-items: true
+  clear-entities: false # Set to true to clear all entities (excluding players, item frames, etc.)
+  use-exclude-lists: true # true = lists are blacklist, false = lists are whitelist
+  # --- Excluded Worlds ---
+  # Auto-Clear will be disabled in these worlds.
+  excluded-worlds:
+    - "world_from_fernsehheft" # Example
+    - ""
+  # Entity list used by Auto-Clear. Excluded when use-exclude-lists is true, included when false.
+  excluded-entities:
+    - PIG
+    - SHEEP
+    - COW
+    - CHICKEN
+    - COPPER_GOLEM
+  # Item list used by Auto-Clear. Excluded when use-exclude-lists is true, included when false.
+  excluded-items:
+    - DIAMOND_SWORD
+    - IRON_PICKAXE
+    - EMERALD
+  # Protect fresh drops near active players so farms/events feel less aggressive.
+  recent-activity-protection:
+    enabled: false
+    # Only dropped items younger than this (seconds) are considered protected.
+    window-seconds: 20
+    # Player radius in blocks for protection checks.
+    player-radius-blocks: 8.0
+
+  # Skip the whole auto-clear cycle when there is nothing worth clearing.
+  # Players stop seeing "Clearing in 60 seconds..." followed by "0 entities have been removed"
+  # on a quiet server, which is the single most common complaint about clear countdowns.
+  # The check reuses the dry-run path and stops at the first match, so on a server that DOES
+  # have loose items it costs almost nothing; only a genuinely empty server is fully scanned.
+  skip-if-empty:
+    enabled: false
+    # How many clearable entities must exist for the cycle to count as worthwhile.
+    min-entities: 1
+    # Suppress the countdown broadcasts when nothing would be cleared.
+    skip-countdown: true
+    # Skip the clear itself (and its result broadcast) when nothing would be cleared.
+    skip-clear: true
+
+  # Time-based rules (day/night/event) for auto-clear behavior.
+  # Toggle at runtime with: /clearlag timerules <on|off|eventon|eventoff>
+  time-rules:
+    enabled: false
+    # Minecraft ticks: 0 = sunrise-ish day start, 13000 = night start.
+    day-start-tick: 0
+    night-start-tick: 13000
+    day:
+      clear-items: true
+      clear-entities: false
+      # Applied to per-world max-removals-per-cycle when profile is active.
+      removal-multiplier: 1.0
+    night:
+      clear-items: true
+      clear-entities: true
+      removal-multiplier: 1.2
+    # Manual event mode that overrides day/night while enabled.
+    event:
+      enabled: false
+      clear-items: true
+      clear-entities: true
+      removal-multiplier: 1.5
+
+  # Per-world auto-clear profiles.
+  # Toggle globally: /clearlag worldprofiles <on|off>
+  # Toggle single world: /clearlag worldprofiles world <world> <on|off>
+  per-world-profiles:
+    enabled: false
+    worlds:
+      # world:
+      #   enabled: true
+      #   interval-seconds: 300
+      #   clear-items: true
+      #   clear-entities: false
+      #   use-exclude-lists: true
+      #   excluded-items:
+      #     - DIAMOND_SWORD
+      #   excluded-entities:
+      #     - PIG
+      #   # -1 = unlimited
+      #   max-removals-per-cycle: -1
+
+  # Mob exclusion settings for Auto-Clear.
+  exclusions:
+    named: true # Excludes mobs with a custom name
+    bred: true # Excludes breedable mobs (both adult and baby)
+    tagged: true # Excludes mobs with the scoreboard tag "clearlag_exclude"
+    bypass-bred: # List of breedable mobs to clear even if 'bred' is true
+      # - RABBIT
+      # - CAMEL
+      # - PIG
+
+# --- Death Item Protection ---
+# Protects items dropped by players on death from being cleared by the auto-clear.
+death-item-protection:
+  enabled: true
+  # How long (in seconds) should items be protected after a player dies.
+  # Set to -1 to protect them forever (until they despawn naturally or are picked up).
+  protection-duration-seconds: 600
+
+# --- Manual Kill Mobs Settings ---
+# Settings for the /clearlag killmobs command.
+kill-mobs:
+  exclusions:
+    named: true # Excludes named mobs from the manual kill command
+    bred: true # Excludes breedable mobs (both adult and baby)
+    tagged: true # Excludes tagged mobs from the manual kill command
+    bypass-bred: # List of breedable mobs to kill even if 'bred' is true
+      # - RABBIT
+      # - CAMEL
+
+# --- Optimizations ---
+# This section contains various performance-related optimizations.
+optimizations:
+  redstone:
+    enabled: true
+    # Hard limit on redstone updates per tick per chunk. This complements the
+    # fast-clock-detector (which measures per second and blocks a chunk for a while):
+    # this cap simply cancels any redstone updates that exceed the limit within a single tick.
+    # Set to 0 or -1 to disable this cap.
+    max-updates-per-tick-per-chunk: 100
+
+  # --- TNT Explosion Optimization ---
+  # Prevents blocks from dropping items (cobblestone, dirt, etc.) during TNT explosions.
+  # This drastically reduces lag during massive explosions.
+  tnt-no-drops: true
+
+  # Limits the number of armor stands and item frames per chunk and globally.
+  item-frame-armor-stand-limiter:
+    armor-stand:
+      enabled: false
+      chunk-limit: 10
+      global-limit: 100
+    item-frame:
+      enabled: false
+      chunk-limit: 10
+      global-limit: 100
+
+  # Limits the number of hostile and passive mobs per 4 chunks.
+  mob-spawn-limiter:
+    enabled: true
+    hostile-limit-per-4-chunks: 30
+    passive-limit-per-4-chunks: 20
+    # --- Exempt Spawn Reasons ---
+    # Spawns triggered for these reasons are never blocked by the limiter, no matter how
+    # crowded the area is. This prevents deliberate player actions from silently failing.
+    # CURED is the reason fired when a zombie villager is cured back into a villager; without
+    # this exemption the new villager could be cancelled by the passive limit and vanish.
+    # Valid values are Bukkit CreatureSpawnEvent.SpawnReason names (e.g. CURED, BREEDING,
+    # SPAWNER_EGG, BUILD_IRONGOLEM, BUILD_SNOWMAN). Remove this key to fall back to the
+    # default (CURED only); set it to an empty list [] to exempt nothing.
+    exempt-spawn-reasons:
+      - CURED
+    # --- Per-World Overrides ---
+    # Override the global limits for specific worlds.
+    # Use -1 to inherit the global default. World names are case-sensitive.
+    per-world:
+      # world_nether:
+      #   hostile-limit-per-4-chunks: 50
+      #   passive-limit-per-4-chunks: 5
+      # world_the_end:
+      #   hostile-limit-per-4-chunks: 20
+      #   passive-limit-per-4-chunks: 0
+    # --- Periodic Enforcement (catches mobs that migrate in, e.g. via water currents) ---
+    # The limit above is normally only checked when a mob spawns. Mobs that get carried into
+    # a capped area afterwards (water streams, leads, boats, etc.) don't trigger a new spawn
+    # check and can push the area above the limit. Enable this to periodically rescan loaded
+    # chunks and remove the excess. Only the global/per-world limits above are used here, not
+    # WorldGuard region overrides.
+    periodic-enforcement:
+      enabled: false
+      # How often (in seconds) to rescan and trim excess mobs.
+      check-interval-seconds: 60
+      # Mobs matching these are never removed by this check, even if the area stays over the limit.
+      exclusions:
+        named: true # Excludes mobs with a custom name
+        bred: true # Excludes breedable mobs
+        tagged: true # Excludes mobs with the scoreboard tag "clearlag_exclude"
+
+    # --- Per-Type Global Mob Caps ---
+    # Server-wide entity count limits per mob type, checked at spawn.
+    # Set to -1 or remove the entry to disable a specific type.
+    per-type-mob-caps:
+      enabled: false
+      # Format: ENTITY_TYPE: <global_limit>
+      limits:
+        # ZOMBIE: 100
+        # SKELETON: 80
+        # CREEPER: 60
+        # SPIDER: 80
+        # ENDERMAN: 40
+
+  # Reduces performance impact of hoppers by throttling their transfer rate.
+  hopper-optimization:
+    enabled: true
+    # Minimum time (in ticks) between item transfers per source hopper. 20 ticks = 1 second.
+    # Higher values reduce hopper lag but slow down item sorting/transport.
+    # Set to 0 to disable throttling (hoppers behave normally).
+    transfer-cooldown-ticks: 8
+
+  # Limits the growth height of certain farm blocks (e.g., sugar cane, bamboo, cactus, kelp).
+  farm-limiter:
+    enabled: true
+    # Maximum column height these plants may grow to. Growth beyond this is cancelled.
+    max-height: 3
+    # Block types (Materials) to limit. These should be vertically-growing plants.
+    blocks:
+      - SUGAR_CANE
+      - BAMBOO
+      - CACTUS
+      - KELP
+
+  # Despawns mobs that are too far from any player to reduce AI processing load.
+  ai-optimization:
+    enabled: true
+    despawn-distance-blocks: 64.0
+    check-interval-seconds: 30
+    # Mob exclusion settings for AI Optimization.
+    exclusions:
+      named: true # Excludes mobs with a custom name
+      bred: true # Excludes breedable mobs (both adult and baby)
+      tagged: true # Excludes mobs with the scoreboard tag "clearlag_exclude"
+    # List of specific entity types to be excluded from AI optimization.
+    excluded-entities:
+      - VILLAGER
+      - WOLF
+      - IRON_GOLEM
+      - WANDERING_TRADER
+
+  # Detects and throttles fast redstone clocks to stop lag machines.
+  fast-clock-detector:
+    enabled: true
+    # Number of redstone activations per second per chunk before the chunk is blocked.
+    threshold-per-second: 200
+    # How long (in seconds) the redstone current in the chunk will be blocked.
+    block-duration-seconds: 30
+    # Notifies players nearby with the 'clearlag.warnings.receive' permission.
+    notify-players: true
+
+  # --- Mob Stacking ---
+  # Automatically stacks similar mobs together to reduce entity count.
+  mob-stacking:
+    enabled: false
+    # How often (in ticks) to scan for and stack mobs. 20 ticks = 1 second.
+    stack-interval-ticks: 100 # Default: 5 seconds
+    # Horizontal radius (in blocks) to check for mobs to stack.
+    stack-radius-horizontal: 8
+    # Vertical radius (in blocks) to check for mobs to stack.
+    stack-radius-vertical: 4
+    # Minimum number of mobs required to form a stack.
+    min-stack-size: 2
+    # Per-entity override for min-stack-size.
+    # Format: EntityType: <size>
+    filters:
+      # ZOMBIE: 5
+      # SKELETON: 3
+
+    # Maximum number of mobs allowed in a single stack.
+    max-stack-size: 500
+    # The format for the stack's name. {type} = Mob Type, {count} = Stack Size.
+    name-format: "&e{type} &fx{count}"
+    # If true, the stack name is always visible. If false, stacked mobs do not show
+    # a visible nametag through walls or caves.
+    name-visible: false
+    # List of mob types (EntityType) to NEVER stack.
+    excluded-mobs:
+      - VILLAGER
+      - WOLF
+      - IRON_GOLEM
+      - WANDERING_TRADER
+    # Exclusion rules for mobs that would otherwise be stacked.
+    exclusions:
+      named: true # Exclude mobs that already have a custom name
+      bred: true # Exclude breedable mobs
+      tagged: true # Exclude mobs with the "clearlag_exclude" scoreboard tag
+      leashed: true # Exclude leashed mobs
+      tamed: true # Exclude tamed mobs (like wolves, cats)
+
+  # --- Anti-Block-Physics-Abuse ---
+  # Limits or converts falling blocks during mass-fall events to prevent lag.
+  anti-physics-abuse:
+    enabled: false
+    # List of blocks (Materials) to monitor.
+    block-list:
+      - SAND
+      - GRAVEL
+      - DRAGON_EGG
+      - ANVIL
+      - CHIPPED_ANVIL
+      - DAMAGED_ANVIL
+    # How often (in ticks) to check the falling block count.
+    check-interval-ticks: 10 # Default: 0.5 seconds
+    # How many falling blocks in the interval must be detected to trigger the action.
+    threshold: 100
+    # What to do when the threshold is hit:
+    # "LIMIT" - Temporarily blocks new falling blocks of these types from spawning.
+    # "CONVERT_TO_ITEMS" - Instantly converts new falling blocks into dropped items.
+    action: "CONVERT_TO_ITEMS"
+    # How long (in ticks) the "LIMIT" or "CONVERT_TO_ITEMS" action should last.
+    limit-duration-ticks: 60 # Default: 3 seconds
+    
+  # --- Item Merge Optimization ---
+  # Actively merges dropped items to reduce entity count.
+  item-merge-optimization:    
+    enabled: false
+    # How often (in ticks) to check for merging when an item is spawned.
+    # 0 = merge immediately on spawn.
+    check-delay-ticks: 1
+    # The radius (in blocks) to check for other items to merge with.
+    # A larger radius can improve performance but might look unnatural.
+    merge-radius: 3.0
+    # --- Smart Stacking ---
+    # If enabled, items can stack beyond the normal limit (e.g., 64) and
+    # non-stackable items (like potions) can be merged if they are identical.
+    smart-stacking: false
+    # --- Maximum Stack Limit ---
+    # Limit the maximum amount items can stack when merging.
+    # If enabled, items will merge up to this limit instead of the vanilla maximum.
+    # This allows items to stack in hundreds or more (e.g., 512, 1024).
+    # Works with or without smart-stacking enabled.
+    max-stack-limit:
+      enabled: false
+      # Maximum number of items per stack (default: 512)
+      max-size: 512
+    # The format for the stack's name. {type} = Item Type, {count} = Stack Size.
+    name-format: "&e{type} &fx{count}"
+    # If true, the stack name is always visible.
+    name-visible: true
+
+  # --- XP Orb Merge ---
+  # Combines experience orbs lying close together into one orb with their summed value.
+  # Mob grinders drop hundreds of orbs; each is an entity that ticks and is sent to clients.
+  # No XP is lost: the combined orb pays out exactly what the single orbs would have.
+  # Needs Paper 1.20.5 or newer (the orb "count" must be readable). On other servers the
+  # feature stays off and logs why.
+  xp-orb-merge:
+    enabled: false
+    # Radius (in blocks) around a new orb in which other orbs are absorbed.
+    merge-radius: 4.0
+    # Ticks to wait after an orb spawns before merging, so all orbs of one mob death
+    # are merged in a single pass. 0 = immediately.
+    check-delay-ticks: 2
+    # Upper limit for the value of one merged orb. 0 = no limit.
+    max-value-per-orb: 0
+    # Additionally merge all loaded orbs every X seconds (catches orbs pushed together
+    # by water or pistons). 0 = off.
+    sweep-interval-seconds: 15
+    excluded-worlds: []
+
+  # --- Projectile Limiter ---
+  # Automatically removes stray projectiles (arrows, snowballs, tridents, etc.)
+  # that have been in the world longer than max-age-seconds.
+  projectile-limiter:
+    enabled: false
+    # How old (in seconds) a projectile must be before it is removed.
+    max-age-seconds: 30
+    # How often (in seconds) to scan for old projectiles.
+    check-interval-seconds: 10
+    # Entity types (EntityType) to never remove, even when old.
+    excluded-types:
+      - FISHING_HOOK
+      # - TRIDENT
+
+  # Sends a message to server staff when performance drops below a certain threshold  
+  performance-warnings:
+    enabled: true
+    # At which TPS value should a warning be sent?
+    tps-threshold: 18.0
+    # How often (in seconds) should the TPS be checked?
+    check-interval-seconds: 60
+    startup-delay-seconds: 120
+    # The message is now in messages.yml (warnings.tps)
+    # message: "&c[ClearLag] Server TPS has dropped to &e{tps}&c! Performance is critical!" #
+
+# --- Performance Metrics ---
+# These settings control the performance monitoring.
+performance:
+  enabled: true # Enables the background task for monitoring performance.
+
+# --- Messages and Sounds ---
+# Configure messages and sounds for the auto-clear countdown.
+messages:
+  broadcast-enabled: true
+  # Worlds in which players receive the auto-clear countdown and success messages (and sounds).
+  # Leave empty to send them to players in every world (default).
+  broadcast-worlds: []
+  # broadcast-worlds:
+  #   - "world"
+  #   - "world_nether"
+  # If true, {time} in the countdown message uses long format (years/months/days/hours/minutes/seconds).
+  # If false, {time} stays as plain seconds.
+  countdown-use-formatted-time: false
+  # Default location for countdown messages: CHAT, TITLE, or ACTIONBAR
+  default-location: "CHAT"
+  # How long the TITLE display stays on screen, in ticks (20 ticks = 1 second).
+  # Applies to both the countdown and the success title.
+  title-fade-in-ticks: 10
+  title-stay-ticks: 40
+  title-fade-out-ticks: 10
+
+sounds:
+  countdown-enabled: false
+  # The sound to play. Use Spigot Sound enum names (e.g., "BLOCK_NOTE_BLOCK_PLING")
+  # For 1.18+, common ones: BLOCK_NOTE_BLOCK_PLING, ENTITY_EXPERIENCE_ORB_PICKUP, UI_BUTTON_CLICK
+  countdown-sound: "BLOCK_NOTE_BLOCK_PLING"
+  countdown-volume: 1.0
+  countdown-pitch: 1.0
+  # Sound settings for when entities are removed
+  success-sound: "ENTITY_PLAYER_LEVELUP"
+  success-volume: 1.0
+  success-pitch: 1.0
+
+# --- Removal Effects ---
+# Played when entities are removed by auto-clear or manual clear.
+effects:
+  removal-effects:
+    enabled: false
+    # Particle effect to play. Use Particle enum names (e.g., "SMOKE", "CLOUD")
+    # https://helpch.at/docs/1.21.1/org/bukkit/Particle.html
+    # If you enter any incorrect particle, it will use the default particle
+    particle: "SMOKE"
+    particle-count: 5
+    # Sound to play when an entity is removed.
+    sound: "ENTITY_ITEM_PICKUP"
+    sound-volume: 0.5
+    sound-pitch: 1.2
+
+# List of countdown values (in seconds) at which to broadcast a message and play a sound.
+countdown-messages-at:
+  - 600
+  - 300
+  - 180
+  - 120
+  - 60
+  - 30
+  - 15
+  - 10
+  - 5
+  - 4
+  - 3
+  - 2
+  - 1
+
+# Enable debug mode to see detailed logs in the console.
+debug-mode: false
+
+# --- Command Settings ---
+# If true, all commands (including /clearlag togglemessages) will require OP or a specific permission.
+# If false, /clearlag togglemessages can be used by anyone.
+hide-all-commands: false
+
+# --- Command Blocking ---
+# Hides and blocks the /version and /plugins commands for players without OP
+# or the 'clearlag.bypass.commandblock' permission.
+command-blocking:
+  block-version-command: false
+  block-plugins-command: false
+  # List of custom commands to block and hide from tab-complete for non-bypass players.
+  blacklisted-commands:
+    - "examplecommand"
+    - "anotherblockedcommand"
+  
+# --- InstaLeafDecay ---
+# Enables the instant leaf decay feature when logs are broken or leaves decay.
+# Code from Mobilestars' InstaLeafDecay plugin.
+insta-leaf-decay:
+  enabled: false
+
+# --- Liquid Flow Limiter ---
+# Limits liquid (water/lava) flow updates per second to prevent lag.
+liquid-flow-limiter:
+  enabled: false
+  # Max flow updates per second per world.
+  threshold-per-second: 500
+  # How long (in seconds) to block flow once threshold is reached.
+  block-duration-seconds: 10
+
+# --- Fire/Lava Spread Limiter ---
+# Limits how often fire can spread or lava can create new fire/flow.
+fire-lava-spread-limiter:
+  enabled: false
+  # Max fire/lava spread events per tick for the whole server.
+  # Fire spread can be very laggy in large forests.
+  max-spread-per-tick: 20
+
+# --- Portal Cooldown ---
+# Adds a teleportation cooldown for entities (and optionally players) to prevent portal lag.
+portal-cooldown:
+  enabled: false
+  # Cooldown in seconds between teleportations.
+  cooldown-seconds: 10
+  # Apply to mobs?
+  mobs-enabled: true
+  # Apply to players?
+  players-enabled: false
+
+# --- BossBar Performance Meter ---
+# Displays live server performance in a boss bar for staff members.
+bossbar-performance-meter:
+  enabled: true
+  refresh-interval-ticks: 40 # 2 seconds
+  color: "GREEN" # Fallback color when dynamic-color is false. PINK, BLUE, RED, GREEN, YELLOW, PURPLE, WHITE
+  style: "SOLID" # SOLID, SEGMENTED_6, SEGMENTED_10, SEGMENTED_12, SEGMENTED_20
+  # Permission required to see the boss bar.
+  permission: "clearlag.bossbar"
+  # Automatically change the bar color based on TPS (green -> yellow -> red).
+  dynamic-color: true
+  color-good: "GREEN"     # TPS >= 18
+  color-warning: "YELLOW" # TPS >= 15
+  color-bad: "RED"        # TPS < 15
+
+# --- Lag Snapshots ---
+# Automatically saves detailed performance reports when lag is detected.
+lag-snapshots:
+  enabled: false
+  # Automatically trigger a snapshot when TPS falls below this value.
+  auto-trigger-tps: 15.0
+  # Cooldown between automatic snapshots (in seconds).
+  auto-trigger-cooldown-seconds: 300 # 5 minutes
+  # Save snapshots as files in the 'snapshots' folder?
+  save-to-file: true
+
+# --- Dynamic View Distance ---
+# Automatically reduces view distance when TPS drops to maintain performance.
+dynamic-view-distance:
+  enabled: true
+  # List of threshold values. Format: "TPS VIEW_DISTANCE"
+  thresholds:
+    - "15 3"
+    - "10 2"
+    - "5 1"
+
+# --- Auto Unload Hot Chunks ---
+# Automatically unloads chunks that are far from players and have a high entity count.
+auto-unload:
+  enabled: false
+  # How often (in seconds) to scan for laggy chunks.
+  check-interval-seconds: 300
+  # Chunks with more entities than this will be considered for unloading.
+  entity-threshold: 250
+  # How far (in blocks) a player must be from a chunk for it to be unloaded.
+  # Set to 0 to unload even if players are nearby (DANGEROUS).
+  min-player-distance: 128
+  # Worlds to exclude from this scan.
+  excluded-worlds:
+    - "spawn_world"
+  # Also exclude chunks containing important mobs (using the same exclusion rules as auto-clear)?
+  exclude-important-mobs: true
+
+# --- Player-Activity-Based Simulation ---
+# Prioritize simulation distance based on player activity.
+player-activity-simulation:
+  enabled: false
+  # How long (in seconds) a player must be inactive to be considered AFK.
+  afk-timeout-seconds: 60
+  # The simulation distance to set for AFK players.
+  afk-simulation-distance: 2
+  # How often (in seconds) to check for AFK players.
+  check-interval-seconds: 1
+  # How many seconds before going AFK the warning countdown starts.
+  # Automatically raised to at least 'check-interval-seconds' so it is never skipped.
+  warning-seconds: 3
+  # Title and Sound settings for AFK status changes.
+  titles:
+    enabled: true
+    # Shown when countdown is happening (3, 2, 1...)
+    warning: "&eYou will be AFK in &c{time}&e..."
+    # Shown when player becomes AFK
+    afk: "&cYou are now AFK"
+    # Shown when player returns
+    active: "&aWelcome back!"
+  sounds:
+    enabled: true
+    # Played on countdown interaction/tick (e.g., UI_BUTTON_CLICK)
+    warning: "UI_BUTTON_CLICK"
+    # Played when becoming AFK (e.g., ENTITY_EXPERIENCE_ORB_PICKUP)
+    afk: "ENTITY_EXPERIENCE_ORB_PICKUP"
+    # Played when returning (e.g., ENTITY_PLAYER_LEVELUP)
+    active: "ENTITY_PLAYER_LEVELUP"
+
+# --- Vehicle Limiter ---
+# Limits the number of minecarts and boats per chunk (and globally per world)
+# to prevent laggy contraptions that spawn hundreds of vehicles.
+vehicle-limiter:
+  enabled: false
+  # Worlds to exclude from vehicle limiting.
+  excluded-worlds:
+    - "spawn_world"
+  minecart:
+    # Maximum minecarts allowed per chunk. Set to -1 to disable chunk check.
+    chunk-limit: 20
+    # Maximum minecarts allowed per world. Set to -1 to disable global check.
+    global-limit: 200
+  boat:
+    # Maximum boats allowed per chunk. Set to -1 to disable chunk check.
+    chunk-limit: 10
+    # Maximum boats allowed per world. Set to -1 to disable global check.
+    global-limit: 100
+
+# --- Tile Entity Limiter ---
+# Limits the number of tile entities (chests, furnaces, hoppers, etc.) per chunk and globally.
+# This helps prevent lag from massive storage systems and auto-crafters.
+tile-entity-limiter:
+  enabled: false
+  chunk-limit: 50
+  global-limit: 500
+  # List of tile entity types to limit (Material names)
+  types:
+    - CHEST
+    - TRAPPED_CHEST
+    - FURNACE
+    - BLAST_FURNACE
+    - SMOKER
+    - HOPPER
+    - DROPPER
+    - DISPENSER
+    - BREWING_STAND
+    - BARREL
+    - SHULKER_BOX
+
+# --- Spawner Limiter ---
+# Limits mobs spawned by spawners to prevent lag from massive farms.
+spawner-limiter:
+  enabled: false
+  chunk-limit: 8
+  global-limit: 100
+
+# --- Piston/Slime Block Limiter ---
+# Limits fast piston contraptions (like flying machines) that cause server lag.
+piston-limiter:
+  enabled: false
+  # Maximum piston events per minute per chunk before blocking.
+  max-per-minute: 300
+  # How many consecutive events in a chunk before it gets blocked.
+  chunk-limit: 5
+  # How long (in seconds) to block piston activity in a chunk once limit is reached.
+  block-duration-seconds: 10
+
+# --- Breeding Limiter ---
+# Limits the number of breedable animals per chunk and globally.
+breeding-limiter:
+  enabled: false
+  chunk-limit: 20
+  global-limit: 200
+
+# --- Packet Rate Limiter ---
+# REQUIRES ProtocolLib to be installed!
+# Limits the number of packets a player can send per second to prevent lag and crashes.
+# Players with 'clearlag.packetlimit.bypass' permission are exempt.
+packet-rate-limiter:
+  enabled: false
+  # Maximum packets per second allowed per player.
+  max-packets-per-second: 300
+  # How many violations before kicking the player (each second over limit = 1 violation).
+  kick-threshold: 10
+  # Notify admins with 'clearlag.admin' permission about packet violations.
+  notify-admins: true
+  # Notify the player when they are sending too many packets.
+  notify-player: true
+  # How long (in seconds) to block a player's packets after 3 violations (before kick).
+  block-duration-seconds: 10
+
+# --- Plugin Hooks ---
+# Soft integrations with supported stacker and mob-levelling plugins.
+# No additional plugins need to be installed – ClearLag auto-detects them at startup.
+# Supported: WildStacker, RoseStacker, UltimateStacker, LevelledMobs, Nexo, Oraxen, ItemsAdder.
+hooks:
+  # If true, logs every entity skipped by hook protections (clear/kill/ai)
+  # with reason and location. Useful for troubleshooting edge cases.
+  debug-log-skips: false
+  # If true, entities managed by an external stacker plugin (WildStacker, RoseStacker,
+  # UltimateStacker) are immune from auto-clear and /clearlag clear.
+  # If false (default), they are cleared normally. Their full stack size is still counted.
+  stacker-immune-from-clear: false
+  # If true, the full stack size of an external stacker entity is added to the removal
+  # statistics so the count reflects actual mobs removed, not just entity objects.
+  count-stack-on-clear: true
+  # If true, custom content from Nexo/Oraxen (items and plugin-managed entities)
+  # is excluded from auto-clear and /clearlag clear.
+  nexo-oraxen:
+    exclude-custom-content-from-clear: true
+    # If true, Nexo/Oraxen plugin-managed living entities are excluded from
+    # the AI-optimization distance despawn.
+    exclude-custom-content-from-ai-optimization: true
+  # If true, custom content from ItemsAdder (items and plugin-managed entities)
+  # is excluded from auto-clear and /clearlag clear.
+  itemsadder:
+    exclude-custom-content-from-clear: true
+    # If true, ItemsAdder plugin-managed living entities are excluded from
+    # the AI-optimization distance despawn.
+    exclude-custom-content-from-ai-optimization: true
+  mythicmobs:
+    exclude-from-clear: true
+    exclude-from-kill: true
+  elitemobs:
+    exclude-from-clear: true
+    exclude-from-kill: true
+    exclude-from-ai-optimization: true
+  citizens:
+    npc-immune: true
+  shopkeepers:
+    shopkeeper-immune: true
+  holograms:
+    decentholograms-immune: true
+    holographicdisplays-immune: true
+    fancyholograms-immune: true
+    # Protects entities other plugins place as visual elements, even without a dedicated hook:
+    # chest-shop display items and holograms (e.g. mc-PlayerShop, QuickShop, ChestShop),
+    # Display/Interaction/Marker entities, and dropped items that can never be picked up,
+    # never despawn, have no gravity or ride another entity. Normal drops are unaffected.
+    plugin-displays-immune: true
+  fancynpcs:
+    npc-immune: true
+  levelledmobs:
+    # If true, mobs levelled by LevelledMobs are excluded from auto-clear and /clearlag clear.
+    exclude-from-clear: false
+    # Only clear LevelledMobs whose level is BELOW this value; mobs at or above it are spared.
+    # Example: 10 clears levels 0-9 but keeps level 10+. Set to -1 to disable (no level filtering).
+    only-clear-below-level: -1
+    # If true, mobs levelled by LevelledMobs are excluded from /clearlag killmobs.
+    exclude-from-kill: false
+    # If true, mobs levelled by LevelledMobs are excluded from the AI-optimization
+    # distance despawn (recommended: true, so LevelledMobs can manage them).
+    exclude-from-ai-optimization: true
+
+# --- WorldGuard Integration ---
+# Requires WorldGuard to be installed. Allows per-region rules for clearing and mob spawning.
+# Region IDs are case-insensitive.
+worldguard-integration:
+  enabled: false
+  regions:
+    # Example: a marketplace region where entities should never be cleared and no hostile mobs spawn.
+    # marketplace:
+    #   clear-immune: true       # Entities in this region survive auto-clear
+    #   hostile-mob-limit: 0     # No hostile mobs allowed. -1 = use global default
+    #   passive-mob-limit: -1    # Use global default
+    # pvp_arena:
+    #   clear-immune: false
+    #   hostile-mob-limit: 50
+    #   passive-mob-limit: 20
+
+# --- Dropper/Dispenser Spam-Limiter ---
+# Limits how often a single dropper or dispenser can fire per second.
+# Prevents item-spam machines from flooding the server with entities.
+dispenser-limiter:
+  enabled: false
+  # Maximum times a single dispenser/dropper can fire per second before being blocked.
+  max-per-second: 5
+  # How long (in ticks) to block the dispenser/dropper after it exceeds the limit.
+  # 20 ticks = 1 second. Default: 40 ticks = 2 seconds.
+  block-duration-ticks: 40
+
+
+# --- Dry-Run / Preview ---
+# /clearlag clear <items|entity|all> --preview reports what a clear WOULD remove,
+# grouped by type and world, and removes nothing at all. It runs through exactly the
+# same selection code as a real clear - exclusions, hooks, WorldGuard, stacking - so
+# the preview cannot disagree with what the clear then does.
+# Players with 'clearlag.preview' may run it without holding 'clearlag.clear'.
+dry-run:
+  # How many entity/item types to list before collapsing the rest into "... and X more".
+  preview-top-entries: 10
+
+# --- Chunk Scanning ---
+# Chunk and entity data may only be touched on the server thread, so a chunk scan cannot
+# truly run in the background. What it can do is stop happening all at once: the scan is
+# split into slices bounded by a chunk count and a time budget, and resumes next tick.
+# Sorting the result - plain data - is then done off-thread.
+# Affects /clearlag chunkfinder and the Auto-Unload task.
+chunk-scan:
+  # false = old behaviour (the entire scan inside a single tick).
+  time-sliced: true
+  # Upper bound of chunks visited per tick.
+  chunks-per-tick: 250
+  # Additional wall-clock budget per tick, in milliseconds. Whichever limit is hit first wins.
+  max-millis-per-tick: 2
+  # Refuse a new scan while this many are already running (stops /chunkfinder spam).
+  max-concurrent-scans: 3
+
+# --- Villager / AI Throttle ---
+# Suspends the AI of pathfinding-heavy mobs while no player is near them.
+# A villager is the most expensive vanilla mob to tick - it re-evaluates its brain every
+# tick and pathfinds to workstations and beds - and neither vanilla despawning nor ClearLag
+# may ever remove one, so suspending its AI is the only lever available.
+# The mob keeps existing, keeps its trades and inventory, and wakes instantly on interaction.
+#
+# NOTE: while frozen a villager does not restock trades, does not farm, and does not walk to
+# its bed. Keep 'activation-radius' large enough to cover your trading halls.
+villager-optimization:
+  enabled: false
+  # Distance in blocks to the nearest player at which the AI stays on.
+  activation-radius: 48.0
+  # How often the distance check runs.
+  check-interval-seconds: 5
+  # Entity types to throttle. VILLAGER is the one that matters; the others are optional.
+  entities:
+    - VILLAGER
+    # - WANDERING_TRADER
+    # - PIGLIN
+    # - PILLAGER
+  # Leave name-tagged mobs alone.
+  skip-named: false
+  # Leave leashed mobs alone.
+  skip-leashed: true
+  # Wake a mob immediately when a player right-clicks it, so a trade never fails.
+  wake-on-interact: true
+  excluded-worlds: []
+
+# --- Anti-Crash Item Limits ---
+# Rejects items whose metadata is large enough to be a weapon rather than a decoration:
+# kilobyte-long display names, thousands of lore lines, books with a million characters,
+# shulker boxes nested inside each other. Those items stall or crash whatever renders or
+# saves them, and a dropped one does it to every player who walks past.
+# Checks run when an item is dropped, renamed in an anvil, or signed as a book.
+# Ordinary block and mob drops carry no metadata and leave the check immediately.
+#
+# Set any limit to -1 to disable that single check.
+anti-crash-items:
+  enabled: false
+  # strip    = trim the offending part and keep the item (falls back to blocking if that is not enough)
+  # cancel   = block the drop / rename outright
+  # log-only = change nothing, just report - use this first to see what your server would catch
+  action: strip
+  max-display-name-length: 128
+  max-lore-lines: 64
+  max-lore-line-length: 256
+  max-enchantments: 32
+  max-enchantment-level: 255
+  max-book-pages: 100
+  max-book-page-length: 1024
+  # Containers inside containers. 2 = a shulker box inside a shulker box is still allowed.
+  max-container-nesting: 2
+  # Serialized size of the whole item. Only measured when no cheaper check already caught it.
+  max-nbt-bytes: 32768
+  check-anvil: true
+  check-books: true
+  # Notify players holding 'clearlag.anticrash.alert' (rate-limited).
+  alert-staff: true
+  alert-cooldown-seconds: 30
+
+# --- Metrics History (SQLite) ---
+# Writes TPS, MSPT, CPU, heap, entity, item, chunk and player counts to a local SQLite file
+# so the server can answer "was it laggy last night?". Read it with /clearlag history <window>,
+# e.g. /clearlag history 24h, /clearlag history 30m, /clearlag history 7d.
+#
+# The SQLite driver is downloaded by the server through the 'libraries' block of plugin.yml.
+# If it is unavailable the feature switches itself off and logs a warning; nothing else breaks.
+# Sampling reads the counters on the server thread and writes them to disk asynchronously.
+metrics-history:
+  enabled: false
+  # Seconds between samples. 30s over 14 days is roughly 40k rows - a few MB.
+  sample-interval-seconds: 30
+  retention-days: 14
+  database-file: "metrics.db"
+  # Number of buckets the requested window is divided into for the trend line.
+  trend-buckets: 24
+
+# --- Web Dashboard ---
+# A read-only browser dashboard: live TPS/MSPT/CPU/RAM, entities per world, the laggiest
+# chunks and - with metrics-history enabled - charts over hours or days.
+# It can only READ; there is no way to clear, kill or change settings through it.
+# Get the login link in game with /clearlag web (permission clearlag.web).
+web-dashboard:
+  enabled: false
+  # 127.0.0.1 = only reachable from the machine itself (safe default, e.g. behind a reverse proxy).
+  # 0.0.0.0   = reachable from everywhere - make sure the port is open in your firewall/host panel.
+  bind-address: "127.0.0.1"
+  port: 8765
+  # Access token. Leave empty and one is generated on start and written here.
+  # Anyone with the token can read your server stats - /clearlag web newtoken replaces it.
+  token: ""
+  # Optional public address shown by /clearlag web, e.g. "https://stats.example.net"
+  # when a reverse proxy sits in front. Empty = http://<ip>:<port>.
+  public-url: ""
+  # How often the page polls for new data. Also the minimum age before the server
+  # re-scans the worlds, however many browsers are open.
+  refresh-seconds: 5
+  # Number of chunks in the "laggiest chunks" table (max 45).
+  top-chunks: 10

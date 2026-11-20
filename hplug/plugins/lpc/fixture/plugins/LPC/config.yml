@@ -1,0 +1,12 @@
+# LPC - Chat Formatter config
+# Reads prefix/suffix from LuckPerms via Vault
+format: '{PREFIX}&r{DISPLAYNAME}{SUFFIX}&r: {MESSAGE}'
+
+# Show RCON/console messages in chat (false = cleaner)
+log-console: false
+
+# Respect the server chat radius (if set)
+chat-radius: 0
+
+# Use display name (nicknames) or raw username
+use-display-name: true

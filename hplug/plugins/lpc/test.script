@@ -1,0 +1,13 @@
+# LPC: commands and colour permissions. Tester is op (colour nodes default false: ops do not have them), the fixture
+# permissions.json grants lpc.colorcodes to group "colorful" only.
+cmd lpc
+expect Usage: /lpc <reload|clear|debug>
+cmd lpc reload
+expect LPC has been reloaded.
+cmd lpc debug Nobody
+expect Player not found.
+cmd lpc debug Tester
+expect LPC Debug: Tester
+expect Has lpc.colorcodes: false
+cmd lpc clear
+expect Chat has been cleared by a staff member.

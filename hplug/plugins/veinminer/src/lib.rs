@@ -409,7 +409,7 @@ fn groups_cmd(ctx: &mut Ctx, a: &[&str]) -> CmdResult {
 }
 fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
     ensure_imported(ctx);
-    let line = args.get(0).cloned().unwrap_or_default();
+    let line = args.0.join(" ");
     let a: Vec<&str> = line.split_whitespace().collect();
     let node = |n: &str| format!("veinminer.{n}");
     let deny = |ctx: &mut Ctx, n: &str| -> bool {
