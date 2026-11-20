@@ -1,0 +1,79 @@
+# Entity clipboard identities, undo/redo and selective, bounded butcher work.
+clear-chat
+cmd tp @s 128.5 170 -32.5
+clear-chat
+cmd /sel cuboid
+clear-chat
+cmd /pos1 128,170,-32
+clear-chat
+cmd /pos2 130,172,-30
+clear-chat
+cmd /set air
+expect Edit complete:
+clear-chat
+cmd summon minecraft:cow 128.5 170 -31.5 {NoAI:1b,NoGravity:1b,Tags:["we_clipboard"]}
+clear-chat
+cmd /copy -e
+expect Clipboard copied: 27 blocks
+clear-chat
+cmd tp @s 136.5 170 -32.5
+clear-chat
+cmd /paste -e
+expect 1 entities changed
+clear-chat
+cmd execute if entity @e[type=minecraft:cow,tag=we_clipboard,x=136,y=170,z=-32,dx=2,dy=3,dz=3]
+expect conditional.pass
+clear-chat
+cmd /undo
+expect 1 entities changed
+clear-chat
+cmd execute unless entity @e[type=minecraft:cow,tag=we_clipboard,x=136,y=170,z=-32,dx=2,dy=3,dz=3]
+expect conditional.pass
+clear-chat
+cmd execute if entity @e[type=minecraft:cow,tag=we_clipboard,x=128,y=170,z=-32,dx=2,dy=3,dz=3]
+expect conditional.pass
+clear-chat
+cmd /redo
+expect 1 entities changed
+clear-chat
+cmd execute if entity @e[type=minecraft:cow,tag=we_clipboard,x=136,y=170,z=-32,dx=2,dy=3,dz=3]
+expect conditional.pass
+clear-chat
+cmd /cut -e
+expect Clipboard copied: 27 blocks
+clear-chat
+cmd execute unless entity @e[type=minecraft:cow,tag=we_clipboard,x=128,y=170,z=-32,dx=2,dy=3,dz=3]
+expect conditional.pass
+clear-chat
+cmd /undo
+expect 1 entities changed
+clear-chat
+cmd execute if entity @e[type=minecraft:cow,tag=we_clipboard,x=128,y=170,z=-32,dx=2,dy=3,dz=3]
+expect conditional.pass
+clear-chat
+cmd tp @s 148.5 170 -32.5
+clear-chat
+cmd summon minecraft:zombie 148.5 170 -31.5 {NoAI:1b,NoGravity:1b,Tags:["we_butcher"]}
+clear-chat
+cmd summon minecraft:cow 149.5 170 -31.5 {NoAI:1b,NoGravity:1b,Tags:["we_butcher"]}
+clear-chat
+cmd /butcher 4
+expect Killed 1 mobs.
+clear-chat
+cmd execute unless entity @e[type=minecraft:zombie,tag=we_butcher]
+expect conditional.pass
+clear-chat
+cmd execute if entity @e[type=minecraft:cow,tag=we_butcher]
+expect conditional.pass
+clear-chat
+cmd /butcher -a 4
+expect Killed 1 mobs.
+clear-chat
+cmd execute unless entity @e[type=minecraft:cow,tag=we_butcher]
+expect conditional.pass
+clear-chat
+cmd /butcher -q
+expect Unknown butcher switch: -q
+clear-chat
+cmd /butcher -2
+expect Radius must be -1 or nonnegative

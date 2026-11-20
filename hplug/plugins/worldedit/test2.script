@@ -1,58 +1,91 @@
 # More engine-backed operations, and failure without losing undo history.
+clear-chat
 cmd tp @s 96.5 150 -32.5
+clear-chat
 cmd /gmask
 expect Mask updated
+clear-chat
 cmd /limit -1
+clear-chat
 cmd /sel cuboid
+clear-chat
 cmd /pos1 104,150,-32
+clear-chat
 cmd /pos2 106,152,-30
+clear-chat
 cmd /set stone
 expect Edit complete: 27 blocks changed
+clear-chat
 cmd /hollow 1
 expect Edit complete: 1 blocks changed
+clear-chat
 cmd execute if block 105 151 -31 minecraft:air
 expect conditional.pass
+clear-chat
 cmd execute if block 104 151 -31 minecraft:stone
 expect conditional.pass
+clear-chat
 cmd /undo
 expect Edit complete: 1 blocks changed
+clear-chat
 cmd /gmask stone
+clear-chat
 cmd /replace stone dirt
 expect Edit complete: 27 blocks changed
+clear-chat
 cmd /gmask
+clear-chat
 cmd /move 2 east
 expect Edit complete:
+clear-chat
 cmd execute if block 104 150 -32 minecraft:air
 expect conditional.pass
+clear-chat
 cmd execute if block 108 150 -32 minecraft:dirt
 expect conditional.pass
+clear-chat
 cmd /undo
 expect Edit complete:
+clear-chat
 cmd execute if block 104 150 -32 minecraft:dirt
 expect conditional.pass
+clear-chat
 cmd /stack 1 up
 expect Edit complete:
+clear-chat
 cmd execute if block 104 153 -32 minecraft:dirt
 expect conditional.pass
+clear-chat
 cmd /undo
 expect Edit complete:
+clear-chat
 cmd /pos1 104,150,-32
+clear-chat
 cmd /pos2 104,150,-32
+clear-chat
 cmd /set stone
 expect Edit complete: 1 blocks changed
+clear-chat
 cmd /copy
 expect Clipboard copied: 1 blocks
+clear-chat
 cmd /rotate 45
 expect Rotation currently requires multiples of 90 degrees
+clear-chat
 cmd /clearclipboard
 expect Cleared
+clear-chat
 cmd /paste
 expect Clipboard is empty
+clear-chat
 cmd /schem load medieval-house-opus
 expect Schematic loaded: medieval-house-opus
+clear-chat
 cmd /schem save sponge.2 format-first
 expect Schematic saved: format-first
+clear-chat
 cmd /schem load format-first
 expect Schematic loaded: format-first
+clear-chat
 cmd /schem delete format-first
 expect Schematic deleted

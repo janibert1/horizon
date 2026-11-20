@@ -1,53 +1,83 @@
 # Single op client; actual world edits and a real supplied Sponge schematic.
 wait 8
+clear-chat
 cmd tp @s 94.5 148 -35.5
+clear-chat
 cmd /fast on
 expect Fast mode: true
+clear-chat
 cmd /pos1 96,145,-32
 expect First position set
+clear-chat
 cmd /pos2 97,146,-31
 expect Second position set
+clear-chat
 cmd /set stone
 expect Edit complete: 8 blocks changed
+clear-chat
 cmd execute if block 96 145 -32 minecraft:stone
 expect conditional.pass
+clear-chat
 cmd /replace stone dirt
 expect Edit complete: 8 blocks changed
+clear-chat
 cmd /undo
 expect Edit complete: 8 blocks changed
+clear-chat
 cmd execute if block 96 145 -32 minecraft:stone
 expect conditional.pass
+clear-chat
 cmd /redo
 expect Edit complete: 8 blocks changed
+clear-chat
 cmd execute if block 96 145 -32 minecraft:dirt
 expect conditional.pass
+clear-chat
 cmd /copy
 expect Clipboard copied: 8 blocks
+clear-chat
 cmd tp @s 100.5 148 -35.5
+clear-chat
 cmd /paste
 expect Edit complete: 8 blocks changed
+clear-chat
 cmd execute if block 102 145 -32 minecraft:dirt
 expect conditional.pass
+clear-chat
 cmd /limit 1
 expect Block change limit: 1
+clear-chat
 cmd /set gold_block
 expect Edit complete: 1 blocks changed
+clear-chat
 cmd /count gold_block
 expect minecraft:gold_block: 1
+clear-chat
 cmd /limit -1
 expect Block change limit: -1
+clear-chat
 cmd /schem load medieval-house-astra
 expect Schematic loaded: medieval-house-astra (6120 blocks)
+clear-chat
 cmd tp @s 80.5 160 -48.5
+clear-chat
 cmd /paste -a
 expect Edit complete:
 # Independently decoded fixture index 19 = x2,y0,z1 = dirt. z floor is -49.
+clear-chat
 cmd execute if block 82 160 -48 minecraft:dirt
 expect conditional.pass
+# A wrong block must not satisfy the successful condition control.
+clear-chat
+cmd execute if block 82 160 -48 minecraft:diamond_block
+expect-none conditional.pass
 # A traversal filename must fail and retain the current clipboard.
+clear-chat
 cmd /schem load ../outside
 expect Use a plain schematic filename
+clear-chat
 cmd /schem save roundtrip sponge.3
 expect Schematic saved: roundtrip
+clear-chat
 cmd /schem load roundtrip
 expect Schematic loaded: roundtrip

@@ -18,6 +18,8 @@ use entity_ops::{EntityDelta, EntityWork, tick_entities};
 
 #[derive(Clone)]
 struct Session {
+    cui_version: Option<i32>,
+    cui_last: Vec<String>,
     dimension: String,
     kind: String,
     first: Option<Pos>,
@@ -40,6 +42,8 @@ struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            cui_version: None,
+            cui_last: vec![],
             dimension: String::new(),
             kind: "cuboid".into(),
             first: None,
@@ -1171,7 +1175,54 @@ fn finish(ctx: &mut Ctx, j: Job, reason: Option<String>) {
     };
     ctx.tell(j.uuid, msg);
 }
+fn cui_message(ctx: &mut Ctx, channel: &str, data: &[u8]) {
+    if channel != "worldedit:cui" {
+        return;
+    }
+    let (Some(uuid), Some(version)) = (ctx.player_uuid(), crate::cui::version(data)) else {
+        return;
+    };
+    let mut ss = sessions();
+    let session = ss.entry(uuid).or_default();
+    session.cui_version = Some(version);
+    session.cui_last.clear();
+}
+fn tick_cui(ctx: &mut Ctx) {
+    if ctx.tick() % 4 != 0 {
+        return;
+    }
+    for player in ctx.online() {
+        let messages = {
+            let mut ss = sessions();
+            let Some(session) = ss.get_mut(&player.uuid) else {
+                continue;
+            };
+            let Some(version) = session.cui_version else {
+                continue;
+            };
+            let region = if session.dimension == player.dimension {
+                session.region.as_ref()
+            } else {
+                None
+            };
+            let messages = crate::cui::messages(region, version);
+            if messages == session.cui_last {
+                continue;
+            }
+            session.cui_last = messages.clone();
+            messages
+        };
+        for message in messages {
+            let _ = ctx.host.send_custom_payload_to_player(
+                player.uuid,
+                "worldedit:cui",
+                message.as_bytes(),
+            );
+        }
+    }
+}
 fn tick(ctx: &mut Ctx) {
+    tick_cui(ctx);
     entity_ops::tick_butcher(ctx);
     {
         let mut tasks = SCHEMATIC_TASKS.lock().unwrap();
@@ -1958,263 +2009,276 @@ pub fn plugin() -> Plugin {
             (dim, lo, hi)
         })
     });
-    let mut p = Plugin::new("worldedit").every(1, tick).on_action(|ctx, a| {
-        let Some(player) = ctx.try_player().cloned() else {
-            return false;
-        };
-        let held = ctx
-            .main_hand_item(player.uuid)
-            .map(|s| s.item.to_string())
-            .unwrap_or_default();
-        let tool = sessions()
-            .get(&player.uuid)
-            .and_then(|s| s.tools.get(&held).cloned());
-        if let Some(tool) = tool {
-            let node = match &tool {
-                Tool::FarWand => "selwand",
-                Tool::Info => "info",
-                Tool::Replacer(_) => "repl",
-                Tool::Navigation => "navwand",
-                Tool::FloodFill(..) => "flood-fill",
-                Tool::Stacker(..) => "stacker",
-                Tool::LongRange(..) => "lrbuild",
-                Tool::Deltree => "deltree",
-            };
-            if let Err(e) = permission(ctx, &format!("worldedit.tool.{node}")) {
-                ctx.tell(player.uuid, e);
-                return true;
+    let mut p = Plugin::new("worldedit")
+        .every(1, tick)
+        .on_plugin_message(cui_message)
+        .on_quit(|ctx| {
+            if let Some(uuid) = ctx.player_uuid() {
+                if let Some(s) = sessions().get_mut(&uuid) {
+                    s.cui_version = None;
+                    s.cui_last.clear();
+                }
             }
-            let target = match a {
-                Action::UseItemOn { pos, .. } | Action::LeftClickBlock { pos } => Some(*pos),
+        })
+        .on_action(|ctx, a| {
+            let Some(player) = ctx.try_player().cloned() else {
+                return false;
+            };
+            let held = ctx
+                .main_hand_item(player.uuid)
+                .map(|s| s.item.to_string())
+                .unwrap_or_default();
+            let tool = sessions()
+                .get(&player.uuid)
+                .and_then(|s| s.tools.get(&held).cloned());
+            if let Some(tool) = tool {
+                let node = match &tool {
+                    Tool::FarWand => "selwand",
+                    Tool::Info => "info",
+                    Tool::Replacer(_) => "repl",
+                    Tool::Navigation => "navwand",
+                    Tool::FloodFill(..) => "flood-fill",
+                    Tool::Stacker(..) => "stacker",
+                    Tool::LongRange(..) => "lrbuild",
+                    Tool::Deltree => "deltree",
+                };
+                if let Err(e) = permission(ctx, &format!("worldedit.tool.{node}")) {
+                    ctx.tell(player.uuid, e);
+                    return true;
+                }
+                let target = match a {
+                    Action::UseItemOn { pos, .. } | Action::LeftClickBlock { pos } => Some(*pos),
+                    Action::UseItem { .. } => ctx
+                        .host
+                        .raycast(100.0)
+                        .map(|h| [h.block_x, h.block_y, h.block_z]),
+                    _ => None,
+                };
+                if let Some(pos) = target {
+                    let result = match tool {
+                        Tool::FarWand => {
+                            corner(ctx, pos, !matches!(a, Action::LeftClickBlock { .. }))
+                        }
+                        Tool::Info => {
+                            let block = ctx
+                                .host
+                                .level(&player.dimension)
+                                .and_then(|l| ctx.host.level_block_state(l, pos))
+                                .unwrap_or_default();
+                            ctx.tell(
+                                player.uuid,
+                                format!("{}, {}, {}: {block}", pos[0], pos[1], pos[2]),
+                            );
+                            Ok(())
+                        }
+                        Tool::Replacer(pattern) => {
+                            queue(ctx, Region::cuboid(pos, pos), Operation::Set(pattern), 0)
+                        }
+                        Tool::FloodFill(pattern, radius) => (|| {
+                            let before = snapshot(ctx, &player.dimension, pos)
+                                .ok_or("Target block is unavailable")?;
+                            queue(
+                                ctx,
+                                Region::Ellipsoid {
+                                    center: pos,
+                                    radius: [f64::from(radius); 3],
+                                },
+                                Operation::Flood {
+                                    pattern,
+                                    recursive: true,
+                                    source: Mask::Block(before.state),
+                                },
+                                0,
+                            )?;
+                            let mut q = JOBS.lock().unwrap();
+                            let j = q.iter_mut().find(|j| j.uuid == player.uuid).unwrap();
+                            j.frontier = Some(VecDeque::from([pos]));
+                            j.visited.insert(pos);
+                            Ok(())
+                        })(),
+                        Tool::Deltree => (|| {
+                            let source = Mask::Or(vec![
+                                Mask::Tag("minecraft:logs".into()),
+                                Mask::Tag("minecraft:leaves".into()),
+                            ]);
+                            queue(
+                                ctx,
+                                Region::Ellipsoid {
+                                    center: pos,
+                                    radius: [32.0; 3],
+                                },
+                                Operation::Flood {
+                                    pattern: Pattern::Block("minecraft:air".into()),
+                                    recursive: true,
+                                    source,
+                                },
+                                0,
+                            )?;
+                            let mut q = JOBS.lock().unwrap();
+                            let j = q.iter_mut().find(|j| j.uuid == player.uuid).unwrap();
+                            j.frontier = Some(VecDeque::from([pos]));
+                            j.visited.insert(pos);
+                            Ok(())
+                        })(),
+                        Tool::LongRange(left, right) => {
+                            let target = if let Action::UseItemOn { face, .. } = a {
+                                std::array::from_fn(|i| pos[i] + face[i])
+                            } else {
+                                pos
+                            };
+                            queue(
+                                ctx,
+                                Region::cuboid(target, target),
+                                Operation::Set(if matches!(a, Action::LeftClickBlock { .. }) {
+                                    left
+                                } else {
+                                    right
+                                }),
+                                0,
+                            )
+                        }
+                        Tool::Stacker(count, mask) => (|| {
+                            let d = if let Action::UseItemOn { face, .. } = a {
+                                *face
+                            } else {
+                                [0, 1, 0]
+                            };
+                            let before = snapshot(ctx, &player.dimension, pos)
+                                .ok_or("Target block is unavailable")?;
+                            let end = std::array::from_fn(|i| pos[i] + d[i] * count);
+                            let first = std::array::from_fn(|i| pos[i] + d[i]);
+                            queue(
+                                ctx,
+                                Region::cuboid(first, end),
+                                Operation::Replace(mask, Pattern::Block(before.state)),
+                                0,
+                            )
+                        })(),
+                        Tool::Navigation => {
+                            ctx.teleport_to(
+                                &player.name,
+                                &player.dimension,
+                                [
+                                    f64::from(pos[0]) + 0.5,
+                                    f64::from(pos[1]) + 1.0,
+                                    f64::from(pos[2]) + 0.5,
+                                ],
+                                None,
+                            );
+                            Ok(())
+                        }
+                    };
+                    if let Err(e) = result {
+                        ctx.tell(player.uuid, e);
+                    }
+                    return true;
+                }
+            }
+            if held == wand(ctx) {
+                let result = match a {
+                    Action::LeftClickBlock { pos } => Some(corner(ctx, *pos, false)),
+                    Action::UseItemOn { pos, .. } => Some(corner(ctx, *pos, true)),
+                    _ => None,
+                };
+                if let Some(r) = result {
+                    if let Err(e) = r {
+                        ctx.tell(player.uuid, e);
+                    }
+                    return true;
+                }
+            }
+            let brush_target = match a {
+                Action::UseItemOn { pos, .. } => Some(*pos),
                 Action::UseItem { .. } => ctx
                     .host
                     .raycast(100.0)
                     .map(|h| [h.block_x, h.block_y, h.block_z]),
                 _ => None,
             };
-            if let Some(pos) = target {
-                let result = match tool {
-                    Tool::FarWand => corner(ctx, pos, !matches!(a, Action::LeftClickBlock { .. })),
-                    Tool::Info => {
-                        let block = ctx
-                            .host
-                            .level(&player.dimension)
-                            .and_then(|l| ctx.host.level_block_state(l, pos))
-                            .unwrap_or_default();
-                        ctx.tell(
-                            player.uuid,
-                            format!("{}, {}, {}: {block}", pos[0], pos[1], pos[2]),
-                        );
-                        Ok(())
-                    }
-                    Tool::Replacer(pattern) => {
-                        queue(ctx, Region::cuboid(pos, pos), Operation::Set(pattern), 0)
-                    }
-                    Tool::FloodFill(pattern, radius) => (|| {
-                        let before = snapshot(ctx, &player.dimension, pos)
-                            .ok_or("Target block is unavailable")?;
-                        queue(
-                            ctx,
-                            Region::Ellipsoid {
-                                center: pos,
-                                radius: [f64::from(radius); 3],
-                            },
-                            Operation::Flood {
-                                pattern,
-                                recursive: true,
-                                source: Mask::Block(before.state),
-                            },
-                            0,
-                        )?;
-                        let mut q = JOBS.lock().unwrap();
-                        let j = q.iter_mut().find(|j| j.uuid == player.uuid).unwrap();
-                        j.frontier = Some(VecDeque::from([pos]));
-                        j.visited.insert(pos);
-                        Ok(())
-                    })(),
-                    Tool::Deltree => (|| {
-                        let source = Mask::Or(vec![
-                            Mask::Tag("minecraft:logs".into()),
-                            Mask::Tag("minecraft:leaves".into()),
-                        ]);
-                        queue(
-                            ctx,
-                            Region::Ellipsoid {
-                                center: pos,
-                                radius: [32.0; 3],
-                            },
-                            Operation::Flood {
-                                pattern: Pattern::Block("minecraft:air".into()),
-                                recursive: true,
-                                source,
-                            },
-                            0,
-                        )?;
-                        let mut q = JOBS.lock().unwrap();
-                        let j = q.iter_mut().find(|j| j.uuid == player.uuid).unwrap();
-                        j.frontier = Some(VecDeque::from([pos]));
-                        j.visited.insert(pos);
-                        Ok(())
-                    })(),
-                    Tool::LongRange(left, right) => {
-                        let target = if let Action::UseItemOn { face, .. } = a {
-                            std::array::from_fn(|i| pos[i] + face[i])
-                        } else {
-                            pos
-                        };
-                        queue(
-                            ctx,
-                            Region::cuboid(target, target),
-                            Operation::Set(if matches!(a, Action::LeftClickBlock { .. }) {
-                                left
-                            } else {
-                                right
-                            }),
-                            0,
-                        )
-                    }
-                    Tool::Stacker(count, mask) => (|| {
-                        let d = if let Action::UseItemOn { face, .. } = a {
-                            *face
-                        } else {
-                            [0, 1, 0]
-                        };
-                        let before = snapshot(ctx, &player.dimension, pos)
-                            .ok_or("Target block is unavailable")?;
-                        let end = std::array::from_fn(|i| pos[i] + d[i] * count);
-                        let first = std::array::from_fn(|i| pos[i] + d[i]);
-                        queue(
-                            ctx,
-                            Region::cuboid(first, end),
-                            Operation::Replace(mask, Pattern::Block(before.state)),
-                            0,
-                        )
-                    })(),
-                    Tool::Navigation => {
-                        ctx.teleport_to(
-                            &player.name,
-                            &player.dimension,
-                            [
-                                f64::from(pos[0]) + 0.5,
-                                f64::from(pos[1]) + 1.0,
-                                f64::from(pos[2]) + 0.5,
-                            ],
-                            None,
-                        );
-                        Ok(())
-                    }
-                };
-                if let Err(e) = result {
-                    ctx.tell(player.uuid, e);
-                }
-                return true;
-            }
-        }
-        if held == wand(ctx) {
-            let result = match a {
-                Action::LeftClickBlock { pos } => Some(corner(ctx, *pos, false)),
-                Action::UseItemOn { pos, .. } => Some(corner(ctx, *pos, true)),
-                _ => None,
-            };
-            if let Some(r) = result {
-                if let Err(e) = r {
-                    ctx.tell(player.uuid, e);
-                }
-                return true;
-            }
-        }
-        let brush_target = match a {
-            Action::UseItemOn { pos, .. } => Some(*pos),
-            Action::UseItem { .. } => ctx
-                .host
-                .raycast(100.0)
-                .map(|h| [h.block_x, h.block_y, h.block_z]),
-            _ => None,
-        };
-        if let Some(pos) = brush_target.as_ref() {
-            let brush = sessions()
-                .get(&player.uuid)
-                .and_then(|s| s.brushes.get(&held).cloned());
-            if let Some(b) = brush {
-                if let Err(e) = permission(ctx, &format!("worldedit.brush.{}", b.kind)) {
-                    ctx.tell(player.uuid, e);
-                    return true;
-                }
-                let r = Region::Ellipsoid {
-                    center: *pos,
-                    radius: [f64::from(b.radius); 3],
-                };
-                let op = match b.kind.as_str() {
-                    "sphere" | "cylinder" => {
-                        if b.hollow {
-                            Operation::Shell(b.pattern)
-                        } else {
-                            Operation::Set(b.pattern)
-                        }
-                    }
-                    "smooth" => Operation::Smooth(1),
-                    "gravity" => Operation::Gravity,
-                    _ => {
-                        let Some(c) = sessions()
-                            .get(&player.uuid)
-                            .and_then(|s| s.clipboard.clone())
-                        else {
-                            ctx.tell(player.uuid, "Clipboard is empty");
-                            return true;
-                        };
-                        let lo = std::array::from_fn(|i| pos[i] + c.offset[i]);
-                        let hi = std::array::from_fn(|i| lo[i] + c.size[i] as i32 - 1);
-                        if let Err(e) = queue(
-                            ctx,
-                            Region::cuboid(lo, hi),
-                            Operation::Paste {
-                                clip: c,
-                                origin: *pos,
-                                air: false,
-                            },
-                            0,
-                        ) {
-                            ctx.tell(player.uuid, e);
-                        }
+            if let Some(pos) = brush_target.as_ref() {
+                let brush = sessions()
+                    .get(&player.uuid)
+                    .and_then(|s| s.brushes.get(&held).cloned());
+                if let Some(b) = brush {
+                    if let Err(e) = permission(ctx, &format!("worldedit.brush.{}", b.kind)) {
+                        ctx.tell(player.uuid, e);
                         return true;
                     }
-                };
-                let r = if b.kind == "cylinder" {
-                    Region::Cylinder {
-                        center: [pos[0], pos[2]],
-                        radius: [f64::from(b.radius); 2],
-                        min_y: pos[1],
-                        max_y: pos[1] + b.height - 1,
+                    let r = Region::Ellipsoid {
+                        center: *pos,
+                        radius: [f64::from(b.radius); 3],
+                    };
+                    let op = match b.kind.as_str() {
+                        "sphere" | "cylinder" => {
+                            if b.hollow {
+                                Operation::Shell(b.pattern)
+                            } else {
+                                Operation::Set(b.pattern)
+                            }
+                        }
+                        "smooth" => Operation::Smooth(1),
+                        "gravity" => Operation::Gravity,
+                        _ => {
+                            let Some(c) = sessions()
+                                .get(&player.uuid)
+                                .and_then(|s| s.clipboard.clone())
+                            else {
+                                ctx.tell(player.uuid, "Clipboard is empty");
+                                return true;
+                            };
+                            let lo = std::array::from_fn(|i| pos[i] + c.offset[i]);
+                            let hi = std::array::from_fn(|i| lo[i] + c.size[i] as i32 - 1);
+                            if let Err(e) = queue(
+                                ctx,
+                                Region::cuboid(lo, hi),
+                                Operation::Paste {
+                                    clip: c,
+                                    origin: *pos,
+                                    air: false,
+                                },
+                                0,
+                            ) {
+                                ctx.tell(player.uuid, e);
+                            }
+                            return true;
+                        }
+                    };
+                    let r = if b.kind == "cylinder" {
+                        Region::Cylinder {
+                            center: [pos[0], pos[2]],
+                            radius: [f64::from(b.radius); 2],
+                            min_y: pos[1],
+                            max_y: pos[1] + b.height - 1,
+                        }
+                    } else {
+                        r
+                    };
+                    let result = if b.kind == "smooth" || b.kind == "gravity" {
+                        queue_terrain(ctx, r, op)
+                    } else {
+                        queue(ctx, r, op, 0)
+                    };
+                    if let Err(e) = result {
+                        ctx.tell(player.uuid, e);
+                    } else {
+                        let mask = sessions()
+                            .get(&player.uuid)
+                            .map(|s| s.mask.clone())
+                            .unwrap_or(Mask::Any);
+                        if let Some(j) = JOBS
+                            .lock()
+                            .unwrap()
+                            .iter_mut()
+                            .find(|j| j.uuid == player.uuid)
+                        {
+                            j.mask = mask;
+                        }
                     }
-                } else {
-                    r
-                };
-                let result = if b.kind == "smooth" || b.kind == "gravity" {
-                    queue_terrain(ctx, r, op)
-                } else {
-                    queue(ctx, r, op, 0)
-                };
-                if let Err(e) = result {
-                    ctx.tell(player.uuid, e);
-                } else {
-                    let mask = sessions()
-                        .get(&player.uuid)
-                        .map(|s| s.mask.clone())
-                        .unwrap_or(Mask::Any);
-                    if let Some(j) = JOBS
-                        .lock()
-                        .unwrap()
-                        .iter_mut()
-                        .find(|j| j.uuid == player.uuid)
-                    {
-                        j.mask = mask;
-                    }
+                    return true;
                 }
-                return true;
             }
-        }
-        false
-    });
+            false
+        });
     for name in [
         "wand",
         "pos1",

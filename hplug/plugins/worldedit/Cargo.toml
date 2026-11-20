@@ -4,11 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [features]
-# Enabled once the additive pristine_chunk Host fragment is registered.
 pristine-generation = []
 sharing-service = ["dep:horizon-addresses"]
 default = ["plugin"]
-plugin = ["dep:hplug", "dep:hplug-plugin-claims", "dep:horizon-world", "dep:uuid"]
+plugin = ["dep:hplug", "dep:hplug-plugin-claims", "dep:horizon-world", "dep:uuid", "pristine-generation", "sharing-service"]
 
 [dependencies]
 hplug = { path = "../../sdk", optional = true }

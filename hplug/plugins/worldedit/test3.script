@@ -1,22 +1,36 @@
 # Repeated height filtering, with an independent expected flat surface.
+clear-chat
 cmd /sel cuboid
+clear-chat
 cmd /pos1 112,160,-32
+clear-chat
 cmd /pos2 114,163,-30
+clear-chat
 cmd /set air
 expect Edit complete:
+clear-chat
 cmd /pos1 112,160,-32
+clear-chat
 cmd /pos2 114,160,-30
+clear-chat
 cmd /set stone
 expect Edit complete: 9 blocks changed
+clear-chat
 cmd /pos1 112,160,-32
+clear-chat
 cmd /pos2 114,163,-30
+clear-chat
 cmd /smooth 2
 expect Edit complete: 0 blocks changed
+clear-chat
 cmd execute if block 113 160 -31 minecraft:stone
 expect conditional.pass
+clear-chat
 cmd execute if block 113 161 -31 minecraft:air
 expect conditional.pass
+clear-chat
 cmd /clearhistory
 expect Cleared
+clear-chat
 cmd /undo
 expect History is empty

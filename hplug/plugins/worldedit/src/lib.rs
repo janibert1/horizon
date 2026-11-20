@@ -1,5 +1,6 @@
 //! WorldEdit-compatible region geometry, clipboard formats and budgeted server editing.
 pub mod butcher;
+pub mod cui;
 pub mod geometry;
 pub mod nbt;
 pub mod schematic;

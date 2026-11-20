@@ -1,6 +1,9 @@
 //! Bounded entity clipboard work. Imported identities are stripped on paste;
 //! undo uses the identity created by this particular edit.
 use super::*;
+fn remove(ctx: &mut Ctx, dimension: &str, id: u32) -> bool {
+    ctx.host.remove_mob(dimension, id) || ctx.host.remove_entity(dimension, id)
+}
 struct ButcherTask {
     uuid: u128,
     name: String,
@@ -149,7 +152,7 @@ pub(super) fn tick_butcher(ctx: &mut Ctx) {
         {
             continue;
         }
-        if ctx.host.remove_entity(&task.dimension, id) {
+        if remove(ctx, &task.dimension, id) {
             task.removed += 1;
         }
     }
@@ -307,7 +310,7 @@ pub(super) fn tick_entities(ctx: &mut Ctx, j: &mut Job) -> bool {
                 }
                 if *cut {
                     if may_edit(ctx, j, position.map(|v| v.floor() as i32), "break")
-                        && ctx.host.remove_entity(&j.dimension, id)
+                        && remove(ctx, &j.dimension, id)
                     {
                         j.entities.push(EntityDelta {
                             uuid,
@@ -356,7 +359,7 @@ pub(super) fn tick_entities(ctx: &mut Ctx, j: &mut Job) -> bool {
                         == Some(old.uuid);
                     if same
                         && may_edit(ctx, j, old.position.map(|v| v.floor() as i32), "break")
-                        && ctx.host.remove_entity(&j.dimension, old.id)
+                        && remove(ctx, &j.dimension, old.id)
                     {
                         let mut delta = old.clone();
                         delta.created = false;

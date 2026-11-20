@@ -1,0 +1,29 @@
+# Real pristine generation replaces an edited high-altitude block and retains undo.
+clear-chat
+cmd tp @s 174.5 300 -34.5
+clear-chat
+cmd /sel cuboid
+clear-chat
+cmd /pos1 176,300,-32
+clear-chat
+cmd /pos2 176,300,-32
+clear-chat
+cmd /set diamond_block
+expect Edit complete: 1 blocks changed
+clear-chat
+cmd execute if block 176 300 -32 minecraft:diamond_block
+expect conditional.pass
+clear-chat
+cmd /regen
+expect Edit queued
+wait 5
+expect Edit complete: 1 blocks changed
+clear-chat
+cmd execute if block 176 300 -32 minecraft:air
+expect conditional.pass
+clear-chat
+cmd /undo
+expect Edit complete: 1 blocks changed
+clear-chat
+cmd execute if block 176 300 -32 minecraft:diamond_block
+expect conditional.pass

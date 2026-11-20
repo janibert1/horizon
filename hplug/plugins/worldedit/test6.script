@@ -1,0 +1,11 @@
+# Negotiate actual WorldEditCUI custom payloads; malformed versions get no response.
+clear-chat
+cmd /sel cuboid
+clear-chat
+cmd /pos1 176,300,-32
+clear-chat
+cmd /pos2 177,301,-31
+payload worldedit:cui 767c6e6f
+expect-payload-none worldedit:cui 737c
+payload worldedit:cui 767c31
+expect-payload worldedit:cui 737c6375626f6964
