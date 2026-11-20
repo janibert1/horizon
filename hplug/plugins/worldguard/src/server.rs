@@ -186,10 +186,10 @@ fn build_check(ctx: &Ctx, uuid: u128, name: &str, dim: &str, p: Pos, action: &st
     current_world(ctx, dim).allowed(
         p,
         &s,
-        if action == "break" {
-            "block-break"
-        } else {
-            "block-place"
+        match action {
+            "break" => "block-break",
+            "damage" => "damage-animals",
+            _ => "block-place",
         },
     )
 }
