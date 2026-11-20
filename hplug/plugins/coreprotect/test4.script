@@ -37,7 +37,7 @@ drop
 wait 0.2
 clear-chat
 cmd co lookup u:Tester t:1h r:8 a:-item i:diamond
-expect -item minecraft:diamond
+expect drop minecraft:diamond
 clear-chat
 cmd co rollback u:Tester t:1h r:8 a:-item i:diamond
 expect Operation completed: 1 applied, 0 skipped
