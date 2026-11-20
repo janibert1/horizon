@@ -171,6 +171,14 @@ impl Store {
         rows.sort_by(|a, b| {
             b.time
                 .cmp(&a.time)
+                // Table-local rowids cannot order a container delta against a block change.
+                // Native changes share the writer's monotonic journal id across every table.
+                .then_with(|| match (a.change_id, b.change_id) {
+                    (Some(a_id), Some(b_id)) if a.source == b.source => b_id.cmp(&a_id),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    _ => std::cmp::Ordering::Equal,
+                })
                 .then_with(|| b.rowid.cmp(&a.rowid))
                 .then_with(|| a.source.cmp(&b.source))
                 .then_with(|| a.table.cmp(&b.table))
@@ -1058,6 +1066,57 @@ impl<T> Pipe for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_changes_keep_commit_order_across_tables_within_one_second() {
+        let mut db = Store::memory().unwrap();
+        let mut entries = (0..80)
+            .map(|x| Entry {
+                time: 100,
+                actor: Actor {
+                    name: "Tester".into(),
+                    uuid: None,
+                },
+                world: "world".into(),
+                pos: [x, 64, 0],
+                change: Change::Block {
+                    before: Block::air(),
+                    after: Block {
+                        state: "minecraft:stone".into(),
+                        nbt: None,
+                    },
+                },
+            })
+            .collect::<Vec<_>>();
+        entries.push(Entry {
+            time: 100,
+            actor: Actor {
+                name: "Tester".into(),
+                uuid: None,
+            },
+            world: "world".into(),
+            pos: [3, 64, 0],
+            change: Change::Container {
+                slot: 0,
+                before: None,
+                after: Some("{id: minecraft:diamond, count: 3}".into()),
+            },
+        });
+        db.write_batch(&entries).unwrap();
+        let filter = Filter {
+            actions: vec![
+                crate::params::action("block").unwrap(),
+                crate::params::action("container").unwrap(),
+            ],
+            ..Filter::new(200, Some("world"), None)
+        };
+        let rows = db.lookup(&filter, 2, 0).unwrap();
+        assert_eq!(rows[0].table, "container");
+        assert_eq!(rows[1].pos, [79, 64, 0]);
+        assert_eq!(
+            db.plan(&filter, false).unwrap()[0].record.table,
+            "container"
+        );
+    }
     #[test]
     fn compatible_log_lookup_and_rollback_flags() {
         let mut db = Store::memory().unwrap();

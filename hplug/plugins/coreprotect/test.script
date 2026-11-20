@@ -91,5 +91,29 @@ cmd setblock 3 109 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:diamond",coun
 cmd setblock 3 109 0 minecraft:air
 cmd setblock 3 109 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:1b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:2b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:3b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:4b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:5b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:6b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:7b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:8b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:9b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:10b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:11b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:12b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:13b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:14b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:15b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:16b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:17b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:18b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:19b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:20b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:21b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:22b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:23b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:24b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:25b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}},{Slot:26b,id:"minecraft:diamond",count:64,components:{"minecraft:custom_name":{text:"Snapshot fixture",color:"gold"}}}]}
 cmd setblock 3 109 0 minecraft:air
+# A later item transaction must protect every older block snapshot at this position.
+cmd setblock 4 108 0 minecraft:bedrock
+cmd tp Tester 4.5 109 0.5
+cmd item replace entity Tester hotbar.0 with minecraft:diamond 1
+cmd setblock 6 109 0 minecraft:chest{Items:[{Slot:0b,id:"minecraft:stone",count:1}]}
+wait 1
+use 6 109 0
+wait 1
+click 54 0 1
+close
+cmd co rollback u:Tester t:1h r:0 c:6,109,0 a:+block i:chest
+expect Operation completed: 0 applied
+cmd execute if items block 6 109 0 container.1 minecraft:diamond run say CP_CONFLICT_PRESERVED_DIAMOND
+expect CP_CONFLICT_PRESERVED_DIAMOND
+# Removing only the intervening transaction makes the original block chain reversible again.
+use 6 109 0
+wait 1
+click 1 0 1
+close
+cmd co rollback u:Tester t:1h r:0 c:6,109,0 a:+block i:chest
+expect Operation completed: 2 applied, 0 skipped
+cmd execute if block 6 109 0 minecraft:air run say CP_BLOCK_CHAIN_ROLLED_BACK
+expect CP_BLOCK_CHAIN_ROLLED_BACK
+cmd tp Tester 0.5 109 0.5
 cmd co status
 expect snapshot=block_entity samples=

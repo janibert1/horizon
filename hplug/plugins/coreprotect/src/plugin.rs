@@ -27,6 +27,7 @@ struct Operation {
     steps: VecDeque<(usize, Step)>,
     applied: usize,
     skipped: usize,
+    blocked: HashSet<(String, [i32; 3])>,
 }
 #[derive(Default)]
 struct State {
@@ -459,6 +460,7 @@ impl Runtime {
                         steps: steps.into_iter().enumerate().collect(),
                         applied: 0,
                         skipped: 0,
+                        blocked: HashSet::new(),
                     });
                 }
                 Ok(Answer::Undo(applied)) => {
@@ -478,6 +480,7 @@ impl Runtime {
                         steps,
                         applied: 0,
                         skipped: 0,
+                        blocked: HashSet::new(),
                     });
                 }
                 Ok(Answer::Purged(n)) => {
@@ -504,6 +507,11 @@ impl Runtime {
                 let Some((seq, step)) = op.steps.pop_front() else {
                     break;
                 };
+                let key = (step.record.world.clone(), step.record.pos);
+                if op.blocked.contains(&key) {
+                    op.skipped += 1;
+                    continue;
+                }
                 match apply(ctx, &step) {
                     Ok(Some(applied)) => {
                         op.applied += 1;
@@ -517,9 +525,13 @@ impl Runtime {
                             }
                         }
                     }
-                    Ok(None) => op.skipped += 1,
+                    Ok(None) => {
+                        op.skipped += 1;
+                        op.blocked.insert(key);
+                    }
                     Err(e) => {
                         op.skipped += 1;
+                        op.blocked.insert(key);
                         if op.skipped <= 3 {
                             tell(ctx, &op.owner, &message("error", &[("error", e)]));
                         }
