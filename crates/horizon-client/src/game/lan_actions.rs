@@ -2836,6 +2836,28 @@ impl Game<'_> {
                     Some(click) => self.away_menu_click_end(host, gi, click, drops),
                     None => drops,
                 };
+                if horizon_client::audit::enabled()
+                    && let (Some(before), Some(after)) = (&before, slots.and_then(|s| s.read(&self.world, &host.hub.guests[gi])))
+                {
+                    let guest = &host.hub.guests[gi];
+                    let _actor = horizon_client::audit::actor_scope(horizon_client::audit::Actor {
+                        uuid: Some(guest.uuid), name: guest.name.clone(), cause: "container".into(),
+                    });
+                    let parts = match slots {
+                        Some(Slots::Block(key)) if key.1 != super::minecarts::CART_KEY_Y => vec![(key, before.len())],
+                        Some(Slots::Double(a,b)) => vec![(a,27),(b,27)],
+                        _ => Vec::new(),
+                    };
+                    let mut offset = 0;
+                    for (pos,count) in parts {
+                        for slot in 0..count {
+                            if let (Some(old),Some(new)) = (before.get(offset+slot),after.get(offset+slot)) {
+                                self.audit_slot([pos.0,pos.1,pos.2],slot,old,new,"container");
+                            }
+                        }
+                        offset += count;
+                    }
+                }
                 // A click that changed the container's slots: BlockEntity.setChanged,
                 // so comparators read it again (a double chest's other half follows).
                 if let Some(Slots::Block(key) | Slots::Double(key, _)) = slots
@@ -3783,12 +3805,15 @@ impl Game<'_> {
         self.lan = Some(host);
         self.chat_capture = Some(Vec::new());
         let level = std::mem::replace(&mut self.ui.registries.permission, c.permission);
-        let ok = if self.perform_native_command(c.conn, c.permission, &c.command) {
-            true
-        } else if c.quiet {
-            self.run_command_quietly(&c.command)
-        } else {
-            self.run_command(&c.command)
+        let ok = {
+            let _audit_scope = self.audit_scope();
+            if self.perform_native_command(c.conn, c.permission, &c.command) {
+                true
+            } else if c.quiet {
+                self.run_command_quietly(&c.command)
+            } else {
+                self.run_command(&c.command)
+            }
         };
         self.ui.registries.permission = level;
         let mut lines = self.chat_capture.take().unwrap_or_default();

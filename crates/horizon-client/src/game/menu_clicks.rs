@@ -606,7 +606,9 @@ impl Game<'_> {
         }
         for (i, stack) in after.into_iter().enumerate() {
             if let Some(g) = game_of[i] {
-                if !predicting && (300..500).contains(&g) && horizon_client::audit::enabled() {
+                let audit_new = (!predicting && (300..500).contains(&g) && horizon_client::audit::enabled() && before[i] != stack).then(|| stack.clone());
+                *self.slot_mut(g) = stack;
+                if let Some(stack) = audit_new {
                     let mut slot = g - 300;
                     for (pos, count) in self.container_parts() {
                         if slot < count {
@@ -622,7 +624,6 @@ impl Game<'_> {
                         slot -= count;
                     }
                 }
-                *self.slot_mut(g) = stack;
             }
         }
         self.carried = carried;
