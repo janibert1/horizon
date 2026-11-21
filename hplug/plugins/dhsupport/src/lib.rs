@@ -4,6 +4,7 @@
 //! block changes refresh the LODs and push them to nearby clients, and `/dhs` has all the Java subcommands.
 //! See `docs/lanes/dhsupport.md` for what the engine cannot yet give (other levels' light and biomes, the vanilla
 //! world border, real LZMA compression).
+#![allow(dead_code)]
 mod cfg;
 mod lod;
 mod repo;
@@ -19,7 +20,7 @@ use rusqlite::Connection;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use wire::{In, RemoteConfig, SectionPos, ServerLimits};
 
 type Task = Box<dyn FnOnce(&mut Ctx) + Send>;
@@ -1125,7 +1126,7 @@ fn dhs(ctx: &mut Ctx, args: &Args) -> CmdResult {
     if !admin(ctx) {
         return Err("I'm sorry, but you do not have permission to perform this command.".into());
     }
-    let line = args.get(0).cloned().unwrap_or_default();
+    let line = args.rest(0);
     let w: Vec<&str> = line.split_whitespace().collect();
     let Some(sub) = w.first().copied() else { return Err("Missing sub-command.".into()) };
     let rest = &w[1..];
@@ -1181,9 +1182,11 @@ fn dhs(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 push_task(move |ctx| {
                     let m = format!("§aTrimming of §e{n}§a LODs in §e{wname}§a completed.");
                     match who {
-                        Some(u) => ctx.tell(u, m),
+                        Some(u) => {
+                            ctx.tell(u, m);
+                        }
                         None => ctx.log(m),
-                    };
+                    }
                 });
             });
         }

@@ -1078,7 +1078,7 @@ fn unknown(ctx: &mut Ctx) {
 }
 
 fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
-    let line = args.get(0).cloned().unwrap_or_default();
+    let line = args.rest(0);
     let w: Vec<&str> = line.split_whitespace().collect();
     let sender = ctx.try_player().map(|p| (p.uuid, p.name.clone()));
     let me = sender.as_ref().map(|(u, _)| Aud::Player(*u)).unwrap_or(Aud::Console);

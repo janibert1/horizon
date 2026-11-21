@@ -704,7 +704,7 @@ fn say(ctx: &mut Ctx, lines: &str) {
 }
 
 fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
-    let line = args.get(0).cloned().unwrap_or_default();
+    let line = args.rest(0);
     let w: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
     if w.is_empty() {
         return Err("Usage: /vivecraft-server-config <option>  (help, list, reload or a config path)".into());
