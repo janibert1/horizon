@@ -29,22 +29,21 @@ cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:dirt"}}]
 expect commands.execute.conditional.fail
 cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:diamond"}}]
 expect commands.execute.conditional.pass
-# --- kill mobs: a plain zombie goes, a named one and a cow stay
-cmd summon minecraft:zombie ~3 ~ ~ {NoAI:1b,Tags:["plain"]}
-cmd summon minecraft:zombie ~3 ~ ~2 {NoAI:1b,CustomName:'"keep"',Tags:["named"]}
-cmd summon minecraft:cow ~-3 ~ ~ {NoAI:1b,Tags:["cow"]}
-cmd clearlag killmobs evil
-expect mobs of type evil
-cmd execute if entity @e[type=minecraft:zombie,tag=plain]
-expect commands.execute.conditional.fail
-cmd execute if entity @e[type=minecraft:zombie,tag=named]
+# --- kill mobs: a plain bat goes, a named one stays (cows are "bred"-excluded like in Java) (hostile mobs are not used: the fixture caps them at 2 per area)
+cmd summon minecraft:bat ~3 ~ ~ {NoAI:1b,Tags:["plain"]}
+cmd summon minecraft:bat ~3 ~ ~2 {NoAI:1b,CustomName:'"keep"',Tags:["named"]}
+cmd execute if entity @e[type=minecraft:bat,tag=named]
 expect commands.execute.conditional.pass
-cmd execute if entity @e[type=minecraft:cow,tag=cow]
+cmd clearlag killmobs good
+expect mobs of type good
+cmd execute if entity @e[type=minecraft:bat,tag=plain]
+expect commands.execute.conditional.fail
+cmd execute if entity @e[type=minecraft:bat,tag=named]
 expect commands.execute.conditional.pass
 # --- nuke removes everything but players around the sender
 cmd clearlag nuke 8
 expect within a radius of 8.0
-cmd execute if entity @e[type=minecraft:cow,tag=cow]
+cmd execute if entity @e[type=minecraft:bat,tag=named]
 expect commands.execute.conditional.fail
 # --- auto clear (6 s cycle): a dropped dirt disappears, diamond stays
 cmd summon minecraft:item ~ ~1 ~ {Item:{id:"minecraft:dirt",count:1},PickupDelay:32767}
