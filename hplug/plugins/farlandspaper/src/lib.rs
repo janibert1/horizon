@@ -458,7 +458,8 @@ mod tests {
         // block 12,550,821 is in chunk 784426 (x 12,550,816..12,550,831): that chunk touches, the one before does not
         assert!(g.touches_farlands(784426, 0));
         assert!(!g.touches_farlands(784425, 0));
-        assert!(g.touches_farlands(0, -784426)); // negative side: |min| >= start
+        assert!(g.touches_farlands(0, -784427)); // negative side: the chunk's |min| = 12,550,832 >= start
+        assert!(!g.touches_farlands(0, -784426)); // z -12,550,816..-12,550,801 stays short of it
         assert!(!g.touches_farlands(-784425, 0));
         assert!(!g.touches_farlands(0, 0));
         assert!(g.touches_farlands(1_875_000, 0)); // 30,000,000: far past it, same terrain family
