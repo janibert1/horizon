@@ -564,13 +564,8 @@ fn duration_arg(ctx: &mut Ctx, time: &str, task_check: bool) -> Option<i64> {
 
 fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
     ensure_imported(ctx);
-    let mut words: Vec<String> = vec![];
-    if let Some(s) = args.get(0) {
-        words.push(s.clone());
-    }
-    if let Some(rest) = args.get(1) {
-        words.extend(rest.split_whitespace().map(str::to_owned));
-    }
+    // the text argument arrives split into words, as typed
+    let words: Vec<String> = args.0.iter().flat_map(|a| a.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
     if !has_perm(ctx, Some("command")) {
         let m = msg(ctx, "noPermission", &[]);
         ctx.reply(m);

@@ -15,7 +15,15 @@ expect No unrestored villager kills found for Nobody in the last 1h.
 cmd vill Tester 1h
 expect Restoring 1 villager(s)...
 expect Restored 1 villager(s) killed by Tester in the last 1h.
-cmd execute if entity @e[type=minecraft:villager,tag=vl_a,nbt={Offers:{Recipes:[{maxUses:7,uses:2}]},Xp:15}]
+cmd execute if entity @e[type=minecraft:villager,tag=vl_a]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,tag=vl_a,nbt={Xp:15}]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,tag=vl_a,nbt={VillagerData:{level:2,profession:"minecraft:librarian"}}]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,tag=vl_a,nbt={Offers:{Recipes:[{maxUses:7}]}}]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,tag=vl_a,nbt={Offers:{Recipes:[{uses:2}]}}]
 expect commands.execute.conditional.pass
 cmd vill Tester 1h
 expect No unrestored villager kills found for Tester in the last 1h.

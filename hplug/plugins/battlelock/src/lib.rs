@@ -233,9 +233,11 @@ fn create_npc(ctx: &mut Ctx, uuid: u128) -> bool {
     ));
     let test_kill = cfg_int(ctx, "test-kill-npc-after-ticks", 0);
     if test_kill > 0 {
+        let (dim, e2) = (snap.dim.clone(), e);
         ctx.run_later(test_kill as u64, move |c| {
-            let session = st(|s| s.session);
-            c.console(format!("kill @e[type=minecraft:villager,tag=battlelock_p{uuid:032x},tag=battlelock_s{session}]"));
+            // the engine's own /kill path (death, loot, `living_death`), by id: the chunk may already be unloaded for a command
+            let ok = c.host.kill_mob(&dim, e2);
+            c.log(format!("test hook: killed the NPC of {uuid:032x}: {ok}"));
         });
     }
     true

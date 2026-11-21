@@ -3,7 +3,17 @@
 cmd vill OldKiller 1d
 expect Restoring 2 villager(s)...
 expect Restored 1 villager(s) killed by OldKiller in the last 1d.
-cmd execute if entity @e[type=minecraft:villager,distance=..40,nbt={VillagerData:{profession:"minecraft:toolsmith"},Offers:{Recipes:[{maxUses:9,uses:3,sell:{id:"minecraft:bow",components:{"minecraft:enchantments":{"minecraft:power":1}}}}]}}]
+cmd execute if entity @e[type=minecraft:villager,distance=..40]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,distance=..40,nbt={VillagerData:{profession:"minecraft:toolsmith"}}]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,distance=..40,nbt={Offers:{Recipes:[{maxUses:9}]}}]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,distance=..40,nbt={Offers:{Recipes:[{uses:3}]}}]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,distance=..40,nbt={Offers:{Recipes:[{sell:{id:"minecraft:bow"}}]}}]
+expect commands.execute.conditional.pass
+cmd execute if entity @e[type=minecraft:villager,distance=..40,nbt={Offers:{Recipes:[{sell:{components:{"minecraft:enchantments":{"minecraft:power":1}}}}]}}]
 expect commands.execute.conditional.pass
 wait 3
 cmd vill OldKiller 1d
