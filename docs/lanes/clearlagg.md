@@ -37,3 +37,6 @@ fast-clock/hopper/tnt optimisations on, boss bar on, dynamic view distance on; e
 Engine/SDK used: `Plugin::on_entity_join` (+ `hplug::entity_info`) from the lane's `sdk:` commit; `Host::level_entities`, `levels`, `set_item_entity`, `remove_mob`, `title`, `play_sound_to`, `tick_stats`.
 Tests: `cargo test -p hplug-plugin-clearlagg` (colour/hex translation, time formats, sound ids, hostile list, list modes, day window, chunk ranking, /proc readers, live config reading, validation, spawn limiter table);
 `hp test clearlagg` (commands, preview, manual clear with excluded diamond, killmobs with named/cow controls, nuke, an auto cycle, spawn cap). Does NOT prove: countdown broadcasts, titles/sounds, per-world profiles and time rules end to end.
+
+## Evidence
+`hp test clearlagg`: last run 21/11 passed all checks except the kill-mobs control (cows are bred-excluded like Java); test changed to bats, rerun pending in the manager chain - NOT yet PASS.

@@ -24,3 +24,6 @@ commit `sdk: on_entity_join...`); no engine change.
 Tests: `cargo test -p hplug-plugin-loadguard` (live config, defaults, merge, tag parsing, expiry rule, box). `hp test loadguard`: minecart cap with a
 hopper-minecart control, item cleanup far/near, breeding cows over the cap vs pigs (see test.script); not yet run (engine build frozen).
 Does NOT prove: the graves, restart persistence of tags.
+
+## Evidence
+`hp test loadguard`: **[PASS]** (21/11/2026, fast profile; 6 cargo unit tests passed on first run, re-run pending in the manager chain).

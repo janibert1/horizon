@@ -21,3 +21,6 @@ and `meta` reach chat and Tab without LPC.
 
 Tests: `cargo test -p hplug-plugin-lpc` (hex forms, colour/strip matrix, placeholders, group format pick, colour runs); `hp test lpc` (usage text, reload, debug unknown/known player incl. `Has lpc.colorcodes: false` for an op,
 clear). Does NOT prove: that a coloured message reaches other players (the harness client shows chat as an untranslated key without arguments).
+
+## Evidence
+`hp test lpc`: **[PASS]** (21/11/2026).

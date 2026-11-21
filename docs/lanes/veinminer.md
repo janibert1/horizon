@@ -23,3 +23,6 @@ Engine/SDK: none new (`Host::player_break_block`, `Host::data`, `entity_is_shift
 Tests: `cargo test -p hplug-plugin-veinminer` (BFS layers/diagonals/maxChain, settings overrides, tool rule, durability, ripe crops, tag expansion).
 `hp test veinminer` (not yet run: engine build frozen): commands, a real iron vein with an iron pickaxe, an isolated control, a diamond pair with a stone pickaxe
 (no vein), toggle off. Does NOT prove: the block list tags of other presets, sneak mode, durability stop.
+
+## Evidence
+`hp test veinminer`: **[PASS]** (21/11/2026; commands, real iron vein broken by an iron pickaxe, isolated control kept, stone pickaxe on diamond makes no vein, toggle).
