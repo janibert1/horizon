@@ -35,7 +35,10 @@ terrain, no far lands (vanilla removed them). Nothing equivalent exists, so the 
 ## Tests
 
 * `cargo test -p hplug-plugin-farlandspaper`: the Java-oracle comparisons above, the line (`touches_farlands`) on both signs, config defaults, `Math.signum`.
-* `hp test farlandspaper`: with `farlands-start` lowered in the fixture (a real far-lands world is 12.5M blocks away; the boundary logic and the terrain are the same
-  code), a client teleported past the line sees the plugin's terrain: `execute if block` checks at the bedrock floor, a block row of `deepslate`, water at sea level, and, as a
-  negative control, vanilla terrain (no sea-level water pattern/bedrock layout of the plugin) inside the line. The real 12,550,821 / 30M coordinates are covered by the Java-oracle unit tests only: the
-  harness cannot generate chunks 12M blocks away in useful time.
+* `hp test farlandspaper`: at the real coordinates (the jar's default line, x = 12,550,821): a client teleported to x = 12,550,838 gets chunk (784427, 2) built by the plugin; `execute if block`
+  checks of grass/dirt/air at the surface (y 210, 316 in other columns), bedrock at y -64/-63, deepslate at -62, stone at 0 - the expected blocks come from the decompiled jar's own generator
+  (`flo/src/Probe.java`) - with negative controls (a different block at the same position fails; a vanilla position inside the line is not bedrock at y -50).
+
+## Evidence
+
+`hp test farlandspaper` 21/11/2026: `[PASS] farlandspaper` (11 assertions). `cargo test -p hplug-plugin-farlandspaper`: 6 passed (the five Java-oracle chunks included).

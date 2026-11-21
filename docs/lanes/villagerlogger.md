@@ -32,3 +32,10 @@ Source: live jar `VillagerLogger.jar` 1.0 (`nl.jdries.villagerlogger`, Jan's own
   killer -> no record, a second `/vill` finds nothing; `test2.script` restores two records of the live file's shape (Java
   stacks), one in a chunk nobody loaded.
   Not proved: arrows/indirect kills, and the chunk-force-load report line.
+
+## Evidence
+
+`hp test villagerlogger` 21/11/2026: `[PASS] villagerlogger` (2 scripts, 22 assertions): the player-killed villager is recorded, `/vill Tester 1h`
+restores it alive with level 2, Xp 15, the librarian profession and the trade (`maxUses 7, uses 2`), a second `/vill` finds nothing, `/kill` leaves no record;
+the live-file-shaped records (Java-serialized items) restore, the far one through the force-load path ("Restored villager ... (chunk was force-loaded)" in the log).
+Found while testing: a villager saved at its death must be restored with `Health` reset and the death state removed, or it dies again at once.

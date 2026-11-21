@@ -40,3 +40,10 @@ SeedProtector (separate lane) adds a different layer (ore/plant scrambling, stru
   carries the **real** one (`expect-seed`, the negative control); toggled on again, the next level change hides it. `/seed`, `minecraft:seed`, `execute ... run seed`,
   `seedfind` are blocked with the config message, `list` is not; `/locate` answers the fake text and, toggled off, the vanilla one; `/asc status|toggle|stats`.
   Not proved by a test: the eye redirection in flight and the End modifications (they need the End and a thrown eye; the code paths compile and the pure parts are unit-tested).
+
+## Evidence
+
+`hp test antiseedcracker` 21/11/2026: `[PASS] antiseedcracker` (19 assertions). Measured by the client: the login packet carried `1403005194261718948`, not the real
+hash `293737985876514017`; with login/respawn interception toggled off the next level change carried exactly `293737985876514017` (control); toggled on, the next one was
+`4175463592732553554` again. `/seed`, `minecraft:seed`, `execute as @s run seed`, `seedfind` answered with the config message; `list` was untouched; `/locate` answered the fake
+text, toggled off the vanilla `commands.locate.structure.not_found`; `/asc stats` counted 4 blocked commands.

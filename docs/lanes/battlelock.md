@@ -37,13 +37,16 @@ because the one-client test harness cannot hit another player; config key `test-
 
 * `cargo test -p hplug-plugin-battlelock`: tag expiry (the jar's `>` comparison), lazy untag, re-tag without a second
   message, rounding of the time left, allowed-command matching (`tellraw` is not `tell`).
-* `hplug/plugins/battlelock/test*.script` (`hp test battlelock`): see the result lines in "Evidence" below.
-  They prove: the command lock with its message and the allowed commands (+ `expect-none` negative controls), lazy expiry,
-  the combat log NPC standing after a quit and being removed on return with the right message, the NPC being killed by the
-  engine's `kill` (death hook, drops, "lost your items" and an emptied inventory on return).
-  They do **not** prove: the damage path itself (PvP needs two players; tags come from the admin command in the test), and
-  arrows.
+* `hp test battlelock` (5 scripts, 16 assertions + negative controls): the command lock with its message and the allowed commands
+  (`expect-none` controls), lazy expiry; a quit while tagged leaves the NPC, the quick return removes it with "Your combat log NPC has been
+  removed. You are still in combat for N more seconds." and the inventory is kept; with a second client (`Other`) keeping the server ticking the NPC is
+  killed by the engine (`Host::kill_mob`, the `/kill` path: death hook, drops summoned, `killed` stored) and the returning player gets "Your combat log NPC
+  was killed while you were offline. You have lost your items." and an emptied inventory (`/clear` reports nothing left).
+  They do **not** prove: the damage path itself (PvP needs two players; tags come from the admin command), arrows, the item drops' contents (the server log
+  line "NPC was killed. They have lost their items." and the summon commands are in the log, not asserted by the script), and Discord.
 
 ## Evidence
 
-(filled in after `hp test`, see the end of this file)
+`HP_ONLY=... scripts/nc_hp.sh hp test battlelock villagerlogger antiseedcracker` on 21/11/2026 (fast profile, HP_JOBS=1, scratch homes):
+`[PASS] battlelock`. Engine notes found while testing: the harness prints chat as translation keys (`commands.list.players`,
+`commands.execute.conditional.pass`), and a quit-time summon must happen inside the quit hook (a one-tick delay lost the race with a fast re-login).

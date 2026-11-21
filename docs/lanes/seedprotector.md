@@ -44,3 +44,7 @@ generated and saved.
 * `hp test seedprotector`: a real server with a fixture salt: new chunks around a teleport target are scrambled
   (`/seedprotector` reports `active: yes`). Not proved by `hp test`: which blocks changed (proved by the oracle test) and that structures
   vanish (needs a structure near spawn; the decision function is unit-tested and the hook runs in every chunk generation).
+
+## Evidence
+
+`hp test seedprotector` 21/11/2026: `[PASS] seedprotector` (config loaded from the fixture, new chunks around a far teleport scrambled, `active: yes`).

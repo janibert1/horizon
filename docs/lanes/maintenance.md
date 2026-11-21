@@ -52,3 +52,10 @@ console may do everything.
   (`debug`), a stranger refused at login with the kick message while the op and a whitelisted name get in, and the stranger admitted after `off`.
   It does **not** prove the ping bytes a real server-list client sees (no ping client in the harness; `Host::motd()` is what `debug` reads), the webhook, the icon, or
   restart continuation.
+
+## Evidence
+
+`hp test maintenance` 21/11/2026: `[PASS] maintenance` (5 scripts, 37 assertions): imported fixture config, whitelist add/remove/duplicate/unknown, setreason, motd list/set/remove and their
+error texts, help paging, timers (start, status, 3-2-1 broadcast, fire, abort, too long, already running), on/off, the server-list motd (read back through `debug`: "Currently under maintenance"
+while on, "A Minecraft Server" after off), a stranger refused with the kickmessage, a whitelisted name admitted, the op switching it off and the stranger admitted.
+Found while testing: hplug passes a `text` argument as separate words, so the command rebuilds its words from all of them.
