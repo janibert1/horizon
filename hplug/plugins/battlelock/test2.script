@@ -1,5 +1,5 @@
 # Quit while in combat: a combat log NPC stands in the player's place (the next script comes back to it).
-cmd tp @s 300.5 120 300.5
+cmd tp @s 140.5 145 -30.5
 wait 4
 cmd clear @s
 cmd give @s minecraft:diamond 3

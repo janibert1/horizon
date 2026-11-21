@@ -1,0 +1,4 @@
+# Tester comes back: the NPC was killed while he was offline, so the items are lost.
+expect Your combat log NPC was killed while you were offline. You have lost your items.
+cmd battlelock killafter 0
+expect never

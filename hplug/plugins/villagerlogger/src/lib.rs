@@ -335,9 +335,11 @@ fn hplug_profession(p: &str) -> bool {
 /// tag so a re-run can tell restored villagers.
 pub fn summon_compound(snbt: &str) -> Option<Compound> {
     let (Tag::Compound(mut c), _) = parse_snbt(snbt).ok()? else { return None };
-    for k in ["UUID", "Pos", "Motion", "id", "Brain"] {
+    // identity and the state of dying: a villager saved at its death is brought back alive
+    for k in ["UUID", "Pos", "Motion", "id", "Brain", "DeathTime", "HurtTime", "HurtByTimestamp", "Fire", "FallDistance", "active_effects", "AbsorptionAmount"] {
         c.remove(&JavaString::from(k));
     }
+    c.insert(JavaString::from("Health"), Tag::Float(20.0f32.to_bits()));
     Some(c)
 }
 

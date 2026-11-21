@@ -26,7 +26,8 @@ cmd say pad33
 cmd say pad34
 cmd seedfind
 expect Access to world seed information is restricted.
-# negative control: an ordinary command is not touched
+# negative control: an ordinary command is not touched (earlier replies are still arriving: let them land first)
+wait 4
 cmd list
 expect-none Access to world seed
 # /locate answers a fake place, with the jar's wording

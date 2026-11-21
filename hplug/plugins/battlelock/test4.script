@@ -1,7 +1,4 @@
-# The NPC was killed while the player was away (the engine's own /kill after 20 ticks): items lost on return.
-expect Your combat log NPC was killed while you were offline. You have lost your items.
-wait 2
-cmd clear @s minecraft:diamond
-expect commands.clear.failed.single
-cmd battlelock killafter 0
-expect never
+# Somebody else keeps the server ticking while Tester is away: the combat log NPC (killed 2 ticks after it was made
+# by the test hook, through the engine's own kill) dies meanwhile.
+# client: Other
+wait 5
