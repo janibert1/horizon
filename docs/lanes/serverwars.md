@@ -45,3 +45,9 @@ Extra config keys (not in Java): `backend_url`, `minecraft_server_ip` (the plugi
   `127.0.0.1:9`: queue entry must fail with "Something went wrong" (negative path), game types and the fake server
   come from `game_types_override` / `server_override`.
 - NOT proven: a real queue/match against serverwars.net, the menus by clicking, SSE parsing against a live stream.
+
+## Test evidence
+
+- hp test serverwars: `[PASS] serverwars` (2 scripts, 37 assertions incl. negative controls) on 21/11/2026, fast profile, scratch homes; unit tests 18/18.
+- Test tool: `hp-client` ops `payload`, `expect-payload`, `expect-payload-none`, `payload-dump` (engine-patches/mp-g4b).
+- Pitfall found by the tests: the engine delivers a plugin message at the next tick, so a test must `wait 1` between a `payload` and a command that depends on it.

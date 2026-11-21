@@ -24,7 +24,7 @@ manager's hp-warm build completed at 10:13 CET on 20 November. Runtime integrati
 | Sphere/cylinder/smooth/gravity/clipboard brushes | Bound to held item type per player. Tools: selection/far wand, navigation, information/inspection, block replacer, connected flood fill, stacker, long-range build and connected tree deletion. Tree generation, cycling and other brush types remain missing; brushes accept use-in-air raycasts and hollow sphere/cylinder binding |
 | `//schem load/save/list/delete/formats` | Gzip NBT, Sponge v2/v3 read/write, safe filenames, no symlinks. Save accepts `<name> [sponge.2|sponge.3]` and `[format] <name> [-f]`; nested folders remain missing. Loading and datafixing run on the native task pool |
 | Legacy `.schematic` | Runtime uses engine prepared numeric block-state table and full DataFixer. Custom numeric IDs are refused. The no-engine codec has a limited fallback mapper for pure tests |
-| `//regen` | Added asynchronous pristine-column API and a protected, audited, undoable batch adapter. **Pending runtime proof**; the additive Host fragment is now registered and the adapter enabled. Presently only the level being ticked with a generator is accepted |
+| `//regen` | Added asynchronous pristine-column API and a protected, audited, undoable batch adapter. Covered by `test5.script` (hp PASS); the additive Host fragment is now registered and the adapter enabled. Presently only the level being ticked with a generator is accepted |
 | `//schem share` | EngineHub signed-paste request and base64 PUT run off the tick thread. A local HTTP fixture checks both stages. Uses the centralized EngineHub service address by default, with `sharing.endpoint` override; no public paste was uploaded during testing |
 | Selection visualization / CUI | WorldEditCUI v0/v1 handshake and cuboid/polygon/cylinder/ellipsoid selection payloads are implemented. Legacy clients receive bounding cuboids. Area display currently reports bounding volume; vanilla particle outlines remain missing. Protocol and pure checks are queued |
 | `worldedit.*` permission nodes | Command checks implemented, including broad namespaces; exhaustive Java permission/option parity is unproven and incomplete |
@@ -67,9 +67,16 @@ No jars, decompiled code, exported game data or prepared resources are committed
   formats, masks/expressions, geometry and clipboard transforms.
 - `nc_hp.sh cargo check -p hplug-plugin-worldguard`: passes for both runtime
   adapters and their dependencies at the checkpoint.
-- `test.script` is written for real set/replace/undo/redo/copy/paste/limits and a
-  real house paste with an independently decoded dirt position, plus path traversal
-  rejection. **Not run yet; this is not an hp PASS claim.**
+- `HP_ONLY=worldedit HP_JOBS=1 nc_hp.sh hp test worldedit` (fast profile, fresh scratch
+  `HORIZON_HOME`/`HORIZON_LAUNCHER_HOME`/`XDG_*`): **`[PASS] worldedit`** on 21 November
+  (`lanes/mp/mp-worldedit/evidence/hp-worldedit-3.log`). This runs all six scripts
+  (`test.script`..`test6.script`): set/replace/undo/redo/copy/paste/limits, a real house
+  paste with an independently decoded dirt position (and a wrong-block negative control),
+  path-traversal rejection, hollow/masks/move/stack/transforms/format-first saves/smoothing,
+  entity copy/paste/cut and butcher (hostile-only default, explicit animals, rejected
+  switches/radii), a pristine-generation edit plus undo, and the CUI plugin-channel handshake.
+  Earlier runs 1 and 2 failed only the `//butcher` checks (the test drove a break action the
+  engine rejected); fixed in `2c64876a29` by using the accepted native build action.
 - Pure tests do not prove engine mutation, lighting, packet synchronization, chunk
   ticket behavior, permission parity, block-entity transformations, history under
   concurrent edits, large-edit latency or Java WorldEdit parity.
@@ -78,10 +85,10 @@ Separate support commits: `672f9a5e14` (SDK rules), `5d885d5785` (legacy state
 lookup), `c59aee5691` (read-only level names/source-aware protection). CoreProtect's
 own audit bridge is a dependency, not included in these plugin changes.
 
-## Additional work awaiting the shared build
+## Notes on the checks above
 
-Sponge v3 offset handling was corrected against the live 7.4.6 writer/reader: Offset is already minimum minus copy origin; Metadata.WorldEdit.Origin is not subtracted again. Codec coverage now includes nonzero metadata origins, biome round trips and entity format normalization. Block entities and entities are datafixed on load. Additional hp scripts cover hollow, masks, overlapping move/undo, stack, transforms, format-first saves, smoothing and empty history. These scripts have not run yet.
+Sponge v3 offset handling was corrected against the live 7.4.6 writer/reader: Offset is already minimum minus copy origin; Metadata.WorldEdit.Origin is not subtracted again. Codec coverage now includes nonzero metadata origins, biome round trips and entity format normalization. Block entities and entities are datafixed on load. Additional hp scripts cover hollow, masks, overlapping move/undo, stack, transforms, format-first saves, smoothing and empty history.
 
-The fourth hp script checks real entity copy/paste/cut, identity-aware undo/redo, the default hostile-only butcher behavior, explicit animal removal and rejected switches/radii. Every command/assertion pair clears prior chat so an old success cannot satisfy a later check. The real-house test also includes an independently wrong-block negative control. These checks are pending runtime results.
+The fourth hp script checks real entity copy/paste/cut, identity-aware undo/redo, the default hostile-only butcher behavior, explicit animal removal and rejected switches/radii. Every command/assertion pair clears prior chat so an old success cannot satisfy a later check. The real-house test also includes an independently wrong-block negative control.
 
-`test5.script` exercises a real pristine-generation edit plus undo. `test6.script` sends the actual CUI plugin-channel handshake, checks malformed input produces no payload, and expects a cuboid response. Runtime outcomes are pending.
+`test5.script` exercises a real pristine-generation edit plus undo. `test6.script` sends the actual CUI plugin-channel handshake, checks malformed input produces no payload, and expects a cuboid response. Both are part of the passing run above.

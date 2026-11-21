@@ -32,3 +32,9 @@ plugin and stays on the proxy.
   player, VR state echo to the owner, seated switch, every config command path with its answers and packets, the
   hot switch to non-VR, and garbage packets that must not break anything.
 - NOT proven with a real Vivecraft client (none exists for 26.3 here).
+
+## Test evidence
+
+- hp test vivecraft: `[PASS] vivecraft` (1 script, 34 assertions, real `vivecraft:data` bytes both ways) on 21/11/2026; unit tests 18/18.
+- Test tool: `hp-client` ops `payload`, `expect-payload`, `expect-payload-none`, `payload-dump` (engine-patches/mp-g4b).
+- Pitfall found by the tests: the engine delivers a plugin message at the next tick, so a test must `wait 1` between a `payload` and a command that depends on it.

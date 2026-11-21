@@ -40,7 +40,7 @@ row of the live database.
 
 ## What the tests prove
 
-- 25+ unit tests: frames/bytes of every message, request parsing, the config merge, section position packing against a
+- 23 unit tests: frames/bytes of every message, request parsing, the config merge, section position packing against a
   real row, xz writer against `xz4rust` (CRC checks, sizes up to 200 kB), the LOD builders on flat worlds, a **real LOD
   of the live database decoded with our decoder** (columns, runs from top to 0, mapping strings), SQLite repository
   incl. a database with the Java schema, config import of the live YAML.
@@ -48,3 +48,9 @@ row of the live database.
   builds a section from the running world and stores it, a repeated request served from the database, a current-timestamp
   request answered without data, a detail-5 request refused, a protocol-14 client told it is outdated) plus the `/dhs`
   commands. NOT tested: a real DH client.
+
+## Test evidence
+
+- hp test dhsupport: `[PASS] dhsupport` (2 scripts, 35 assertions incl. a section built from the running world and served from SQLite) on 21/11/2026; unit tests 23/23.
+- Test tool: `hp-client` ops `payload`, `expect-payload`, `expect-payload-none`, `payload-dump` (engine-patches/mp-g4b).
+- Pitfall found by the tests: the engine delivers a plugin message at the next tick, so a test must `wait 1` between a `payload` and a command that depends on it.
