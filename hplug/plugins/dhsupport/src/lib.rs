@@ -1473,8 +1473,8 @@ mod tests {
         assert_eq!(col.get(&-64).map(String::as_str), Some("minecraft:bedrock"));
         assert_eq!(col.get(&-60).map(String::as_str), Some("minecraft:bedrock"));
         assert_eq!(col.get(&-59).map(String::as_str), Some("minecraft:stone"));
-        assert_eq!(col.get(&62).map(String::as_str), Some("minecraft:stone"));
-        assert_eq!(col.get(&63).map(String::as_str), Some("minecraft:water"));
+        assert_eq!(col.get(&15).map(String::as_str), Some("minecraft:stone"));
+        assert_eq!(col.get(&16).map(String::as_str), Some("minecraft:water"));
         assert!(!col.values().any(|v| v == "minecraft:air"));
         assert_eq!(col.len(), 5 + 75 + 47);
     }

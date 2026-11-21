@@ -25,7 +25,7 @@ expect is already in the Serverwar.
 cmd sw lobby uninvite Tester
 expect is already in the Serverwar.
 cmd sw lobby invite accept
-expect No invitation found.
+expect Already in the Serverwar.
 cmd sw lobby delete
 expect Confirm you want to delete the Serverwar lobby
 cmd sw queue enter

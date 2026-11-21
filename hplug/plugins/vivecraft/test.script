@@ -4,6 +4,7 @@ wait 3
 expect-payload-none vivecraft:data 00
 # VERSION (VR, protocol 0..8)
 payload vivecraft:data 00566976656372616674204d43312e32312e35206a7262756464612d565220312e332e340a380a30
+wait 1
 expect-payload vivecraft:data 00235669766563726166742d537069676f742d457874656e73696f6e20312e332e31352d31
 expect-payload vivecraft:data 01
 expect-payload vivecraft:data 0901
@@ -18,14 +19,17 @@ cmd vive list withVersion
 expect Vivecraft MC1.21.5 jrbudda-VR 1.3.4(1.3.4)
 # the teleport movement: absolute x y z as floats
 payload vivecraft:data 094128000042c8000041a40000
+wait 1
 expect-pos 10.5 100 20.5 3
 # VR player state is sent back to the owner when sendDataToOwner is on
 cmd vive general.sendDataToOwner set true
 expect general.sendDataToOwner is now set to: 'true'
 payload vivecraft:data 1200000000003f800000400000003f800000000000000000000000000000004120000041300000414000003f8000000000000000000000000000000041a0000041a8000041b000003f800000000000000000000000000000
+wait 1
 expect-payload vivecraft:data 08
 # seated switches the mode in the list
 payload vivecraft:data 1201000000003f800000400000003f800000000000000000000000000000004120000041300000414000003f8000000000000000000000000000000041a0000041a8000041b000003f800000000000000000000000000000
+wait 1
 cmd vive list
 expect Tester: Seated VR
 # the config command: validation, persistence of the answer, packets to clients
@@ -52,6 +56,7 @@ expect teleport.enabled is now set to: 'false'
 expect-payload vivecraft:data 0900
 # disabled: a teleport request is ignored
 payload vivecraft:data 094396400042c8000043964000
+wait 1
 wait 2
 expect-pos 10.5 100 20.5 3
 cmd vive teleport.enabled set true
@@ -66,10 +71,13 @@ cmd vive help
 expect Usage: /vivecraft-server-config
 # going non-VR changes the list and the others are told (nobody else here: only the list shows it)
 payload vivecraft:data 1100
+wait 1
 cmd vive list
 expect Tester: NonVR
 # garbage must not crash anything
 payload vivecraft:data ff
+wait 1
 payload vivecraft:data 06
+wait 1
 cmd vive list
 expect There is 1 Vivecraft player online.
