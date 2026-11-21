@@ -98,12 +98,16 @@ true. No live player records or secrets were copied into tracked tests/docs.
 - CLI conversion succeeded: 13 regions across four worlds, including all plots.
 - Runtime adapter `cargo check` passes at the checkpoint.
 - `test.script` exercises real denied/allowed breaking, flag groups, memberships,
-  Ori command/replies, negatives and persistence. **Not run yet.**
-- Required combined run after warm-target notice: `HP_ONLY=worldedit,worldguard,claims
-  nc_hp.sh hp test worldedit worldguard claims`. No hp PASS result or PR is claimed
-  before that run succeeds. Pure tests do not prove live protection coverage,
+  Ori command/replies, negatives and persistence. **Run: PASS (see below).**
+- Runtime: `HP_ONLY=worldedit,worldguard,claims HP_JOBS=1 nc_hp.sh hp test worldguard`
+  (fast profile, fresh scratch homes): **`[PASS] worldguard`** on 21 November
+  (`lanes/mp/mp-worldedit/evidence/hp-worldguard-2.log`), covering `test.script` and
+  `test2.script`. The scripts use WorldEdit (`//pos1`, `//set`) and claims (`/rg`), so all
+  three plugins must be linked: with `HP_ONLY=worldguard` alone every region step fails
+  with unknown commands (observed, harness setup only). `HP_ONLY=claims hp test claims`
+  also passes (`hp-claims-1.log`), including the Ori `rg addmember spawn` regression. Pure tests do not prove live protection coverage,
   every Java permission/flag default, movement correction or multiworld packets.
 
 Seven build-policy outcomes were independently obtained from the installed WorldGuard 7.0.19 jar using RegionResultSet.testState(subject, Flags.BUILD): local membership against global deny/allow, unclaimed global allow, higher implicit-region priority against a lower explicit allow, and child membership against its parent. Rust regression cases now pin those outputs; the final pure regression suite passed. Failed reload retains the last valid store; initial invalid storage fails region rules closed. Synthetic claims spawn regions retain claims' denial wording. Owner changes mirror to claims without silently promoting owners to members.
 
-`test2.script` adds parent inheritance and child override during real breaking, priority persistence, WorldEdit bulk edits refused/allowed by block-place flags, rejected parent cycles and invalid flags. Both scripts clear old chat before each new command, preventing stale success matches. Runtime results remain pending.
+`test2.script` adds parent inheritance and child override during real breaking, priority persistence, WorldEdit bulk edits refused/allowed by block-place flags, rejected parent cycles and invalid flags. Both scripts clear old chat before each new command, preventing stale success matches.
