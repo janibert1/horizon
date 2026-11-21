@@ -39,4 +39,4 @@ Tests: `cargo test -p hplug-plugin-clearlagg` (colour/hex translation, time form
 `hp test clearlagg` (commands, preview, manual clear with excluded diamond, killmobs with named/cow controls, nuke, an auto cycle, spawn cap). Does NOT prove: countdown broadcasts, titles/sounds, per-world profiles and time rules end to end.
 
 ## Evidence
-`hp test clearlagg`: last run 21/11 passed all checks except the kill-mobs control (cows are bred-excluded like Java); test changed to bats, rerun pending in the manager chain - NOT yet PASS.
+`hp test clearlagg`: **[PASS]** (21/11/2026, manager chain; commands, preview, manual clear with excluded diamond, killmobs with named-bat control, nuke, an auto cycle, spawn cap).
