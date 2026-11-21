@@ -1,7 +1,25 @@
 {
   "imported": "fixture",
   "config": {
-    "auto-clear": {"enabled": true, "interval-seconds": 6, "clear-items": true, "clear-entities": false},
-    "optimizations": {"mob-spawn-limiter": {"enabled": true, "hostile-limit-per-4-chunks": 2, "passive-limit-per-4-chunks": 50}}
+    "auto-clear": {
+      "enabled": true,
+      "interval-seconds": 6,
+      "clear-items": true,
+      "clear-entities": false,
+      "excluded-items": [
+        "NETHERITE_INGOT",
+        "DIAMOND"
+      ]
+    },
+    "optimizations": {
+      "mob-spawn-limiter": {
+        "enabled": true,
+        "hostile-limit-per-4-chunks": 2,
+        "passive-limit-per-4-chunks": 50
+      }
+    },
+    "messages": {
+      "broadcast-enabled": false
+    }
   }
 }

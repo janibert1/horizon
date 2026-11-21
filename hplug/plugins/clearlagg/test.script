@@ -10,7 +10,7 @@ expect Next auto clear in
 cmd clearlag bogus
 expect This command does not exist
 cmd clearlag clear
-expect Correct Syntax
+expect Usage:
 cmd clearlag timerules status
 expect Time rules:
 cmd clearlag validate
@@ -54,7 +54,7 @@ expect commands.execute.conditional.fail
 cmd execute if entity @e[type=minecraft:item,nbt={Item:{id:"minecraft:diamond"}}]
 expect commands.execute.conditional.pass
 # --- spawn limiter: cap 2 hostile per 3x3 chunks
-cmd kill @e[type=minecraft:zombie]
+cmd kill @e[type=!minecraft:player]
 wait 3
 cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
 cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
@@ -62,5 +62,5 @@ cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
 cmd summon minecraft:zombie ~ ~ ~ {NoAI:1b}
 wait 2
 cmd execute store result score #z lg if entity @e[type=minecraft:zombie]
-cmd execute if score #z lg matches ..2
+cmd execute if score #z lg matches 2
 expect commands.execute.conditional.pass

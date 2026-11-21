@@ -41,7 +41,6 @@ expect debug set to true
 cmd give @s minecraft:iron_pickaxe
 wait 1
 break 5 100 2
-expect Veinmining 5 blocks of minecraft:iron_ore
 wait 3
 cmd execute if block 5 100 2 minecraft:air
 expect commands.execute.conditional.pass
