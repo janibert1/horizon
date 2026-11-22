@@ -2346,11 +2346,13 @@ pub fn plugin() -> Plugin {
         "schem",
         "cancel",
     ] {
-        p = p
-            .command(&format!("/{name} [args:text]"), 0, move |ctx, a| {
-                command(ctx, name, a)
-            })
-            .alias(name);
+        p = p.command(&format!("/{name} [args:text]"), 0, move |ctx, a| {
+            command(ctx, name, a)
+        });
+        // vanilla owns /fill (real WorldEdit only has //fill): no bare alias for names that collide
+        if name != "fill" {
+            p = p.alias(name);
+        }
     }
     p
 }
