@@ -1956,9 +1956,23 @@ impl Plugin {
         let t0 = profile::start();
         let all = host.server_players();
         profile::record(&self.id, "sub:server_players", t0);
-        let t0 = profile::start();
-        let config_dir = host.config_dir().ok();
-        profile::record(&self.id, "sub:config_dir", t0);
+        // The config dir never changes and `Host::config_dir` runs `create_dir_all` (a syscall) on every call:
+        // ask once per plugin, not once per plugin per tick.
+        let cached = self
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config_dir
+            .clone();
+        let config_dir = match cached {
+            Some(d) => Some(d),
+            None => {
+                let t0 = profile::start();
+                let d = host.config_dir().ok();
+                profile::record(&self.id, "sub:config_dir", t0);
+                d
+            }
+        };
         let table: Vec<(i32, u128)> = all
             .iter()
             .filter(|p| p.entity_id != 0)
