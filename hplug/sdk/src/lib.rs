@@ -1321,11 +1321,32 @@ pub fn parse_uuid(s: &str) -> Option<u128> {
 
 /// Read `<config>/hplug/permissions.json` (empty object when missing or broken).
 pub fn read_permissions(host: &dyn Host) -> Value {
-    host.config_dir()
+    // Callers (worldguard: per player per tick) read this constantly. Re-parse only when the file's (mtime, len)
+    // changed; one `metadata` syscall otherwise. `write_permissions` renames a new file in, so mtime/len change.
+    static CACHE: Mutex<Option<(PathBuf, std::time::SystemTime, u64, Value)>> = Mutex::new(None);
+    let empty = || Value::Object(Map::new());
+    let Some(path) = host.config_dir().ok().map(|d| d.join("hplug").join("permissions.json")) else {
+        return empty();
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return empty();
+    };
+    let key = (meta.modified().ok(), meta.len());
+    if let (Some(m), c) = (key.0, CACHE.lock().unwrap_or_else(|e| e.into_inner())) {
+        if let Some((p, cm, cl, v)) = &*c {
+            if *p == path && *cm == m && *cl == key.1 {
+                return v.clone();
+            }
+        }
+    }
+    let v = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|d| std::fs::read_to_string(d.join("hplug").join("permissions.json")).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| Value::Object(Map::new()))
+        .unwrap_or_else(empty);
+    if let Some(m) = key.0 {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, m, key.1, v.clone()));
+    }
+    v
 }
 
 /// Write `<config>/hplug/permissions.json` (pretty, atomically through a temp file).

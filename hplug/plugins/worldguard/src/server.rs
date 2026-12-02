@@ -84,11 +84,29 @@ fn save(ctx: &Ctx) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 fn settings(ctx: &Ctx) -> serde_yaml::Value {
-    base(ctx)
+    // called per player per tick: re-parse only when config.yml's (mtime, len) changed
+    static CACHE: std::sync::Mutex<Option<(std::path::PathBuf, std::time::SystemTime, u64, serde_yaml::Value)>> =
+        std::sync::Mutex::new(None);
+    let Some(path) = base(ctx).ok().map(|p| p.join("config.yml")) else {
+        return Default::default();
+    };
+    let key = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    if let Some((m, l)) = key
+        && let Some((p, cm, cl, v)) = &*CACHE.lock().unwrap_or_else(|e| e.into_inner())
+        && *p == path
+        && *cm == m
+        && *cl == l
+    {
+        return v.clone();
+    }
+    let v: serde_yaml::Value = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|p| std::fs::read_to_string(p.join("config.yml")).ok())
         .and_then(|s| serde_yaml::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some((m, l)) = key {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, m, l, v.clone()));
+    }
+    v
 }
 fn subject(ctx: &Ctx, uuid: u128, name: &str, dim: &str) -> Subject {
     let p = ctx.online().into_iter().find(|p| p.uuid == uuid);
