@@ -1,0 +1,2 @@
+# test7 deops Tester right after a command burst; vanilla detectRateSpam (20/command, 10 s threshold) would then kick the now non-op client
+command-spam-threshold-seconds = 0

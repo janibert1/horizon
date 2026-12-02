@@ -1,0 +1,10 @@
+{
+  "config": {
+    "optimizations": {
+      "mob-spawn-limiter": { "enabled": false }
+    }
+  },
+  "imported": "defaults",
+  "messages": {},
+  "prefs": {}
+}
