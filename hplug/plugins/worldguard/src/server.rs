@@ -109,10 +109,15 @@ fn settings(ctx: &Ctx) -> serde_yaml::Value {
     v
 }
 fn subject(ctx: &Ctx, uuid: u128, name: &str, dim: &str) -> Subject {
-    let p = ctx.online().into_iter().find(|p| p.uuid == uuid);
+    let permission = ctx.online().into_iter().find(|p| p.uuid == uuid).map(|p| p.permission);
+    subject_with(ctx, uuid, name, dim, permission)
+}
+/// `permission` = the player's op level when known. The per-tick loop already holds the player list and passes it,
+/// instead of cloning the whole list from the host once per player (O(players^2)).
+fn subject_with(ctx: &Ctx, uuid: u128, name: &str, dim: &str, permission: Option<u8>) -> Subject {
     let config = settings(ctx);
     let op_bypass = config["op-permissions"].as_bool().unwrap_or(true)
-        && p.as_ref().is_some_and(|p| p.permission >= 2);
+        && permission.is_some_and(|p| p >= 2);
     let perms = hplug::read_permissions(ctx.host);
     let world_name = match dim {
         "minecraft:overworld" => "world",
@@ -858,14 +863,22 @@ fn tick(ctx: &mut Ctx) {
         state().as_mut().unwrap().worlds.insert(dim, w);
     }
     let all = ctx.online();
+    // current_world clones the whole World (regions, flags, members): once per dimension per tick, not per player
+    let mut worlds: std::collections::HashMap<String, std::rc::Rc<World>> = Default::default();
+    let mut world_of = |ctx: &Ctx, dim: &str| -> std::rc::Rc<World> {
+        worlds
+            .entry(dim.to_owned())
+            .or_insert_with(|| std::rc::Rc::new(current_world(ctx, dim)))
+            .clone()
+    };
     for p in &all {
         let at = p.position.map(|v| v.floor() as i32);
-        let s = subject(ctx, p.uuid, &p.name, &p.dimension);
+        let s = subject_with(ctx, p.uuid, &p.name, &p.dimension, Some(p.permission));
         let previous = players().get(&p.uuid).cloned();
-        let world = current_world(ctx, &p.dimension);
+        let world = world_of(ctx, &p.dimension);
         if let Some(old) = &previous {
             let old_at = old.pos.map(|v| v.floor() as i32);
-            let source = current_world(ctx, &old.dimension);
+            let source = world_of(ctx, &old.dimension);
             let from: Vec<_> = source
                 .applicable(old_at)
                 .iter()
