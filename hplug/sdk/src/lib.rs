@@ -33,6 +33,7 @@ use horizon_client::mod_api::ChunkGenerateEvent;
 pub use horizon_world::worldgen::native_generate::{NativeGenerate, NativeProtoChunk};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub mod region_rules;
@@ -277,7 +278,7 @@ struct Shared {
     tick: u64,
     players: Vec<(i32, u128)>,
     /// last tick's full player records: hooks that run while the server's own player list is busy (typed commands) read these
-    cache: Vec<NativeServerPlayer>,
+    cache: Arc<Vec<NativeServerPlayer>>,
     config_dir: Option<PathBuf>,
     store: Option<Map<String, Value>>,
 }
@@ -1975,8 +1976,33 @@ impl Plugin {
     }
     fn refresh_players(&self, host: &mut dyn Host) {
         let t0 = profile::start();
-        let all = host.server_players();
+        let all = Arc::new(host.server_players());
         profile::record(&self.id, "sub:server_players", t0);
+        self.apply_players(host, all);
+    }
+    /// Start-of-tick refresh. The first plugin asks the host; later plugins reuse its `Arc` ONLY while the snapshot is
+    /// still valid: same tick key, younger than `SNAPSHOT_MAX_AGE`, and no plugin has run queued console commands,
+    /// tasks, due `every` closures or join/quit handlers (anything that may change player facts) since it was
+    /// captured (`MUTATION_GEN` unchanged). Mid-tick refreshes (after a console command, join, quit) always ask the host.
+    fn refresh_players_shared(&self, host: &mut dyn Host, tick_key: u64) {
+        let t0 = profile::start();
+        let now = std::time::Instant::now();
+        let (all, hook) = match snapshot_lookup(now, tick_key) {
+            Some(a) => (a, "sub:sp_shared"),
+            None => {
+                // read the generation BEFORE asking the host: a racing mutation only makes the snapshot look
+                // older (invalid), never newer
+                let generation = MUTATION_GEN.load(Ordering::SeqCst);
+                let a = Arc::new(host.server_players());
+                snapshot_store(now, tick_key, generation, a.clone());
+                (a, "sub:server_players")
+            }
+        };
+        // profiler only: calls of `sub:sp_shared` (reused) vs `sub:server_players` (host asked) give the reuse rate
+        profile::record(&self.id, hook, t0);
+        self.apply_players(host, all);
+    }
+    fn apply_players(&self, host: &mut dyn Host, all: Arc<Vec<NativeServerPlayer>>) {
         // The config dir never changes and `Host::config_dir` runs `create_dir_all` (a syscall) on every call:
         // ask once per plugin, not once per plugin per tick.
         let cached = self
@@ -2143,6 +2169,54 @@ pub mod profile {
         k.push((n, s));
         s
     }
+}
+
+/// The tick's player list, shared by plugins while unmutated (see `Plugin::refresh_players_shared`):
+/// (captured at, tick key, mutation generation at capture, players).
+type Snapshot = (std::time::Instant, u64, u64, Arc<Vec<NativeServerPlayer>>);
+static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
+const SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_millis(30);
+/// Bumped whenever a plugin may have changed player facts (queued console commands/tasks, join/quit handlers);
+/// a snapshot captured under an older generation is never reused.
+static MUTATION_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn snapshot_lookup(
+    now: std::time::Instant,
+    tick_key: u64,
+) -> Option<Arc<Vec<NativeServerPlayer>>> {
+    let g = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
+    match &*g {
+        Some((at, key, generation, all))
+            if *key == tick_key
+                && *generation == MUTATION_GEN.load(Ordering::SeqCst)
+                && now.duration_since(*at) < SNAPSHOT_MAX_AGE =>
+        {
+            Some(all.clone())
+        }
+        _ => None,
+    }
+}
+fn snapshot_store(
+    now: std::time::Instant,
+    tick_key: u64,
+    generation: u64,
+    all: Arc<Vec<NativeServerPlayer>>,
+) {
+    *SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, tick_key, generation, all));
+}
+/// Marks the shared snapshot stale when dropped (also when a hook panics).
+struct Mutated;
+impl Drop for Mutated {
+    fn drop(&mut self) {
+        MUTATION_GEN.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// `Some(guard)` only when `work` is true. Must be lazy (`then`, NOT `then_some`: that builds the guard eagerly,
+/// which drops at once and bumps the generation on every plugin start, so nothing is ever shared).
+#[allow(clippy::unnecessary_lazy_evaluations)] // laziness is the point: the guard has a Drop side effect
+fn mutation_guard(work: bool) -> Option<Mutated> {
+    work.then(|| Mutated)
 }
 
 /// Console lines waiting for the plugin that owns their command, with the last tick they may wait to.
@@ -2403,6 +2477,7 @@ impl Hooks for Plugin {
 
     fn player_logged_in(&self, host: &mut dyn Host, event: &mut PlayerLoggedInEvent<'_>) {
         guard(&self.id, "player_logged_in", (), || {
+            let _mutated = Mutated;
             let player = host
                 .server_players()
                 .into_iter()
@@ -2429,6 +2504,7 @@ impl Hooks for Plugin {
 
     fn player_logged_out(&self, host: &mut dyn Host, event: &mut PlayerLoggedOutEvent<'_>) {
         guard(&self.id, "player_logged_out", (), || {
+            let _mutated = Mutated;
             self.refresh_players(host);
             self.shared
                 .lock()
@@ -2962,10 +3038,10 @@ impl Hooks for Plugin {
                 });
             if let Some(current) = current {
                 let mut s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(p) = s.cache.iter_mut().find(|p| p.uuid == current.uuid) {
+                if let Some(p) = Arc::make_mut(&mut s.cache).iter_mut().find(|p| p.uuid == current.uuid) {
                     *p = current;
                 } else {
-                    s.cache.push(current);
+                    Arc::make_mut(&mut s.cache).push(current);
                 }
             }
             if self.cmd_filter.is_empty() {
@@ -3145,7 +3221,8 @@ impl Hooks for Plugin {
                     );
                 }
             }
-            self.refresh_players(host);
+            let tick_key = self.shared.lock().unwrap_or_else(|e| e.into_inner()).tick + 1;
+            self.refresh_players_shared(host, tick_key);
             let (tick, lines, due) = {
                 let mut s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
                 s.tick += 1;
@@ -3168,6 +3245,14 @@ impl Hooks for Plugin {
                 }
                 (tick, lines, due)
             };
+            // Queued work below may change player facts: mark the shared snapshot stale when this plugin is done
+            // (drop guard, also on panic) so the NEXT plugin's start asks the host again. Idle plugins keep it valid.
+            let _mutated = mutation_guard(
+                !lines.is_empty()
+                    || !due.is_empty()
+                    || self.every.iter().any(|(n, _)| tick % n == 0)
+                    || !relay().is_empty(),
+            );
             if profile::due(tick) {
                 dump_at = Some(tick);
             }
@@ -3234,6 +3319,51 @@ impl Hooks for Plugin {
         if let Some(tick) = dump_at {
             profile::dump(tick);
         }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use std::time::Instant;
+
+    // The snapshot statics are process-global; keep the cases in one test so they cannot interleave.
+    #[test]
+    fn snapshot_is_shared_only_while_unmutated() {
+        let t = Instant::now();
+        let first = Arc::new(Vec::new());
+        let generation = MUTATION_GEN.load(Ordering::SeqCst);
+        snapshot_store(t, 7, generation, first.clone());
+        // untouched: a later plugin in the same tick shares the Arc
+        let hit = snapshot_lookup(t, 7).expect("shared while unmutated");
+        assert!(Arc::ptr_eq(&hit, &first));
+        // another tick key (e.g. a tick whose ServerTickEnd never came) never reuses it
+        assert!(snapshot_lookup(t, 8).is_none());
+        // an earlier plugin ran queued commands (modspec guard case: `gamemode survival <mod>`): stale
+        drop(Mutated);
+        assert!(snapshot_lookup(t, 7).is_none(), "must not serve the pre-command facts");
+        // the next plugin re-reads under the new generation and later plugins share THAT one
+        let fresh = Arc::new(Vec::new());
+        snapshot_store(t, 7, MUTATION_GEN.load(Ordering::SeqCst), fresh.clone());
+        let hit = snapshot_lookup(t, 7).expect("shared again");
+        assert!(Arc::ptr_eq(&hit, &fresh) && !Arc::ptr_eq(&hit, &first));
+        // too old
+        assert!(snapshot_lookup(t + SNAPSHOT_MAX_AGE, 7).is_none());
+        // the guard: no work -> generation untouched; work -> advances exactly on scope exit, also after a panic
+        let g0 = MUTATION_GEN.load(Ordering::SeqCst);
+        drop(mutation_guard(false));
+        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0, "idle plugin must not invalidate");
+        {
+            let _g = mutation_guard(true);
+            assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0, "not before scope exit");
+        }
+        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0 + 1);
+        let r = std::panic::catch_unwind(|| {
+            let _g = mutation_guard(true);
+            panic!("hook panic");
+        });
+        assert!(r.is_err());
+        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0 + 2, "panic still invalidates");
     }
 }
 
