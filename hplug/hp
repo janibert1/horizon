@@ -32,7 +32,13 @@ def die(m):
 def plugin_names():
     names = sorted(p.name for p in PLUGINS.iterdir() if (p / "Cargo.toml").exists())
     only = os.environ.get("HP_ONLY")   # comma list: link and test only these plugins (parallel work lanes)
-    return [n for n in names if n in only.split(",")] if only else names
+    if not only: return names
+    want = set(only.split(","))
+    for n in list(want):   # "# needs: perms" in a plugin's test*.script links those plugins too (the script drives their commands)
+        for sp in (PLUGINS / n).glob("test*.script"):
+            for l in sp.read_text().splitlines():
+                if m := re.match(r"#\s*needs:\s*(.+)", l): want |= {x.strip() for x in m.group(1).split(",")}
+    return [n for n in names if n in want]
 
 def crate(name):
     m = re.search(r'^name\s*=\s*"([^"]+)"', (PLUGINS / name / "Cargo.toml").read_text(), re.M)
