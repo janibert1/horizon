@@ -1953,8 +1953,12 @@ impl Plugin {
         if cancel { Flow::Cancel } else { Flow::Continue }
     }
     fn refresh_players(&self, host: &mut dyn Host) {
+        let t0 = profile::start();
         let all = host.server_players();
+        profile::record(&self.id, "sub:server_players", t0);
+        let t0 = profile::start();
         let config_dir = host.config_dir().ok();
+        profile::record(&self.id, "sub:config_dir", t0);
         let table: Vec<(i32, u128)> = all
             .iter()
             .filter(|p| p.entity_id != 0)
@@ -1971,7 +1975,8 @@ impl Plugin {
 /// unwinding into the game and killing the server. Poisoned plugin mutexes stay poisoned: a plugin that panics
 /// while holding its own lock will keep failing, loudly, in the log, but the server keeps running.
 fn guard<R>(id: &str, hook: &str, default: R, f: impl FnOnce() -> R) -> R {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+    let t0 = profile::start();
+    let r = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(r) => r,
         Err(p) => {
             let msg = p
@@ -1982,6 +1987,126 @@ fn guard<R>(id: &str, hook: &str, default: R, f: impl FnOnce() -> R) -> R {
             eprintln!("[hplug:{id}] hook {hook} panicked: {msg}");
             default
         }
+    };
+    profile::record(id, hook, t0);
+    r
+}
+
+/// Opt-in per-plugin, per-hook wall-time accounting (`HPLUG_PROFILE=<path>`). Unset: a relaxed atomic load per timer
+/// site (a few per hook; no lock, allocation or label lookup). Set: every guarded hook is timed with `Instant`; cumulative totals are appended as one JSON line
+/// every 200 server ticks (diff two lines for a window). Keys `every:<n>` are nested inside `server_tick`.
+pub mod profile {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+
+    static STATE: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 off, 2 on
+    type Table = HashMap<(String, String), (u64, u64)>; // (calls, nanos)
+    static TABLE: OnceLock<Mutex<Table>> = OnceLock::new();
+    static PATH: OnceLock<String> = OnceLock::new();
+
+    fn on() -> bool {
+        match STATE.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => {
+                let p = std::env::var("HPLUG_PROFILE")
+                    .ok()
+                    .filter(|p| !p.is_empty());
+                let on = p.is_some();
+                if let Some(p) = p {
+                    let _ = PATH.set(p);
+                }
+                STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+                on
+            }
+        }
+    }
+    pub fn start() -> Option<Instant> {
+        if on() { Some(Instant::now()) } else { None }
+    }
+    pub fn record(id: &str, hook: &str, t0: Option<Instant>) {
+        let Some(t0) = t0 else { return };
+        let ns = t0.elapsed().as_nanos() as u64;
+        let mut t = TABLE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let e = t.entry((id.to_owned(), hook.to_owned())).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += ns;
+    }
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn warn_once(what: &str, e: &std::io::Error) {
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "[hplug] HPLUG_PROFILE: {what} failed: {e} (further failures are not reported)"
+            );
+        }
+    }
+    /// Append a cumulative snapshot line (called every 200 plugin ticks, outside any plugin's timed region).
+    /// The table is copied and unlocked before sorting, formatting and I/O. The file is truncated on the first
+    /// dump of a process (one run per file) and every line carries the run id.
+    pub fn dump(tick: u64) {
+        use std::io::Write;
+        let (Some(path), Some(table)) = (PATH.get(), TABLE.get()) else {
+            return;
+        };
+        let mut snap: Vec<(String, String, u64, u64)> = {
+            let t = table.lock().unwrap_or_else(|e| e.into_inner());
+            t.iter()
+                .map(|((id, hook), (c, ns))| (id.clone(), hook.clone(), *c, *ns))
+                .collect()
+        };
+        snap.sort();
+        let rows: Vec<super::serde_json::Value> = snap
+            .into_iter()
+            .map(|(id, hook, c, ns)| super::serde_json::json!([id, hook, c, ns]))
+            .collect();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let run = *RUN.get_or_init(|| now);
+        let mut line =
+            super::serde_json::json!({"run": run, "ms": now, "tick": tick, "rows": rows})
+                .to_string();
+        line.push('\n');
+        let first = !STARTED.swap(true, Ordering::Relaxed);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true);
+        if first {
+            opts.write(true).truncate(true);
+        } else {
+            opts.append(true);
+        }
+        match opts.open(path) {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(line.as_bytes()) {
+                    warn_once("write", &e);
+                }
+            }
+            Err(e) => warn_once("open", &e),
+        }
+    }
+    static RUN: OnceLock<u128> = OnceLock::new();
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// True once per 200th tick across all plugins (the first plugin to ask dumps).
+    pub fn due(tick: u64) -> bool {
+        on() && tick % 200 == 0 && LAST.fetch_max(tick, Ordering::Relaxed) < tick
+    }
+    /// `every:<n>` label for a repeating task period (leaked once per distinct period).
+    pub fn every_key(n: u64) -> &'static str {
+        static KEYS: Mutex<Vec<(u64, &'static str)>> = Mutex::new(Vec::new());
+        let mut k = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, s)) = k.iter().find(|(m, _)| *m == n) {
+            return s;
+        }
+        let s: &'static str = Box::leak(format!("every:{n}").into_boxed_str());
+        k.push((n, s));
+        s
     }
 }
 
@@ -2965,6 +3090,7 @@ impl Hooks for Plugin {
     }
 
     fn server_tick(&self, host: &mut dyn Host, event: &mut ServerTickEvent<'_>) {
+        let mut dump_at: Option<u64> = None;
         guard(&self.id, "server_tick", (), || {
             if !matches!(event.phase, ServerTickPhase::ServerTickStart { .. }) {
                 return;
@@ -3007,6 +3133,9 @@ impl Hooks for Plugin {
                 }
                 (tick, lines, due)
             };
+            if profile::due(tick) {
+                dump_at = Some(tick);
+            }
             for l in lines {
                 // A preceding queued command can change mode/permissions before a synchronous
                 // upstream teleport hook, which cannot consult Host itself.
@@ -3041,6 +3170,7 @@ impl Hooks for Plugin {
                 self.run_relayed(host, &l);
             }
             for t in due {
+                let t0 = profile::start();
                 (t.run)(&mut Ctx {
                     host,
                     uuid: None,
@@ -3048,9 +3178,11 @@ impl Hooks for Plugin {
                     plugin_id: &self.id,
                     shared: &self.shared,
                 });
+                profile::record(&self.id, "tasks", t0);
             }
             for (n, f) in &self.every {
                 if tick % n == 0 {
+                    let t0 = profile::start();
                     f(&mut Ctx {
                         host,
                         uuid: None,
@@ -3058,9 +3190,15 @@ impl Hooks for Plugin {
                         plugin_id: &self.id,
                         shared: &self.shared,
                     });
+                    if t0.is_some() {
+                        profile::record(&self.id, profile::every_key(*n), t0);
+                    }
                 }
             }
-        })
+        });
+        if let Some(tick) = dump_at {
+            profile::dump(tick);
+        }
     }
 }
 
