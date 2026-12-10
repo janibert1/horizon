@@ -1,0 +1,2 @@
+# the intro unlock puts the player in survival; the headless test client has no gravity and would be kicked for flying
+allow-flight = true
