@@ -109,7 +109,13 @@ fn settings(ctx: &Ctx) -> serde_yaml::Value {
     v
 }
 fn subject(ctx: &Ctx, uuid: u128, name: &str, dim: &str) -> Subject {
-    let permission = ctx.online().into_iter().find(|p| p.uuid == uuid).map(|p| p.permission);
+    // Inside a player's own hook or command the engine's player list is out of reach (empty), so the acting
+    // player's record comes from the context; without this an op had no region bypass there.
+    let permission = ctx
+        .try_player()
+        .filter(|p| p.uuid == uuid)
+        .map(|p| p.permission)
+        .or_else(|| ctx.online().into_iter().find(|p| p.uuid == uuid).map(|p| p.permission));
     subject_with(ctx, uuid, name, dim, permission)
 }
 /// `permission` = the player's op level when known. The per-tick loop already holds the player list and passes it,
