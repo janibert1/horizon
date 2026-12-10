@@ -116,14 +116,17 @@ pub fn set_balance(ctx: &mut Ctx, uuid: u128, amount: u64) -> Result<(), String>
 }
 
 pub fn add_balance(ctx: &mut Ctx, uuid: u128, delta: i64) -> Result<u64, String> {
-    let current = get_balance(ctx, uuid);
-    let updated = if delta < 0 {
+    let updated = balance_after(get_balance(ctx, uuid), delta);
+    set_balance(ctx, uuid, updated)?;
+    Ok(updated)
+}
+
+fn balance_after(current: u64, delta: i64) -> u64 {
+    if delta < 0 {
         current.saturating_sub((-delta) as u64)
     } else {
         current.saturating_add(delta as u64)
-    };
-    set_balance(ctx, uuid, updated)?;
-    Ok(updated)
+    }
 }
 
 // --- History persistence ---
@@ -147,11 +150,26 @@ pub fn log_history(
     reason: Option<&str>,
     actor: Option<&str>,
 ) {
+    let mut map = object(ctx, "history");
+    push_history(&mut map, uuid, entry_type, amount, detail, reason, actor);
+    let _ = ctx.set("history", json::Value::Object(map));
+}
+
+/// One of the store's maps (a copy), empty when it is not there yet.
+fn object(ctx: &Ctx, key: &str) -> json::Map<String, json::Value> {
+    ctx.get(key).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+}
+
+fn push_history(
+    map: &mut json::Map<String, json::Value>,
+    uuid: u128,
+    entry_type: &str,
+    amount: i64,
+    detail: Option<&str>,
+    reason: Option<&str>,
+    actor: Option<&str>,
+) {
     let key = format_uuid(uuid);
-    let mut map = ctx
-        .get("history")
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
     let mut entries: Vec<json::Value> = map
         .get(&key)
         .and_then(|v| v.as_array().cloned())
@@ -172,7 +190,6 @@ pub fn log_history(
     }
 
     map.insert(key, json::Value::Array(entries));
-    let _ = ctx.set("history", json::Value::Object(map));
 }
 
 pub fn get_history(ctx: &Ctx, uuid: u128, limit: usize) -> Vec<HistoryEntry> {
@@ -397,11 +414,14 @@ pub fn playtime_leaderboard(ctx: &Ctx) -> Vec<(String, u64)> {
 }
 
 pub fn accrue_playtime(ctx: &mut Ctx, uuid: u128, elapsed: u64, interval: u64) -> u32 {
+    let mut map = object(ctx, "playtime");
+    let awards = accrue_in(&mut map, uuid, elapsed, interval);
+    let _ = ctx.set("playtime", json::Value::Object(map));
+    awards
+}
+
+fn accrue_in(map: &mut json::Map<String, json::Value>, uuid: u128, elapsed: u64, interval: u64) -> u32 {
     let key = format_uuid(uuid);
-    let mut map = ctx
-        .get("playtime")
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
     let (mut so_far, mut total) = map
         .get(&key)
         .and_then(|v| {
@@ -424,8 +444,44 @@ pub fn accrue_playtime(ctx: &mut Ctx, uuid: u128, elapsed: u64, interval: u64) -
             "total": total,
         }),
     );
-    let _ = ctx.set("playtime", json::Value::Object(map));
     awards
+}
+
+/// The 30-second playtime round for everyone who is not AFK. Every `ctx.set` rewrites the whole store file, so each
+/// map is changed for all players first and written once (once per player was a 100-200 ms stall at 50 players).
+fn accrue_round(ctx: &mut Ctx) {
+    let mut players = ctx.online();
+    players.retain(|p| !is_afk(p.uuid, 300));
+    if players.is_empty() {
+        return;
+    }
+    let mut playtime = object(ctx, "playtime");
+    let awarded: Vec<_> = players
+        .iter()
+        .map(|p| (p.uuid, accrue_in(&mut playtime, p.uuid, 30, 600) as i64))
+        .filter(|(_, shards)| *shards > 0)
+        .collect();
+    let _ = ctx.set("playtime", json::Value::Object(playtime));
+    if awarded.is_empty() {
+        return;
+    }
+    let mut balances = object(ctx, "balances");
+    let mut history = object(ctx, "history");
+    let mut told = Vec::new();
+    for (uuid, shards) in awarded {
+        let key = format_uuid(uuid);
+        let updated = balance_after(balances.get(&key).and_then(|b| b.as_u64()).unwrap_or(0), shards);
+        balances.insert(key, json::json!(updated));
+        push_history(&mut history, uuid, "PLAYTIME", shards, None, Some("Passive playtime accrual"), None);
+        told.push((uuid, shards, updated));
+    }
+    if ctx.set("balances", json::Value::Object(balances)).is_err() {
+        return;
+    }
+    let _ = ctx.set("history", json::Value::Object(history));
+    for (uuid, shards, new_bal) in told {
+        ctx.tell(uuid, format!("§a+{shards} Shards (playtime) - balance {new_bal}"));
+    }
 }
 
 // --- Packs definitions ---
@@ -1144,19 +1200,6 @@ pub fn plugin() -> Plugin {
         // Passive playtime accrual every 30 seconds (600 ticks) + web link purging
         .every(600, |ctx| {
             purge_weblinks(ctx);
-            let players = ctx.online();
-            for p in players {
-                if is_afk(p.uuid, 300) {
-                    continue;
-                }
-                let awards = accrue_playtime(ctx, p.uuid, 30, 600);
-                if awards > 0 {
-                    let shards = awards as i64;
-                    if let Ok(new_bal) = add_balance(ctx, p.uuid, shards) {
-                        log_history(ctx, p.uuid, "PLAYTIME", shards, None, Some("Passive playtime accrual"), None);
-                        ctx.tell(p.uuid, format!("§a+{shards} Shards (playtime) - balance {new_bal}"));
-                    }
-                }
-            }
+            accrue_round(ctx);
         })
 }
