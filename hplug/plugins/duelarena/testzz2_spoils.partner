@@ -1,0 +1,6 @@
+# the loser
+await ACCEPT-SPOILS
+cmd duel accept
+await FORFEIT-SPOILS
+cmd duel forfeit
+await SPOILS-DONE

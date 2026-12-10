@@ -1,0 +1,94 @@
+# Two real duels without item loss: the loser gets back everything, armour and off hand included, in the same
+# slots. Once the challenger loses and once the player who typed /duel accept.
+# client: Tester
+# partner: Rival testzz1_items.partner
+wait 25
+cmd tp Tester 520.5 201 520.5
+wait 2
+cmd fill 514 200 514 526 200 526 minecraft:stone
+cmd tp Tester 520.5 201 520.5
+cmd tp Rival 518.5 201 520.5
+cmd gamemode survival Tester
+cmd gamemode survival Rival
+wait 2
+
+# round 1: Tester (the challenger) loses
+cmd clear Tester
+cmd item replace entity Tester hotbar.0 with minecraft:diamond 5
+cmd item replace entity Tester inventory.5 with minecraft:emerald 3
+cmd item replace entity Tester armor.head with minecraft:iron_helmet
+cmd item replace entity Tester weapon.offhand with minecraft:shield
+wait 1
+cmd clear Rival
+cmd item replace entity Rival hotbar.0 with minecraft:diamond 5
+cmd item replace entity Rival inventory.5 with minecraft:emerald 3
+cmd item replace entity Rival armor.head with minecraft:iron_helmet
+cmd item replace entity Rival weapon.offhand with minecraft:shield
+wait 1
+cmd duel challenge Rival
+expect Challenge sent to Rival
+cmd tellraw Rival "ACCEPT-ONE"
+await have entered the arena
+wait 3
+# the fight changes the inventory; the end must undo that
+cmd clear Tester minecraft:diamond
+cmd give Tester minecraft:dirt 7
+wait 1
+cmd duel forfeit
+wait 4
+clear-chat
+cmd execute if items entity Tester hotbar.0 minecraft:diamond
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester inventory.5 minecraft:emerald
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester armor.head minecraft:iron_helmet
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester weapon.offhand minecraft:shield
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester container.* minecraft:dirt
+expect commands.execute.conditional.fail
+
+# round 2: Rival (who accepts) loses
+cmd clear Rival
+cmd item replace entity Rival hotbar.0 with minecraft:diamond 5
+cmd item replace entity Rival inventory.5 with minecraft:emerald 3
+cmd item replace entity Rival armor.head with minecraft:iron_helmet
+cmd item replace entity Rival weapon.offhand with minecraft:shield
+wait 1
+cmd duel challenge Rival
+wait 1
+cmd tellraw Rival "ACCEPT-TWO"
+wait 5
+cmd tellraw Rival "FORFEIT-NOW"
+wait 5
+clear-chat
+cmd execute if items entity Rival hotbar.0 minecraft:diamond
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Rival inventory.5 minecraft:emerald
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Rival armor.head minecraft:iron_helmet
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Rival weapon.offhand minecraft:shield
+expect commands.execute.conditional.pass
+# the winner keeps their own things
+clear-chat
+cmd execute if items entity Tester hotbar.0 minecraft:diamond
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester inventory.5 minecraft:emerald
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester armor.head minecraft:iron_helmet
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester weapon.offhand minecraft:shield
+expect commands.execute.conditional.pass
+cmd tellraw Rival "ITEMS-DONE"
+wait 1

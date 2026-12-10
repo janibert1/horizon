@@ -1,0 +1,8 @@
+# the other duellist
+await ACCEPT-ONE
+cmd duel accept
+await ACCEPT-TWO
+cmd duel accept
+await FORFEIT-NOW
+cmd duel forfeit
+await ITEMS-DONE

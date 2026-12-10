@@ -1,0 +1,60 @@
+# A duel with item loss: all of the loser's things, armour and off hand included, move into a chest beside the winner.
+# client: Tester
+# partner: Rival testzz2_spoils.partner
+wait 6
+cmd gamemode survival Tester
+cmd tp Tester 520.5 201 520.5
+cmd tp Rival 518.5 201 520.5
+cmd gamemode survival Rival
+wait 2
+cmd clear Rival
+cmd item replace entity Rival hotbar.0 with minecraft:diamond 5
+cmd item replace entity Rival inventory.5 with minecraft:emerald 3
+cmd item replace entity Rival armor.head with minecraft:iron_helmet
+cmd item replace entity Rival weapon.offhand with minecraft:shield
+wait 1
+cmd clear Tester
+cmd item replace entity Tester hotbar.0 with minecraft:diamond 5
+cmd item replace entity Tester inventory.5 with minecraft:emerald 3
+cmd item replace entity Tester armor.head with minecraft:iron_helmet
+cmd item replace entity Tester weapon.offhand with minecraft:shield
+wait 1
+cmd duel challenge Rival false true
+expect Challenge sent to Rival
+cmd tellraw Rival "ACCEPT-SPOILS"
+wait 5
+cmd tellraw Rival "FORFEIT-SPOILS"
+wait 5
+clear-chat
+cmd execute if items entity Rival container.* minecraft:diamond
+expect commands.execute.conditional.fail
+clear-chat
+cmd execute if items block 521 201 520 container.* minecraft:diamond
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Rival container.* minecraft:emerald
+expect commands.execute.conditional.fail
+clear-chat
+cmd execute if items block 521 201 520 container.* minecraft:emerald
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Rival container.* minecraft:iron_helmet
+expect commands.execute.conditional.fail
+clear-chat
+cmd execute if items block 521 201 520 container.* minecraft:iron_helmet
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Rival container.* minecraft:shield
+expect commands.execute.conditional.fail
+clear-chat
+cmd execute if items block 521 201 520 container.* minecraft:shield
+expect commands.execute.conditional.pass
+# off hand and armour are not in container.*
+clear-chat
+cmd execute if items entity Rival armor.head minecraft:iron_helmet
+expect commands.execute.conditional.fail
+clear-chat
+cmd execute if items entity Rival weapon.offhand minecraft:shield
+expect commands.execute.conditional.fail
+cmd tellraw Rival "SPOILS-DONE"
+wait 1
