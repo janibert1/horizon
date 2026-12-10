@@ -6,6 +6,8 @@ expect commands.execute.conditional.pass
 cmd execute if entity @e[type=minecraft:villager,tag=battlelock_npc]
 expect commands.execute.conditional.fail
 wait 7
+# keep the NPC's chunk loaded after Tester leaves: the test hook's kill finds only loaded mobs (flaked ~2 in 5)
+cmd forceload add ~ ~
 cmd battlelock killafter 2
 expect combat log NPCs are killed after 2 ticks
 cmd battlelock tag Tester
