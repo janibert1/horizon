@@ -658,6 +658,42 @@ fn handle_menu_click_event(
 /// (dimension, chest position) of every linked chest, for the host-less fire hooks.
 static FIRE_GUARD: std::sync::Mutex<Vec<(String, [i32; 3])>> = std::sync::Mutex::new(Vec::new());
 
+/// Entity ids of the shop merchants standing right now: only these villagers are protected. The damage hook has no
+/// `Host`, so it reads this list (refreshed every second and right after `/ml spawn`).
+static MERCHANTS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// A merchant is a villager that carries the `ml_<owner>` tag `/ml spawn` gives it.
+fn is_merchant(ctx: &mut Ctx, dim: &str, id: u32) -> bool {
+    hplug::entity_info(ctx, dim, id).is_some_and(|i| i.tags.iter().any(|t| t.starts_with("ml_")))
+}
+
+fn refresh_merchants(ctx: &mut Ctx) {
+    let posts: Vec<StoredPos> = with_state(ctx, |s| s.profiles.values().filter_map(|p| p.merchant_pos.clone()).collect());
+    let mut dims: Vec<&str> = posts.iter().map(|p| p.dim.as_str()).collect();
+    dims.sort_unstable();
+    dims.dedup();
+    let mut ids = Vec::new();
+    for dim in dims {
+        // only villagers near a merchant's post are worth reading the tags of
+        let near: Vec<u32> = ctx
+            .host
+            .level_entities(dim)
+            .into_iter()
+            .filter(|(_, kind, at)| {
+                kind == "minecraft:villager"
+                    && posts.iter().any(|p| p.dim == dim && (p.x - at[0]).abs() < 3.0 && (p.y - at[1]).abs() < 3.0 && (p.z - at[2]).abs() < 3.0)
+            })
+            .map(|(id, _, _)| id)
+            .collect();
+        for id in near {
+            if is_merchant(ctx, dim, id) {
+                ids.push(id as i32);
+            }
+        }
+    }
+    *MERCHANTS.lock().unwrap_or_else(|e| e.into_inner()) = ids;
+}
+
 pub fn plugin() -> Plugin {
     Plugin::new("merchantlink")
         .command("ml [arg1:word] [arg2:word] [arg3:word] [arg4:word] [arg5:word]", 0, |ctx, args| {
@@ -695,6 +731,7 @@ pub fn plugin() -> Plugin {
                         player.dimension, player.position[0], player.position[1], player.position[2], tag, player.name
                     );
                     ctx.console(cmd);
+                    ctx.run_later(2, refresh_merchants);
                     ctx.reply(format!("{PREFIX}Merchant spawned."));
                 }
                 "remove" | "despawn" => {
@@ -1115,6 +1152,7 @@ pub fn plugin() -> Plugin {
                 }).collect()
             });
             *FIRE_GUARD.lock().unwrap_or_else(|e| e.into_inner()) = chests;
+            refresh_merchants(ctx);
             let snaps: Vec<(String, String, StoredPos)> = with_state(ctx, |s| {
                 s.profiles.values()
                     .filter_map(|p| p.merchant_pos.as_ref().map(|pos| (p.owner_uuid.clone(), pos.dim.clone(), pos.clone())))
@@ -1128,17 +1166,21 @@ pub fn plugin() -> Plugin {
                 ctx.console(cmd);
             }
         })
-        .on_attack(|_ctx, _entity_id, kind| {
-            if kind == "minecraft:villager" {
+        .on_attack(|ctx, entity_id, kind| {
+            if kind != "minecraft:villager" {
+                return false;
+            }
+            if MERCHANTS.lock().unwrap_or_else(|e| e.into_inner()).contains(&entity_id) {
                 return true;
             }
-            false
+            let Some(dim) = ctx.try_player().map(|p| p.dimension.clone()) else { return false };
+            is_merchant(ctx, &dim, entity_id as u32)
         })
+        // `/kill` (generic_kill) stays possible: it is how `/ml remove` takes a merchant away
         .on_damage(|d| {
-            if d.kind == "minecraft:villager" {
-                return true;
-            }
-            false
+            d.kind == "minecraft:villager"
+                && !d.damage_type.ends_with("generic_kill")
+                && MERCHANTS.lock().unwrap_or_else(|e| e.into_inner()).contains(&d.entity)
         })
 }
 

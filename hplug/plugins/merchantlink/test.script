@@ -9,6 +9,21 @@ expect Merchant active at
 cmd ml spawn
 expect You already have a merchant active at
 
+# Only the merchant is protected: it refuses damage, an ordinary villager beside it does not
+wait 2
+clear-chat
+cmd damage @e[type=minecraft:villager,limit=1,sort=nearest] 100 minecraft:player_attack by Tester
+expect commands.damage.invulnerable
+cmd summon minecraft:villager ~4 ~ ~ {NoAI:1b,Tags:["bystander"]}
+wait 1
+clear-chat
+cmd damage @e[type=minecraft:villager,tag=bystander,limit=1] 100 minecraft:player_attack by Tester
+expect commands.damage.success
+wait 2
+clear-chat
+cmd execute if entity @e[type=minecraft:villager,tag=bystander]
+expect commands.execute.conditional.fail
+
 cmd setblock 96 144 -30 minecraft:chest
 cmd setblock 96 144 -28 minecraft:chest
 
@@ -76,5 +91,10 @@ cmd ml remove
 expect Merchant removed.
 cmd ml status
 expect You do not have a merchant.
+# the merchant entity is really gone (/kill gets through the protection)
+wait 3
+clear-chat
+cmd execute if entity @e[type=minecraft:villager,distance=..8]
+expect commands.execute.conditional.fail
 
 expect-none That command failed
