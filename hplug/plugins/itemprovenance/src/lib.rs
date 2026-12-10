@@ -231,8 +231,9 @@ fn get_player_inventory(ctx: &mut Ctx, uuid: u128) -> Vec<(usize, HItemStack)> {
                 out.push((i, s));
             }
         }
-    } else {
-        // Acting player has swapped state; carried_stack accesses their slots
+    } else if ctx.player_uuid() == Some(uuid) {
+        // Acting player has swapped state; carried_stack accesses their slots. Anyone else can't be read from
+        // inside a turn (the periodic scan sees them): giving them the actor's slots would report false duplicates.
         for i in 0..36 {
             if let Some(s) = ctx.host.carried_stack(i) {
                 out.push((i as usize, s.clone()));

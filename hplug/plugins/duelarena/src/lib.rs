@@ -704,6 +704,12 @@ fn execute_duel_end(
 }
 
 fn process_duel_queue(ctx: &mut Ctx) {
+    // From a death hook the engine holds the player list: others are listed (see `Ctx::online`) but their
+    // inventories can't be read for the snapshot. Start the next duel from the tick instead.
+    if ctx.host.server_players().is_empty() && ctx.host.acting_player().is_some() {
+        ctx.run_later(1, process_duel_queue);
+        return;
+    }
     let next_opt = with_state(|s| {
         let now_s = now_ms() / 1000;
         let timeout = s.config.challenge_timeout_secs;
