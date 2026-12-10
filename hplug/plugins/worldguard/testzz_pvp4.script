@@ -1,0 +1,6 @@
+# Setup for testzz_pvp5: the same region now denies PvP.
+# client: Tester
+wait 1
+clear-chat
+cmd rg flag pvpyard pvp deny
+expect Flag pvp updated

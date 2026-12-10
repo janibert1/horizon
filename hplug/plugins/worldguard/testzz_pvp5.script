@@ -1,0 +1,10 @@
+# With `pvp deny`, the attack itself is refused and the attacker is told. Without the victim found inside the
+# attacker's turn, nothing was said (only the damage was silently stopped).
+# client: Brawler
+# partner: Victim testzz_pvp5.partner
+wait 8
+clear-chat
+attack-player
+expect permission for this area
+cmd msg Victim WG-DENIED
+wait 1
