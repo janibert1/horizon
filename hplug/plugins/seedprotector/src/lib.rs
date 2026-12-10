@@ -160,6 +160,10 @@ static CHUNKS: AtomicU64 = AtomicU64::new(0);
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static QUEUE: Mutex<VecDeque<(String, [i32; 2], u32)>> = Mutex::new(VecDeque::new());
+/// New chunks seen loading since the last tick.
+static LOADED: AtomicU64 = AtomicU64::new(0);
+/// How many of them are scrambled as they load (about 1.5 ms each); in a bigger burst the rest wait in the queue.
+const AT_LOAD_PER_TICK: u64 = 4;
 fn level_range(dim: &str) -> (i32, i32) {
     if dim == "minecraft:overworld" { (-64, 384) } else { (0, 256) }
 }
@@ -256,13 +260,14 @@ pub fn plugin() -> Plugin {
         // Scrambled right here, before any player has been sent the chunk: an edit from a later tick makes the
         // engine send the whole chunk again to everyone watching it (and showed them the unscrambled ores first).
         // Only blocks are changed, which the chunk already has; its light is computed again either way. What cannot
-        // be done now goes to the queue.
+        // be done now, or is over the tick's share, goes to the queue.
         .on_chunk_load(|ctx, dim, chunk, new| {
-            if new && populate(ctx, dim, chunk).is_err() {
+            if new && (LOADED.fetch_add(1, Relaxed) >= AT_LOAD_PER_TICK || populate(ctx, dim, chunk).is_err()) {
                 QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back((dim.to_owned(), chunk, 0));
             }
         })
         .every(1, |ctx| {
+            LOADED.store(0, Relaxed);
             let next = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
             let Some((dim, chunk, tries)) = next else { return };
             match populate(ctx, &dim, chunk) {
