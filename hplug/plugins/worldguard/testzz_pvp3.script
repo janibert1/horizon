@@ -1,0 +1,5 @@
+# The hit of testzz_pvp2 really landed: the victim's damage statistic counted it.
+# client: Tester
+wait 1
+cmd execute if score Victim wgdmg matches 1..
+expect conditional.pass

@@ -9,6 +9,7 @@ cmd fill 594 220 594 606 220 606 minecraft:stone
 cmd setworldspawn 600 221 600
 cmd gamerule respawn_radius 0
 cmd difficulty peaceful
+cmd scoreboard objectives add wgdmg minecraft.custom:minecraft.damage_taken
 clear-chat
 cmd /sel cuboid
 clear-chat

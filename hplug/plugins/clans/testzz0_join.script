@@ -1,0 +1,3 @@
+# Alpha joins once so that `op Alpha` (next script) finds this player's offline UUID.
+# client: Alpha
+wait 1
