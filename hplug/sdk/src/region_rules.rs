@@ -10,6 +10,10 @@ pub struct RegionRule<'a> {
 }
 impl super::Plugin {
     pub(crate) fn region_rule(&self, rule: RegionRule<'_>) -> horizon_client::mod_api::Flow {
+        // most plugins register no region rule; the hook fires ~600x per tick per plugin, so skip guard/catch_unwind for them
+        if self.region_rules.is_empty() {
+            return horizon_client::mod_api::Flow::Continue;
+        }
         super::guard(
             &self.id,
             "region_rule",

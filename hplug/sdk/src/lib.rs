@@ -33,6 +33,7 @@ use horizon_client::mod_api::ChunkGenerateEvent;
 pub use horizon_world::worldgen::native_generate::{NativeGenerate, NativeProtoChunk};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub mod region_rules;
@@ -277,7 +278,7 @@ struct Shared {
     tick: u64,
     players: Vec<(i32, u128)>,
     /// last tick's full player records: hooks that run while the server's own player list is busy (typed commands) read these
-    cache: Vec<NativeServerPlayer>,
+    cache: Arc<Vec<NativeServerPlayer>>,
     config_dir: Option<PathBuf>,
     store: Option<Map<String, Value>>,
 }
@@ -1321,11 +1322,32 @@ pub fn parse_uuid(s: &str) -> Option<u128> {
 
 /// Read `<config>/hplug/permissions.json` (empty object when missing or broken).
 pub fn read_permissions(host: &dyn Host) -> Value {
-    host.config_dir()
+    // Callers (worldguard: per player per tick) read this constantly. Re-parse only when the file's (mtime, len)
+    // changed; one `metadata` syscall otherwise. `write_permissions` renames a new file in, so mtime/len change.
+    static CACHE: Mutex<Option<(PathBuf, std::time::SystemTime, u64, Value)>> = Mutex::new(None);
+    let empty = || Value::Object(Map::new());
+    let Some(path) = host.config_dir().ok().map(|d| d.join("hplug").join("permissions.json")) else {
+        return empty();
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return empty();
+    };
+    let key = (meta.modified().ok(), meta.len());
+    if let (Some(m), c) = (key.0, CACHE.lock().unwrap_or_else(|e| e.into_inner())) {
+        if let Some((p, cm, cl, v)) = &*c {
+            if *p == path && *cm == m && *cl == key.1 {
+                return v.clone();
+            }
+        }
+    }
+    let v = std::fs::read_to_string(&path)
         .ok()
-        .and_then(|d| std::fs::read_to_string(d.join("hplug").join("permissions.json")).ok())
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| Value::Object(Map::new()))
+        .unwrap_or_else(empty);
+    if let Some(m) = key.0 {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, m, key.1, v.clone()));
+    }
+    v
 }
 
 /// Write `<config>/hplug/permissions.json` (pretty, atomically through a temp file).
@@ -1953,8 +1975,51 @@ impl Plugin {
         if cancel { Flow::Cancel } else { Flow::Continue }
     }
     fn refresh_players(&self, host: &mut dyn Host) {
-        let all = host.server_players();
-        let config_dir = host.config_dir().ok();
+        let t0 = profile::start();
+        let all = Arc::new(host.server_players());
+        profile::record(&self.id, "sub:server_players", t0);
+        self.apply_players(host, all);
+    }
+    /// Start-of-tick refresh. The first plugin asks the host; later plugins reuse its `Arc` ONLY while the snapshot is
+    /// still valid: same tick key, younger than `SNAPSHOT_MAX_AGE`, and no plugin has run queued console commands,
+    /// tasks, due `every` closures or join/quit handlers (anything that may change player facts) since it was
+    /// captured (`MUTATION_GEN` unchanged). Mid-tick refreshes (after a console command, join, quit) always ask the host.
+    fn refresh_players_shared(&self, host: &mut dyn Host, tick_key: u64) {
+        let t0 = profile::start();
+        let now = std::time::Instant::now();
+        let (all, hook) = match snapshot_lookup(now, tick_key) {
+            Some(a) => (a, "sub:sp_shared"),
+            None => {
+                // read the generation BEFORE asking the host: a racing mutation only makes the snapshot look
+                // older (invalid), never newer
+                let generation = MUTATION_GEN.load(Ordering::SeqCst);
+                let a = Arc::new(host.server_players());
+                snapshot_store(now, tick_key, generation, a.clone());
+                (a, "sub:server_players")
+            }
+        };
+        // profiler only: calls of `sub:sp_shared` (reused) vs `sub:server_players` (host asked) give the reuse rate
+        profile::record(&self.id, hook, t0);
+        self.apply_players(host, all);
+    }
+    fn apply_players(&self, host: &mut dyn Host, all: Arc<Vec<NativeServerPlayer>>) {
+        // The config dir never changes and `Host::config_dir` runs `create_dir_all` (a syscall) on every call:
+        // ask once per plugin, not once per plugin per tick.
+        let cached = self
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .config_dir
+            .clone();
+        let config_dir = match cached {
+            Some(d) => Some(d),
+            None => {
+                let t0 = profile::start();
+                let d = host.config_dir().ok();
+                profile::record(&self.id, "sub:config_dir", t0);
+                d
+            }
+        };
         let table: Vec<(i32, u128)> = all
             .iter()
             .filter(|p| p.entity_id != 0)
@@ -1971,7 +2036,8 @@ impl Plugin {
 /// unwinding into the game and killing the server. Poisoned plugin mutexes stay poisoned: a plugin that panics
 /// while holding its own lock will keep failing, loudly, in the log, but the server keeps running.
 fn guard<R>(id: &str, hook: &str, default: R, f: impl FnOnce() -> R) -> R {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+    let t0 = profile::start();
+    let r = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
         Ok(r) => r,
         Err(p) => {
             let msg = p
@@ -1982,7 +2048,175 @@ fn guard<R>(id: &str, hook: &str, default: R, f: impl FnOnce() -> R) -> R {
             eprintln!("[hplug:{id}] hook {hook} panicked: {msg}");
             default
         }
+    };
+    profile::record(id, hook, t0);
+    r
+}
+
+/// Opt-in per-plugin, per-hook wall-time accounting (`HPLUG_PROFILE=<path>`). Unset: a relaxed atomic load per timer
+/// site (a few per hook; no lock, allocation or label lookup). Set: every guarded hook is timed with `Instant`; cumulative totals are appended as one JSON line
+/// every 200 server ticks (diff two lines for a window). Keys `every:<n>` are nested inside `server_tick`.
+pub mod profile {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+
+    static STATE: AtomicU8 = AtomicU8::new(0); // 0 unknown, 1 off, 2 on
+    type Table = HashMap<(String, String), (u64, u64)>; // (calls, nanos)
+    static TABLE: OnceLock<Mutex<Table>> = OnceLock::new();
+    static PATH: OnceLock<String> = OnceLock::new();
+
+    fn on() -> bool {
+        match STATE.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => {
+                let p = std::env::var("HPLUG_PROFILE")
+                    .ok()
+                    .filter(|p| !p.is_empty());
+                let on = p.is_some();
+                if let Some(p) = p {
+                    let _ = PATH.set(p);
+                }
+                STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+                on
+            }
+        }
     }
+    pub fn start() -> Option<Instant> {
+        if on() { Some(Instant::now()) } else { None }
+    }
+    pub fn record(id: &str, hook: &str, t0: Option<Instant>) {
+        let Some(t0) = t0 else { return };
+        let ns = t0.elapsed().as_nanos() as u64;
+        let mut t = TABLE
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let e = t.entry((id.to_owned(), hook.to_owned())).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += ns;
+    }
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    fn warn_once(what: &str, e: &std::io::Error) {
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "[hplug] HPLUG_PROFILE: {what} failed: {e} (further failures are not reported)"
+            );
+        }
+    }
+    /// Append a cumulative snapshot line (called every 200 plugin ticks, outside any plugin's timed region).
+    /// The table is copied and unlocked before sorting, formatting and I/O. The file is truncated on the first
+    /// dump of a process (one run per file) and every line carries the run id.
+    pub fn dump(tick: u64) {
+        use std::io::Write;
+        let (Some(path), Some(table)) = (PATH.get(), TABLE.get()) else {
+            return;
+        };
+        let mut snap: Vec<(String, String, u64, u64)> = {
+            let t = table.lock().unwrap_or_else(|e| e.into_inner());
+            t.iter()
+                .map(|((id, hook), (c, ns))| (id.clone(), hook.clone(), *c, *ns))
+                .collect()
+        };
+        snap.sort();
+        let rows: Vec<super::serde_json::Value> = snap
+            .into_iter()
+            .map(|(id, hook, c, ns)| super::serde_json::json!([id, hook, c, ns]))
+            .collect();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let run = *RUN.get_or_init(|| now);
+        let mut line =
+            super::serde_json::json!({"run": run, "ms": now, "tick": tick, "rows": rows})
+                .to_string();
+        line.push('\n');
+        let first = !STARTED.swap(true, Ordering::Relaxed);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true);
+        if first {
+            opts.write(true).truncate(true);
+        } else {
+            opts.append(true);
+        }
+        match opts.open(path) {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(line.as_bytes()) {
+                    warn_once("write", &e);
+                }
+            }
+            Err(e) => warn_once("open", &e),
+        }
+    }
+    static RUN: OnceLock<u128> = OnceLock::new();
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// True once per 200th tick across all plugins (the first plugin to ask dumps).
+    pub fn due(tick: u64) -> bool {
+        on() && tick % 200 == 0 && LAST.fetch_max(tick, Ordering::Relaxed) < tick
+    }
+    /// `every:<n>` label for a repeating task period (leaked once per distinct period).
+    pub fn every_key(n: u64) -> &'static str {
+        static KEYS: Mutex<Vec<(u64, &'static str)>> = Mutex::new(Vec::new());
+        let mut k = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, s)) = k.iter().find(|(m, _)| *m == n) {
+            return s;
+        }
+        let s: &'static str = Box::leak(format!("every:{n}").into_boxed_str());
+        k.push((n, s));
+        s
+    }
+}
+
+/// The tick's player list, shared by plugins while unmutated (see `Plugin::refresh_players_shared`):
+/// (captured at, tick key, mutation generation at capture, players).
+type Snapshot = (std::time::Instant, u64, u64, Arc<Vec<NativeServerPlayer>>);
+static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
+const SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_millis(30);
+/// Bumped whenever a plugin may have changed player facts (queued console commands/tasks, join/quit handlers);
+/// a snapshot captured under an older generation is never reused.
+static MUTATION_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn snapshot_lookup(
+    now: std::time::Instant,
+    tick_key: u64,
+) -> Option<Arc<Vec<NativeServerPlayer>>> {
+    let g = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
+    match &*g {
+        Some((at, key, generation, all))
+            if *key == tick_key
+                && *generation == MUTATION_GEN.load(Ordering::SeqCst)
+                && now.duration_since(*at) < SNAPSHOT_MAX_AGE =>
+        {
+            Some(all.clone())
+        }
+        _ => None,
+    }
+}
+fn snapshot_store(
+    now: std::time::Instant,
+    tick_key: u64,
+    generation: u64,
+    all: Arc<Vec<NativeServerPlayer>>,
+) {
+    *SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, tick_key, generation, all));
+}
+/// Marks the shared snapshot stale when dropped (also when a hook panics).
+struct Mutated;
+impl Drop for Mutated {
+    fn drop(&mut self) {
+        MUTATION_GEN.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// `Some(guard)` only when `work` is true. Must be lazy (`then`, NOT `then_some`: that builds the guard eagerly,
+/// which drops at once and bumps the generation on every plugin start, so nothing is ever shared).
+#[allow(clippy::unnecessary_lazy_evaluations)] // laziness is the point: the guard has a Drop side effect
+fn mutation_guard(work: bool) -> Option<Mutated> {
+    work.then(|| Mutated)
 }
 
 /// Console lines waiting for the plugin that owns their command, with the last tick they may wait to.
@@ -2243,6 +2477,7 @@ impl Hooks for Plugin {
 
     fn player_logged_in(&self, host: &mut dyn Host, event: &mut PlayerLoggedInEvent<'_>) {
         guard(&self.id, "player_logged_in", (), || {
+            let _mutated = Mutated;
             let player = host
                 .server_players()
                 .into_iter()
@@ -2269,6 +2504,7 @@ impl Hooks for Plugin {
 
     fn player_logged_out(&self, host: &mut dyn Host, event: &mut PlayerLoggedOutEvent<'_>) {
         guard(&self.id, "player_logged_out", (), || {
+            let _mutated = Mutated;
             self.refresh_players(host);
             self.shared
                 .lock()
@@ -2802,10 +3038,10 @@ impl Hooks for Plugin {
                 });
             if let Some(current) = current {
                 let mut s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(p) = s.cache.iter_mut().find(|p| p.uuid == current.uuid) {
+                if let Some(p) = Arc::make_mut(&mut s.cache).iter_mut().find(|p| p.uuid == current.uuid) {
                     *p = current;
                 } else {
-                    s.cache.push(current);
+                    Arc::make_mut(&mut s.cache).push(current);
                 }
             }
             if self.cmd_filter.is_empty() {
@@ -2965,6 +3201,7 @@ impl Hooks for Plugin {
     }
 
     fn server_tick(&self, host: &mut dyn Host, event: &mut ServerTickEvent<'_>) {
+        let mut dump_at: Option<u64> = None;
         guard(&self.id, "server_tick", (), || {
             if !matches!(event.phase, ServerTickPhase::ServerTickStart { .. }) {
                 return;
@@ -2984,7 +3221,8 @@ impl Hooks for Plugin {
                     );
                 }
             }
-            self.refresh_players(host);
+            let tick_key = self.shared.lock().unwrap_or_else(|e| e.into_inner()).tick + 1;
+            self.refresh_players_shared(host, tick_key);
             let (tick, lines, due) = {
                 let mut s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
                 s.tick += 1;
@@ -3007,6 +3245,17 @@ impl Hooks for Plugin {
                 }
                 (tick, lines, due)
             };
+            // Queued work below may change player facts: mark the shared snapshot stale when this plugin is done
+            // (drop guard, also on panic) so the NEXT plugin's start asks the host again. Idle plugins keep it valid.
+            let _mutated = mutation_guard(
+                !lines.is_empty()
+                    || !due.is_empty()
+                    || self.every.iter().any(|(n, _)| tick % n == 0)
+                    || !relay().is_empty(),
+            );
+            if profile::due(tick) {
+                dump_at = Some(tick);
+            }
             for l in lines {
                 // A preceding queued command can change mode/permissions before a synchronous
                 // upstream teleport hook, which cannot consult Host itself.
@@ -3041,6 +3290,7 @@ impl Hooks for Plugin {
                 self.run_relayed(host, &l);
             }
             for t in due {
+                let t0 = profile::start();
                 (t.run)(&mut Ctx {
                     host,
                     uuid: None,
@@ -3048,9 +3298,11 @@ impl Hooks for Plugin {
                     plugin_id: &self.id,
                     shared: &self.shared,
                 });
+                profile::record(&self.id, "tasks", t0);
             }
             for (n, f) in &self.every {
                 if tick % n == 0 {
+                    let t0 = profile::start();
                     f(&mut Ctx {
                         host,
                         uuid: None,
@@ -3058,9 +3310,60 @@ impl Hooks for Plugin {
                         plugin_id: &self.id,
                         shared: &self.shared,
                     });
+                    if t0.is_some() {
+                        profile::record(&self.id, profile::every_key(*n), t0);
+                    }
                 }
             }
-        })
+        });
+        if let Some(tick) = dump_at {
+            profile::dump(tick);
+        }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use std::time::Instant;
+
+    // The snapshot statics are process-global; keep the cases in one test so they cannot interleave.
+    #[test]
+    fn snapshot_is_shared_only_while_unmutated() {
+        let t = Instant::now();
+        let first = Arc::new(Vec::new());
+        let generation = MUTATION_GEN.load(Ordering::SeqCst);
+        snapshot_store(t, 7, generation, first.clone());
+        // untouched: a later plugin in the same tick shares the Arc
+        let hit = snapshot_lookup(t, 7).expect("shared while unmutated");
+        assert!(Arc::ptr_eq(&hit, &first));
+        // another tick key (e.g. a tick whose ServerTickEnd never came) never reuses it
+        assert!(snapshot_lookup(t, 8).is_none());
+        // an earlier plugin ran queued commands (modspec guard case: `gamemode survival <mod>`): stale
+        drop(Mutated);
+        assert!(snapshot_lookup(t, 7).is_none(), "must not serve the pre-command facts");
+        // the next plugin re-reads under the new generation and later plugins share THAT one
+        let fresh = Arc::new(Vec::new());
+        snapshot_store(t, 7, MUTATION_GEN.load(Ordering::SeqCst), fresh.clone());
+        let hit = snapshot_lookup(t, 7).expect("shared again");
+        assert!(Arc::ptr_eq(&hit, &fresh) && !Arc::ptr_eq(&hit, &first));
+        // too old
+        assert!(snapshot_lookup(t + SNAPSHOT_MAX_AGE, 7).is_none());
+        // the guard: no work -> generation untouched; work -> advances exactly on scope exit, also after a panic
+        let g0 = MUTATION_GEN.load(Ordering::SeqCst);
+        drop(mutation_guard(false));
+        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0, "idle plugin must not invalidate");
+        {
+            let _g = mutation_guard(true);
+            assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0, "not before scope exit");
+        }
+        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0 + 1);
+        let r = std::panic::catch_unwind(|| {
+            let _g = mutation_guard(true);
+            panic!("hook panic");
+        });
+        assert!(r.is_err());
+        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0 + 2, "panic still invalidates");
     }
 }
 
