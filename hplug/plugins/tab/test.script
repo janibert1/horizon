@@ -1,4 +1,5 @@
 # TAB: header/footer refresh, sorting teams (primary group -> tab_<index>), sidebar objective, boss bar, toggles
+# needs: perms
 wait 3
 cmd tab reload
 expect Tab list and display names refreshed.
