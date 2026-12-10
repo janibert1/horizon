@@ -12,13 +12,16 @@
 //!   Teleports are console `execute in <dim> run tp`.
 //! - Arena reset is lightweight and instantaneous, avoiding the known Paper bug where pasting 2.9M block
 //!   schematics froze the server and caused Watchdog crashes.
-//! - Inventory snapshot captures the 36 inventory slots via `Host::player_stacks`; restoring uses `give_stack`.
+//! - Inventory snapshot: all 41 slots (inventory, armour, off hand) via `Host::player_inventory`, kept in memory
+//!   and in `duelarena.json` (`snapshot.<uuid>`); restoring replaces the whole inventory (`Host::set_inventory`),
+//!   as the Java plugin's `setContents` does. Both only work from the tick, so a duel starts and its items are
+//!   settled one tick after the command or hook that asked for it.
 //! - Elimination detects killing blows in `Plugin::on_damage` and prevents death unless real_death is enabled.
 #![allow(clippy::too_many_arguments)] // plugin-local helpers with many parts
 
 use hplug::{
-    Args, CmdResult, Ctx, Direction, ItemStack, NativeBlockEdit, NativeBlockRun, Plugin, json,
-    now_ms,
+    Args, CmdResult, Ctx, Direction, ItemStack, NativeBlockEdit, NativeBlockRun, NativeInventoryKind,
+    Plugin, json, now_ms,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -32,6 +35,9 @@ const DEFAULT_BASE_Z: i32 = 0;
 const DEFAULT_TIMEOUT_SECS: u64 = 60;
 const DEFAULT_COUNTDOWN_SECS: i32 = 5;
 const POST_DUEL_GRACE_MS: u64 = 2000;
+/// A player's inventory in the engine's numbering: 0..36 the inventory, 36..40 armour, 40 the off hand.
+const INVENTORY_SLOTS: usize = 41;
+type Inventory = Vec<Option<ItemStack>>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DuelConfig {
@@ -422,6 +428,71 @@ fn reset_arena_entities(ctx: &mut Ctx, dim: &str, anchor_x: i32, base_y: i32, ba
     ));
 }
 
+/// Refused inside any player's command or hook: only call these from the tick.
+fn read_inventory(ctx: &mut Ctx, uuid: u128) -> Result<Inventory, String> {
+    Ok(ctx.host.player_inventory(uuid, false)?.0)
+}
+fn write_inventory(ctx: &mut Ctx, uuid: u128, slots: Inventory) -> Result<(), String> {
+    ctx.host
+        .set_inventory(uuid, NativeInventoryKind::Player, slots, None)
+}
+/// The copy on disk (the Java plugin's snapshot archive): the way back if the server stops mid-duel.
+fn archive_snapshot(ctx: &mut Ctx, uuid: u128, slots: &Inventory) -> Result<(), String> {
+    let list: Vec<Option<String>> = slots
+        .iter()
+        .map(|s| s.as_ref().map(hplug::item_to_snbt))
+        .collect();
+    ctx.set(&format!("snapshot.{}", k(uuid)), json::json!(list))
+}
+fn save_both(ctx: &mut Ctx, a: u128, b: u128) -> Result<(Inventory, Inventory), String> {
+    let first = read_inventory(ctx, a)?;
+    let second = read_inventory(ctx, b)?;
+    archive_snapshot(ctx, a, &first)?;
+    archive_snapshot(ctx, b, &second)?;
+    Ok((first, second))
+}
+
+/// Holds the arena and both players, and starts the duel on the next tick, where their inventories can be read.
+fn reserve_and_start(
+    ctx: &mut Ctx,
+    arena_id: usize,
+    challenger_uuid: u128,
+    challenger_name: String,
+    target_uuid: u128,
+    target_name: String,
+    real_death: bool,
+    item_loss: bool,
+) {
+    with_state(|s| {
+        s.arenas[arena_id].resetting = true;
+        s.player_arena.insert(challenger_uuid, arena_id);
+        s.player_arena.insert(target_uuid, arena_id);
+    });
+    ctx.run_later(1, move |c| {
+        start_duel_match(
+            c,
+            arena_id,
+            challenger_uuid,
+            challenger_name.clone(),
+            target_uuid,
+            target_name.clone(),
+            real_death,
+            item_loss,
+        )
+    });
+}
+fn cancel_start(ctx: &mut Ctx, arena_id: usize, players: [u128; 2], why: &str) {
+    with_state(|s| {
+        s.arenas[arena_id].resetting = false;
+        for u in players {
+            s.player_arena.remove(&u);
+        }
+    });
+    for u in players {
+        ctx.tell(u, format!("§cThe duel couldn't start: {why}"));
+    }
+}
+
 fn start_duel_match(
     ctx: &mut Ctx,
     arena_id: usize,
@@ -450,21 +521,28 @@ fn start_duel_match(
         )
     });
 
+    // Nothing happens until both inventories are saved: the end of the duel overwrites the loser's.
+    let players = [challenger_uuid, target_uuid];
+    let (Some(p1), Some(p2)) = (
+        ctx.find_online(&challenger_name),
+        ctx.find_online(&target_name),
+    ) else {
+        cancel_start(ctx, arena_id, players, "someone left.");
+        return;
+    };
+    let (p1_snap, p2_snap) = match save_both(ctx, challenger_uuid, target_uuid) {
+        Ok(saved) => saved,
+        Err(e) => {
+            ctx.log(format!("duel not started, inventory not saved: {e}"));
+            cancel_start(ctx, arena_id, players, "an inventory couldn't be saved.");
+            return;
+        }
+    };
+    let p1_pre = (p1.dimension, p1.position);
+    let p2_pre = (p2.dimension, p2.position);
+
     // Build arena geometry
     setup_arena_geometry(ctx, &dim, anchor_x, base_y, base_z);
-
-    // Save pre-duel locations & snapshots
-    let p1_pre = ctx
-        .find_online(&challenger_name)
-        .map(|p| (p.dimension.clone(), p.position))
-        .unwrap_or_else(|| ("minecraft:overworld".into(), [0.0, 64.0, 0.0]));
-    let p2_pre = ctx
-        .find_online(&target_name)
-        .map(|p| (p.dimension.clone(), p.position))
-        .unwrap_or_else(|| ("minecraft:overworld".into(), [0.0, 64.0, 0.0]));
-
-    let p1_snap = ctx.host.player_stacks(challenger_uuid).unwrap_or_default();
-    let p2_snap = ctx.host.player_stacks(target_uuid).unwrap_or_default();
 
     with_state(|s| {
         s.saved_snapshots
@@ -491,6 +569,7 @@ fn start_duel_match(
             countdown_remaining: cd_secs,
             spectators: HashMap::new(),
         };
+        s.arenas[arena_id].resetting = false;
         s.arenas[arena_id].active = Some(duel);
         s.player_arena.insert(challenger_uuid, arena_id);
         s.player_arena.insert(target_uuid, arena_id);
@@ -523,6 +602,113 @@ fn start_duel_match(
         "§6§l{} vs {} §6have entered the arena! §7(death: {real_death}, item loss: {item_loss}) §e/duel watch {} to spectate",
         challenger_name, target_name, challenger_name
     ));
+}
+
+#[derive(Clone)]
+struct ItemEnd {
+    winner_uuid: u128,
+    loser_uuid: u128,
+    loser_name: String,
+    item_loss: bool,
+    real_death: bool,
+    snapshot: Inventory,
+    winner_dim: String,
+    winner_pos: [f64; 3],
+}
+
+/// Without item loss the loser gets back exactly what they walked in with; with it, what they hold goes to the winner.
+fn resolve_items(ctx: &mut Ctx, end: &ItemEnd, tries: u32) {
+    let done = if end.item_loss {
+        hand_over_spoils(ctx, end)
+    } else {
+        write_inventory(ctx, end.loser_uuid, end.snapshot.clone())
+    };
+    match done {
+        Ok(()) => {
+            if end.real_death {
+                ctx.console(format!("kill {}", end.loser_name));
+            }
+        }
+        // refused while the player is on the death screen: try again every second for ten minutes
+        Err(_) if tries < 600 => {
+            let end = end.clone();
+            ctx.run_later(20, move |c| resolve_items(c, &end, tries + 1));
+        }
+        Err(e) => ctx.log(format!(
+            "could not settle {}'s inventory after a duel: {e}. The saved copy is snapshot.{} in duelarena.json",
+            end.loser_name,
+            k(end.loser_uuid)
+        )),
+    }
+}
+
+/// Item loss: everything the loser holds, armour and off hand included, goes into a chest beside the winner.
+fn hand_over_spoils(ctx: &mut Ctx, end: &ItemEnd) -> Result<(), String> {
+    let held = read_inventory(ctx, end.loser_uuid)?;
+    // taken first, then handed over: nothing can end up in two places
+    write_inventory(ctx, end.loser_uuid, vec![None; INVENTORY_SLOTS])?;
+    let held: Vec<ItemStack> = held.into_iter().flatten().collect();
+    if held.is_empty() {
+        return Ok(());
+    }
+    // the host only reaches containers in its own level; elsewhere the winner gets the items directly
+    let chest = (ctx.host.dimension() == end.winner_dim).then(|| place_chest(ctx, end));
+    for stack in held {
+        let mut left = match chest {
+            Some(pos) => ctx.host.insert_item(pos, Direction::Up, stack),
+            None => Some(stack),
+        };
+        // what the chest can't take goes to the winner, then back to the loser: never nowhere
+        for who in [end.winner_uuid, end.loser_uuid] {
+            if let Some(s) = left {
+                left = ctx.host.give_stack(who, s);
+            }
+        }
+        if let Some(s) = left {
+            ctx.log(format!(
+                "no room for {}'s {}",
+                end.loser_name,
+                hplug::item_to_snbt(&s)
+            ));
+        }
+    }
+    if chest.is_some() {
+        ctx.tell(
+            end.winner_uuid,
+            "§6A chest with your opponent's gear has appeared next to you!",
+        );
+    }
+    Ok(())
+}
+
+/// The first free block (or chest) around the winner, else the one beside them, as the Java plugin picks it.
+fn place_chest(ctx: &mut Ctx, end: &ItemEnd) -> [i32; 3] {
+    let [x, y, z] = end.winner_pos.map(|v| v.floor() as i32);
+    let pos = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)]
+        .into_iter()
+        .map(|(dx, dz)| [x + dx, y, z + dz])
+        .find(|&p| {
+            let b = ctx.host.block(p);
+            b.ends_with("air") || b.starts_with("minecraft:chest")
+        })
+        .unwrap_or([x + 1, y, z]);
+    let edit = NativeBlockEdit {
+        palette: vec!["minecraft:chest[facing=south]".into()],
+        filters: vec![],
+        block_entities: vec![],
+        neighbour_updates: false,
+        runs: vec![NativeBlockRun {
+            x: pos[0],
+            z: pos[2],
+            y: pos[1],
+            height: 1,
+            surface: None,
+            block: 0,
+            only: None,
+        }],
+    };
+    let _ = ctx.host.edit_blocks(&end.winner_dim, &edit);
+    pos
 }
 
 fn execute_duel_end(
@@ -609,49 +795,19 @@ fn execute_duel_end(
     ctx.console(format!("effect clear {winner_name} minecraft:slowness"));
     ctx.console(format!("effect clear {loser_name} minecraft:slowness"));
 
-    // 2. Item resolution
-    if duel.item_loss {
-        // Loser loses items; winner gets them in a chest nearby
-        ctx.console(format!("clear {loser_name}"));
-        let chest_x = winner_pre_pos[0].floor() as i32 + 1;
-        let chest_y = winner_pre_pos[1].floor() as i32;
-        let chest_z = winner_pre_pos[2].floor() as i32;
-        let chest_pos = [chest_x, chest_y, chest_z];
-        let edit = NativeBlockEdit {
-            palette: vec!["minecraft:chest[facing=south]".into()],
-            filters: vec![],
-            block_entities: vec![],
-            neighbour_updates: false,
-            runs: vec![NativeBlockRun {
-                x: chest_pos[0],
-                z: chest_pos[2],
-                y: chest_pos[1],
-                height: 1,
-                surface: None,
-                block: 0,
-                only: None,
-            }],
-        };
-        let _ = ctx.host.edit_blocks(&winner_pre_dim, &edit);
-        for stack in loser_snap.into_iter().flatten() {
-            ctx.host.insert_item(chest_pos, Direction::Up, stack);
-        }
-        ctx.tell(
-            winner_uuid,
-            "§6A chest with your opponent's gear has appeared next to you!",
-        );
-    } else {
-        // Restore loser inventory snapshot
-        ctx.console(format!("clear {loser_name}"));
-        for stack in loser_snap.into_iter().flatten() {
-            ctx.host.give_stack(loser_uuid, stack);
-        }
-    }
-
-    // 3. Real death rule (if enabled)
-    if duel.real_death {
-        ctx.console(format!("kill {loser_name}"));
-    }
+    // 2. Item resolution, then 3. the real death, on the next tick: this may be a death, quit or forfeit
+    // hook, where the engine refuses to touch inventories.
+    let end = ItemEnd {
+        winner_uuid,
+        loser_uuid,
+        loser_name: loser_name.clone(),
+        item_loss: duel.item_loss,
+        real_death: duel.real_death,
+        snapshot: loser_snap,
+        winner_dim: winner_pre_dim.clone(),
+        winner_pos: winner_pre_pos,
+    };
+    ctx.run_later(1, move |c| resolve_items(c, &end, 0));
 
     // 4. Clean up spectators
     for (_, spec) in duel.spectators {
@@ -731,7 +887,7 @@ fn process_duel_queue(ctx: &mut Ctx) {
         let p1_online = ctx.find_online(&ch.challenger_name).is_some();
         let p2_online = ctx.find_online(&ch.target_name).is_some();
         if p1_online && p2_online {
-            start_duel_match(
+            reserve_and_start(
                 ctx,
                 arena_id,
                 ch.challenger_uuid,
@@ -1076,7 +1232,7 @@ fn cmd_accept(ctx: &mut Ctx) -> CmdResult {
 
     match free_arena_idx {
         Some(arena_id) => {
-            start_duel_match(
+            reserve_and_start(
                 ctx,
                 arena_id,
                 challenger.uuid,
@@ -1322,15 +1478,22 @@ fn cmd_admin(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 ctx.reply("§cTarget player offline.");
                 return Ok(());
             };
-            let stacks = ctx.host.player_stacks(target.uuid).unwrap_or_default();
-            let non_empty = stacks.iter().filter(|s| s.is_some()).count();
-            with_state(|s| {
-                s.saved_snapshots.insert(k(target.uuid), stacks);
+            let (admin, uuid, name) = (p.uuid, target.uuid, target.name);
+            ctx.run_later(1, move |c| match read_inventory(c, uuid) {
+                Ok(stacks) => {
+                    let non_empty = stacks.iter().filter(|s| s.is_some()).count();
+                    with_state(|s| {
+                        s.saved_snapshots.insert(k(uuid), stacks);
+                    });
+                    c.tell(
+                        admin,
+                        format!("§aSaved snapshot for {name} with {non_empty} item stack(s)."),
+                    );
+                }
+                Err(e) => {
+                    c.tell(admin, format!("§cCould not read {name}'s inventory: {e}"));
+                }
             });
-            ctx.reply(format!(
-                "§aSaved snapshot for {} with {} item stack(s).",
-                target.name, non_empty
-            ));
         }
         "restore" => {
             let target_name = args.get(2).map(|s| s.as_str()).unwrap_or(&p.name);
@@ -1338,24 +1501,18 @@ fn cmd_admin(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 ctx.reply("§cTarget player offline.");
                 return Ok(());
             };
-            let snap_opt = with_state(|s| s.saved_snapshots.get(&k(target.uuid)).cloned());
-            match snap_opt {
-                Some(stacks) => {
-                    ctx.console(format!("clear {}", target.name));
-                    let mut restored = 0;
-                    for stack in stacks.into_iter().flatten() {
-                        ctx.host.give_stack(target.uuid, stack);
-                        restored += 1;
-                    }
-                    ctx.reply(format!(
-                        "§aRestored {} stack(s) for {}.",
-                        restored, target.name
-                    ));
-                }
-                None => {
-                    ctx.reply(format!("§cNo snapshot found for {}.", target.name));
-                }
-            }
+            let Some(stacks) = with_state(|s| s.saved_snapshots.get(&k(target.uuid)).cloned()) else {
+                ctx.reply(format!("§cNo snapshot found for {}.", target.name));
+                return Ok(());
+            };
+            let (admin, uuid, name) = (p.uuid, target.uuid, target.name);
+            ctx.run_later(1, move |c| {
+                let restored = stacks.iter().filter(|s| s.is_some()).count();
+                match write_inventory(c, uuid, stacks.clone()) {
+                    Ok(()) => c.tell(admin, format!("§aRestored {restored} stack(s) for {name}.")),
+                    Err(e) => c.tell(admin, format!("§cCould not restore {name}'s inventory: {e}")),
+                };
+            });
         }
         "test_cycle" => {
             // Internal verification of arena allocation, queue capacity, match start/end, stats

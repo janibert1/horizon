@@ -55,7 +55,7 @@ struct Task {
 pub use horizon_client::mod_api::{
     NativeBlockNbt,
     Direction, EquipmentSlot, ItemStack, MerchantOffer, NativeBlockEdit, NativeBlockRun,
-    NativeHeightmap as Heightmap, NativeServerPlayer as Player, Text as Message,
+    NativeHeightmap as Heightmap, NativeInventoryKind, NativeServerPlayer as Player, Text as Message,
     serde_json as json,
 };
 
