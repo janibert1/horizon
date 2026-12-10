@@ -1,0 +1,10 @@
+# /r after a vanilla /msg (broken until 10/12/2026: the command hook could not see the player list, and the
+# reply was sent as a console command, which reaches no player)
+wait 2
+cmd msg Tester ping-one
+expect ping-one
+wait 2
+cmd r pong-two
+expect You whisper to Tester: pong-two
+expect Tester whispers to you: pong-two
+expect-none nobody to whom you can reply

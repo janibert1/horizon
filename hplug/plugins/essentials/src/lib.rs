@@ -555,13 +555,11 @@ fn cmd_r(ctx: &mut Ctx, args: &Args) -> CmdResult {
         return Err("§cUsage: /r <message>".into());
     }
     let t = target(ctx, &to)?;
-    // vanilla's /msg does the delivery (chat format, signing rules, the receiver's ignore settings)
-    ctx.console(format!(
-        "execute as {} run msg {} {}",
-        p.name,
-        t.name,
-        args.rest(0)
-    ));
+    // Told directly, in vanilla's /msg wording: on this engine a /msg run from the console (also as
+    // `execute as <player> run msg`) reaches no player.
+    let msg = args.rest(0);
+    ctx.tell(p.uuid, format!("§7§oYou whisper to {}: {msg}", t.name));
+    ctx.tell(t.uuid, format!("§7§o{} whispers to you: {msg}", p.name));
     st(|s| {
         s.reply.insert(t.uuid, p.name.clone());
     });
@@ -979,22 +977,23 @@ pub fn plugin() -> Plugin {
                     });
                 }
             })
-            // remember conversation partners of vanilla /msg|/tell|/w for /r
+            // remember conversation partners of vanilla /msg|/tell|/w for /r. The engine holds the player list while
+            // it dispatches a command (find_online finds nobody here), so both are looked up on the next tick.
             .on_command_line(|ctx, sender, line| {
                 let mut w = line.split_whitespace();
                 if let (
                     Some("msg" | "tell" | "w" | "minecraft:msg" | "minecraft:tell" | "minecraft:w"),
                     Some(to),
                 ) = (w.next(), w.next())
-                    && let (Some(me), Some(t)) = (
-                        ctx.find_online(sender)
-                            .or_else(|| ctx.try_player().cloned()),
-                        ctx.find_online(to),
-                    )
                 {
-                    st(|s| {
-                        s.reply.insert(me.uuid, t.name.clone());
-                        s.reply.insert(t.uuid, me.name.clone());
+                    let (from, to) = (sender.to_owned(), to.to_owned());
+                    ctx.run_later(1, move |c| {
+                        if let (Some(me), Some(t)) = (c.find_online(&from), c.find_online(&to)) {
+                            st(|s| {
+                                s.reply.insert(me.uuid, t.name.clone());
+                                s.reply.insert(t.uuid, me.name.clone());
+                            });
+                        }
                     });
                 }
                 None

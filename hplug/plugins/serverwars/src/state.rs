@@ -329,11 +329,12 @@ pub fn prefix_for(key: &str) -> Option<&'static str> {
 }
 
 /// `PlayerKt.sendPlayerToMatch` / `Lobby.sendParticipantsToMatch`: the console `transfer` line, with the slug, host
-/// and name cleaned as the Java code does. None when the slug or host is empty after cleaning.
+/// and name cleaned as the Java code does, except that a name keeps '.': Floodgate's Bedrock prefix (without it
+/// `.Steve` would move the Java player `Steve`). None when a part is empty after cleaning.
 pub fn transfer_line(slug: &str, host: &str, name: &str) -> Option<String> {
     let slug: String = slug.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
     let host: String = host.chars().filter(|c| c.is_alphanumeric() || *c == '.' || *c == '-').collect();
-    let name: String = name.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect();
+    let name: String = name.chars().filter(|c| c.is_alphanumeric() || *c == '_' || *c == '.').collect();
     if slug.trim().is_empty() || host.trim().is_empty() || name.trim().is_empty() {
         return None;
     }
@@ -442,6 +443,7 @@ mod tests {
         assert_eq!(transfer_line("my-slug_1", "serverwars.net", "Not_A_Hacker"), Some("transfer my-slug_1.serverwars.net 25565 Not_A_Hacker".into()));
         assert_eq!(transfer_line("a b;c", "x.y", "n; op"), Some("transfer abc.x.y 25565 nop".into()));
         assert_eq!(transfer_line(";;", "x.y", "n"), None);
+        assert_eq!(transfer_line("s", "x.y", ".Bedrock_Kid"), Some("transfer s.x.y 25565 .Bedrock_Kid".into()));
         assert_eq!(format_time(75), "01:15");
         assert_eq!(capitalize("pvp"), "Pvp");
         assert_eq!(prefix_for("command.lobby.join.success"), Some("prefix.success_message"));

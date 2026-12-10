@@ -204,7 +204,10 @@ fn cmd(ctx: &mut Ctx, args: &Args) -> CmdResult {
         }
         "update" => {
             let p = me.clone().ok_or("§cPlayers only.")?;
-            let skin = choice(ctx, p.uuid).unwrap_or_else(|| p.name.to_lowercase());
+            // a Bedrock name (".name") has no Mojang account to take a skin from
+            let skin = choice(ctx, p.uuid)
+                .or_else(|| Some(p.name.to_lowercase()).filter(|n| valid_name(n)))
+                .ok_or("§cYou have not chosen a skin yet. Use /skin <name>.")?;
             let mut c = ctx
                 .get("cache")
                 .and_then(|v| v.as_object().cloned())
