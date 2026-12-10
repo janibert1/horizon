@@ -619,7 +619,7 @@ struct ItemEnd {
 /// Without item loss the loser gets back exactly what they walked in with; with it, what they hold goes to the winner.
 fn resolve_items(ctx: &mut Ctx, end: &ItemEnd, tries: u32) {
     let done = if end.item_loss {
-        hand_over_spoils(ctx, end)
+        hand_over_spoils(ctx, end, tries)
     } else {
         write_inventory(ctx, end.loser_uuid, end.snapshot.clone())
     };
@@ -643,7 +643,15 @@ fn resolve_items(ctx: &mut Ctx, end: &ItemEnd, tries: u32) {
 }
 
 /// Item loss: everything the loser holds, armour and off hand included, goes into a chest beside the winner.
-fn hand_over_spoils(ctx: &mut Ctx, end: &ItemEnd) -> Result<(), String> {
+fn hand_over_spoils(ctx: &mut Ctx, end: &ItemEnd, tries: u32) -> Result<(), String> {
+    // The winner was only just teleported back, so their chunk may not be loaded yet: the chest comes first, and
+    // nothing is taken until it stands. The host only reaches containers in its own level; there, or when no
+    // chest could be placed in ten tries, the winner gets the items directly.
+    let here = ctx.host.dimension() == end.winner_dim;
+    let chest = if here { place_chest(ctx, end) } else { None };
+    if here && chest.is_none() && tries < 10 {
+        return Err("the chest's chunk isn't loaded".into());
+    }
     let held = read_inventory(ctx, end.loser_uuid)?;
     // taken first, then handed over: nothing can end up in two places
     write_inventory(ctx, end.loser_uuid, vec![None; INVENTORY_SLOTS])?;
@@ -651,8 +659,6 @@ fn hand_over_spoils(ctx: &mut Ctx, end: &ItemEnd) -> Result<(), String> {
     if held.is_empty() {
         return Ok(());
     }
-    // the host only reaches containers in its own level; elsewhere the winner gets the items directly
-    let chest = (ctx.host.dimension() == end.winner_dim).then(|| place_chest(ctx, end));
     for stack in held {
         let mut left = match chest {
             Some(pos) => ctx.host.insert_item(pos, Direction::Up, stack),
@@ -681,8 +687,9 @@ fn hand_over_spoils(ctx: &mut Ctx, end: &ItemEnd) -> Result<(), String> {
     Ok(())
 }
 
-/// The first free block (or chest) around the winner, else the one beside them, as the Java plugin picks it.
-fn place_chest(ctx: &mut Ctx, end: &ItemEnd) -> [i32; 3] {
+/// A chest on the first free block (or chest) around the winner, else the one beside them, as the Java plugin
+/// picks it. None when it could not be placed.
+fn place_chest(ctx: &mut Ctx, end: &ItemEnd) -> Option<[i32; 3]> {
     let [x, y, z] = end.winner_pos.map(|v| v.floor() as i32);
     let pos = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1)]
         .into_iter()
@@ -708,7 +715,7 @@ fn place_chest(ctx: &mut Ctx, end: &ItemEnd) -> [i32; 3] {
         }],
     };
     let _ = ctx.host.edit_blocks(&end.winner_dim, &edit);
-    pos
+    ctx.host.block(pos).starts_with("minecraft:chest").then_some(pos)
 }
 
 fn execute_duel_end(

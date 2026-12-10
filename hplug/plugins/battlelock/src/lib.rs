@@ -244,6 +244,19 @@ fn create_npc(ctx: &mut Ctx, uuid: u128) -> bool {
 }
 
 /// `removeCombatLogNPC(playerId, died, killerName)`.
+/// Removes an NPC's villager. When its owner is just rejoining, the chunk may not be loaded yet: try again
+/// for ten seconds.
+fn remove_body(ctx: &mut Ctx, dim: String, entity: u32, tries: u32) {
+    if ctx.host.remove_mob(&dim, entity) {
+        return;
+    }
+    if tries < 40 {
+        ctx.run_later(5, move |c| remove_body(c, dim.clone(), entity, tries + 1));
+    } else {
+        ctx.log(format!("combat log NPC {entity} in {dim} could not be removed"));
+    }
+}
+
 fn remove_npc(ctx: &mut Ctx, uuid: u128, died: bool, killer: Option<String>) {
     let Some(npc) = st(|s| s.npcs.remove(&uuid)) else { return };
     st(|s| s.by_entity.remove(&npc.entity));
@@ -265,9 +278,7 @@ fn remove_npc(ctx: &mut Ctx, uuid: u128, died: bool, killer: Option<String>) {
         ));
     } else {
         // the despawn path removes the villager; a kill leaves the dying body to the engine
-        if !ctx.host.remove_mob(&npc.dim, npc.entity) {
-            ctx.log(format!("{name}'s combat log NPC could not be removed (its chunk may not be loaded yet)"));
-        }
+        remove_body(ctx, npc.dim.clone(), npc.entity, 0);
     }
     ctx.log(format!("{name}'s combat log NPC has been {}", if died { "killed" } else { "despawned" }));
 }
