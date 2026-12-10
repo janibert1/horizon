@@ -1,6 +1,9 @@
 # A kill within 10 s of a hit counts for the killer's clan.
 # client: Alpha
 # partner: Gamma testzz3_killcredit.partner
+# Alpha first joined before the platform existed, so is brought to the partner.
+wait 2
+cmd tp Alpha 400.5 221 400.5
 wait 8
 cmd damage Gamma 19.5
 wait 2

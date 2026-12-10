@@ -1552,11 +1552,11 @@ impl Ctx<'_> {
         self.host.broadcast(legacy(msg.as_ref()));
     }
     /// The players on the server, also from inside a player's own hook (attack, death, the command-line filter;
-    /// command handlers see everyone anyway). In those the engine holds its list out of reach, so the others are as the tick started (at most one tick old) and the acting player is live.
+    /// command handlers see everyone anyway). In those the engine holds its list out of reach, so the records are as the tick started (at most one tick old); an acting player's is live.
     /// These are copies to read: the engine still refuses to read or change ANOTHER player's inventory, mode,
     /// flight and so on from inside a turn. Do that with [`Ctx::console`] or [`Ctx::run_later`].
     pub fn online(&self) -> Vec<NativeServerPlayer> {
-        players_in_sight(&*self.host, self.shared)
+        players_in_sight(&*self.host, self.shared, self.uuid)
     }
     /// Paper: `Bukkit.getPlayerExact(name)` (case-insensitive here). Online players only; see [`Ctx::online`].
     pub fn find_online(&self, name: &str) -> Option<NativeServerPlayer> {
@@ -2039,24 +2039,33 @@ impl Plugin {
     }
 }
 
-/// `Host::server_players`, or, when that is empty because a player's turn is running (their attack, death,
-/// command-line filter...), the list `shared` kept from the start of the tick with the acting player's live record in it.
-fn players_in_sight(host: &dyn Host, shared: &Mutex<Shared>) -> Vec<NativeServerPlayer> {
+/// `Host::server_players`, or, when that is empty although a player is doing something (`player`, the hook's, or
+/// the one whose state is swapped in), the list `shared` kept from the start of the tick: the engine has its own
+/// out of reach then. The attack and death hooks have an acting player, whose live record replaces the kept one;
+/// the command-line filter has none, only the event's player.
+fn players_in_sight(
+    host: &dyn Host,
+    shared: &Mutex<Shared>,
+    player: Option<u128>,
+) -> Vec<NativeServerPlayer> {
     let live = host.server_players();
     if !live.is_empty() {
         return live;
     }
-    let Some(acting) = host.acting_player() else {
+    let acting = host.acting_player();
+    if acting.is_none() && player.is_none() {
         return live;
-    };
+    }
     let mut all = shared
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .cache
         .to_vec();
-    match all.iter_mut().find(|p| p.uuid == acting.uuid) {
-        Some(p) => *p = acting,
-        None => all.push(acting),
+    if let Some(acting) = acting {
+        match all.iter_mut().find(|p| p.uuid == acting.uuid) {
+            Some(p) => *p = acting,
+            None => all.push(acting),
+        }
     }
     all
 }
@@ -2580,7 +2589,7 @@ impl Hooks for Plugin {
 
     fn player_died(&self, host: &mut dyn Host, event: &mut PlayerDiedEvent<'_>) {
         guard(&self.id, "player_died", (), || {
-            let player = players_in_sight(host, &self.shared)
+            let player = players_in_sight(host, &self.shared, Some(event.player))
                 .into_iter()
                 .find(|p| p.uuid == event.player);
             for f in &self.death {

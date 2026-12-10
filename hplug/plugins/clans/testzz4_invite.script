@@ -1,6 +1,9 @@
 # /clan invite looks the other player up inside the inviter's command.
 # client: Alpha
 # partner: Delta testzz4_invite.partner
+# Alpha first joined before the platform existed, so is brought to the partner.
+wait 2
+cmd tp Alpha 400.5 221 400.5
 wait 6
 cmd clan invite Delta
 expect Invite send Successfully!
