@@ -9,7 +9,8 @@
 //!   0.1 (the two swap), and tall grass, poppy, dandelion and sugar cane vanish with probability 0.2.
 //!
 //! Horizon: structures go through the engine's `chunk_generate` hook (`retain_structures`, an additive engine patch),
-//! the populator runs from `chunk_load(new)` on the next ticks through `read_columns` / `edit_blocks`. Config:
+//! the populator runs inside `chunk_load(new)` (retried from the next ticks if that fails) through `read_columns` /
+//! `edit_blocks`. Config:
 //! `config/hplug/seedprotector.json` (same keys as config.json), imported from `plugins/SeedProtector/config.json`;
 //! without either a random salt is made and saved. See docs/lanes/seedprotector.md for the differences.
 use horizon_core::random::{LegacyRandom, RandomSource};
@@ -252,8 +253,12 @@ pub fn plugin() -> Plugin {
                 println!("{l}");
             }
         })
-        .on_chunk_load(|_ctx, dim, chunk, new| {
-            if new {
+        // Scrambled right here, before any player has been sent the chunk: an edit from a later tick makes the
+        // engine send the whole chunk again to everyone watching it (and showed them the unscrambled ores first).
+        // Only blocks are changed, which the chunk already has; its light is computed again either way. What cannot
+        // be done now goes to the queue.
+        .on_chunk_load(|ctx, dim, chunk, new| {
+            if new && populate(ctx, dim, chunk).is_err() {
                 QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back((dim.to_owned(), chunk, 0));
             }
         })
