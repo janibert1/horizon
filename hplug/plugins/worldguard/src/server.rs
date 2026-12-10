@@ -121,10 +121,20 @@ fn subject(ctx: &Ctx, uuid: u128, name: &str, dim: &str) -> Subject {
 /// `permission` = the player's op level when known. The per-tick loop already holds the player list and passes it,
 /// instead of cloning the whole list from the host once per player (O(players^2)).
 fn subject_with(ctx: &Ctx, uuid: u128, name: &str, dim: &str, permission: Option<u8>) -> Subject {
-    let config = settings(ctx);
+    subject_from(&settings(ctx), &hplug::read_permissions(ctx.host), uuid, name, dim, permission)
+}
+/// [`subject_with`] from config and permissions already read: each read is several filesystem calls, too many to
+/// make per player per tick.
+fn subject_from(
+    config: &serde_yaml::Value,
+    perms: &json::Value,
+    uuid: u128,
+    name: &str,
+    dim: &str,
+    permission: Option<u8>,
+) -> Subject {
     let op_bypass = config["op-permissions"].as_bool().unwrap_or(true)
         && permission.is_some_and(|p| p >= 2);
-    let perms = hplug::read_permissions(ctx.host);
     let world_name = match dim {
         "minecraft:overworld" => "world",
         "minecraft:the_nether" => "world_nether",
@@ -133,18 +143,18 @@ fn subject_with(ctx: &Ctx, uuid: u128, name: &str, dim: &str, permission: Option
     };
     let bypass = op_bypass
         || hplug::permission_matches(
-            &perms,
+            perms,
             uuid,
             name,
             &format!("worldguard.region.bypass.{world_name}"),
         )
         || hplug::permission_matches(
-            &perms,
+            perms,
             uuid,
             name,
             &format!("worldguard.region.bypass.{dim}"),
         );
-    let groups = hplug::player_groups(&perms, uuid, name);
+    let groups = hplug::player_groups(perms, uuid, name);
     Subject {
         uuid: format!("{uuid:032x}"),
         name: name.into(),
@@ -869,6 +879,7 @@ fn tick(ctx: &mut Ctx) {
         state().as_mut().unwrap().worlds.insert(dim, w);
     }
     let all = ctx.online();
+    let (config, perms) = (settings(ctx), hplug::read_permissions(ctx.host));
     // current_world clones the whole World (regions, flags, members): once per dimension per tick, not per player
     let mut worlds: std::collections::HashMap<String, std::rc::Rc<World>> = Default::default();
     let mut world_of = |ctx: &Ctx, dim: &str| -> std::rc::Rc<World> {
@@ -879,7 +890,7 @@ fn tick(ctx: &mut Ctx) {
     };
     for p in &all {
         let at = p.position.map(|v| v.floor() as i32);
-        let s = subject_with(ctx, p.uuid, &p.name, &p.dimension, Some(p.permission));
+        let s = subject_from(&config, &perms, p.uuid, &p.name, &p.dimension, Some(p.permission));
         let previous = players().get(&p.uuid).cloned();
         let world = world_of(ctx, &p.dimension);
         if let Some(old) = &previous {
