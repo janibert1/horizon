@@ -1,0 +1,11 @@
+# the owner edits their claim
+# client: Owner
+wait 8
+clear-chat
+cmd /pos1 304,220,-305
+expect First position set
+cmd /pos2 304,220,-305
+expect Second position set
+clear-chat
+cmd /set gold_block
+expect Edit complete: 1 blocks changed

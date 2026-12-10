@@ -1,0 +1,34 @@
+# an op who neither owns nor is trusted may edit; then check every block
+# client: Tester
+wait 8
+cmd gamemode creative
+clear-chat
+cmd /pos1 302,220,-305
+expect First position set
+cmd /pos2 302,220,-305
+expect Second position set
+clear-chat
+cmd /set iron_block
+expect Edit complete: 1 blocks changed
+clear-chat
+break 305 220 -303
+expect-none claimed by
+wait 1
+clear-chat
+cmd execute if block 304 220 -305 minecraft:gold_block
+expect conditional.pass
+clear-chat
+cmd execute if block 305 220 -305 minecraft:emerald_block
+expect conditional.pass
+clear-chat
+cmd execute if block 303 220 -305 minecraft:stone
+expect conditional.pass
+clear-chat
+cmd execute if block 303 220 -303 minecraft:stone
+expect conditional.pass
+clear-chat
+cmd execute if block 302 220 -305 minecraft:iron_block
+expect conditional.pass
+clear-chat
+cmd execute if block 305 220 -303 minecraft:air
+expect conditional.pass

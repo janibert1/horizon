@@ -1,0 +1,11 @@
+# a trusted player edits it too
+# client: Buddy
+wait 8
+clear-chat
+cmd /pos1 305,220,-305
+expect First position set
+cmd /pos2 305,220,-305
+expect Second position set
+clear-chat
+cmd /set emerald_block
+expect Edit complete: 1 blocks changed

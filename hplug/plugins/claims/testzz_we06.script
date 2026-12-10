@@ -1,0 +1,18 @@
+# client: Owner
+wait 2
+cmd give Owner minecraft:golden_shovel
+wait 1
+slot 0
+cmd tp Owner 302 221 -306
+wait 1
+use 300 220 -308
+expect First corner set at 300, -308
+cmd tp Owner 306 221 -302
+wait 1
+use 308 220 -300
+expect Claim created: 81 blocks
+cmd claiminfo
+expect owned by Owner
+cmd tp Owner 304 221 -304
+cmd trust Buddy
+expect is now trusted

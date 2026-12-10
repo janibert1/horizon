@@ -1,0 +1,5 @@
+# op the future owner just long enough to take a golden shovel and claim
+# client: Tester
+wait 1
+cmd op Owner
+wait 1

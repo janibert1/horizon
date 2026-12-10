@@ -1,0 +1,8 @@
+# from here Owner is an ordinary player
+# client: Tester
+wait 1
+cmd deop Owner
+cmd lp user Owner permission set worldedit.* true
+cmd lp user Buddy permission set worldedit.* true
+cmd lp user Stranger permission set worldedit.* true
+wait 1

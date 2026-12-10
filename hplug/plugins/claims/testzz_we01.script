@@ -1,0 +1,11 @@
+# needs: worldedit, perms
+# WorldEdit goes through claims::may_build: owner, trusted and op may edit a claim, a stranger may not.
+# Own platform far from the earlier scripts' claims and spawn region, above all terrain so new players join on it.
+# client: Tester
+wait 1
+cmd tp Tester 304 221 -304
+wait 3
+cmd fill 296 220 -312 312 220 -296 minecraft:stone
+cmd setworldspawn 304 221 -304
+cmd gamerule respawn_radius 0
+wait 1

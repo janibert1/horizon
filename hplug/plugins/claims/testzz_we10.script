@@ -1,0 +1,14 @@
+# a stranger is refused, by WorldEdit and by hand
+# client: Stranger
+wait 8
+clear-chat
+cmd /pos1 303,220,-305
+expect First position set
+cmd /pos2 303,220,-305
+expect Second position set
+clear-chat
+cmd /set diamond_block
+expect Edit complete: 0 blocks changed
+clear-chat
+break 303 220 -303
+expect claimed by Owner
