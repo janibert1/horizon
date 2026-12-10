@@ -25,6 +25,20 @@ cmd item replace entity Rival inventory.5 with minecraft:emerald 3
 cmd item replace entity Rival armor.head with minecraft:iron_helmet
 cmd item replace entity Rival weapon.offhand with minecraft:shield
 wait 1
+# the items really are there before the duel
+clear-chat
+cmd execute if items entity Tester hotbar.0 minecraft:diamond
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester inventory.5 minecraft:emerald
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester armor.head minecraft:iron_helmet
+expect commands.execute.conditional.pass
+clear-chat
+cmd execute if items entity Tester weapon.offhand minecraft:shield
+expect commands.execute.conditional.pass
+clear-chat
 cmd duel challenge Rival
 expect Challenge sent to Rival
 cmd tellraw Rival "ACCEPT-ONE"

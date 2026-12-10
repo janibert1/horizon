@@ -265,7 +265,9 @@ fn remove_npc(ctx: &mut Ctx, uuid: u128, died: bool, killer: Option<String>) {
         ));
     } else {
         // the despawn path removes the villager; a kill leaves the dying body to the engine
-        ctx.host.remove_mob(&npc.dim, npc.entity);
+        if !ctx.host.remove_mob(&npc.dim, npc.entity) {
+            ctx.log(format!("{name}'s combat log NPC could not be removed (its chunk may not be loaded yet)"));
+        }
     }
     ctx.log(format!("{name}'s combat log NPC has been {}", if died { "killed" } else { "despawned" }));
 }

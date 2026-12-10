@@ -5,7 +5,9 @@
 wait 2
 cmd tp Alpha 400.5 221 400.5
 wait 8
-cmd damage Gamma 19.5
+# a sword, because on peaceful the victim heals faster than a fist can finish
+cmd item replace entity Alpha weapon.mainhand with minecraft:netherite_sword
+cmd damage Gamma 18
 wait 2
 attack-player
 wait 3
