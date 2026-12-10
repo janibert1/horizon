@@ -1,0 +1,10 @@
+# An attack on a player is judged by the `pvp` flag, not by `damage-animals`: with the victim not found inside
+# the attacker's turn, it fell through to the animal rule and was refused.
+# client: Brawler
+# partner: Victim testzz_pvp2.partner
+wait 8
+clear-chat
+attack-player
+expect-none permission for this area
+cmd msg Victim WG-DONE
+wait 1

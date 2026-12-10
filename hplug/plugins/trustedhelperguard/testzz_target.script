@@ -1,0 +1,13 @@
+# A trusted helper's command on ANOTHER online player must be allowed and logged. It was blocked as
+# "unparseable" because the guard could not find the target inside the helper's own command.
+# client: Helperx
+# partner: Victim testzz_target.partner
+wait 6
+cmd gamemode adventure Victim
+expect Logged as
+cmd give Victim minecraft:stone 1
+expect Logged as
+cmd gamemode survival Nobody
+expect isn't available
+cmd tell Victim THG-DONE
+wait 1

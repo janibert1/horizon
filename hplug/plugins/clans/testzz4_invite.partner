@@ -1,0 +1,5 @@
+# the invited player
+await You are invited to clan Blades by Alpha.
+cmd clan accept
+expect You have joined the clan Blades!
+await INVITE-DONE

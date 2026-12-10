@@ -1,0 +1,12 @@
+# An attack runs inside the attacker's own turn, where the engine hides the player list: the clan check must
+# still find the victim and block friendly fire.
+# client: Alpha
+# partner: Beta testzz2_friendlyfire.partner
+wait 8
+attack-player
+expect PvP is disabled between clan members.
+wait 1
+cmd execute if entity @a[name=Beta,nbt={Health:20.0f}]
+expect conditional.pass
+cmd tellraw Beta "FF-DONE"
+wait 1

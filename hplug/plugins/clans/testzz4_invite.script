@@ -1,0 +1,9 @@
+# /clan invite looks the other player up inside the inviter's command.
+# client: Alpha
+# partner: Delta testzz4_invite.partner
+wait 6
+cmd clan invite Delta
+expect Invite send Successfully!
+await Delta has Joined the clan!
+cmd tellraw Delta "INVITE-DONE"
+wait 1

@@ -1,0 +1,12 @@
+# A kill within 10 s of a hit counts for the killer's clan.
+# client: Alpha
+# partner: Gamma testzz3_killcredit.partner
+wait 8
+cmd damage Gamma 19.5
+wait 2
+attack-player
+wait 3
+cmd clan info
+expect (1/0)
+cmd tellraw Gamma "KILL-DONE"
+wait 1

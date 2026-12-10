@@ -1,0 +1,26 @@
+# Setup for testzz_pvp2: a region that protects animals but allows PvP, with new players joining inside it.
+# client: Tester
+wait 1
+cmd defaultgamemode survival
+cmd gamemode creative Tester
+cmd tp Tester 600.5 221 600.5
+wait 3
+cmd fill 594 220 594 606 220 606 minecraft:stone
+cmd setworldspawn 600 221 600
+cmd gamerule respawn_radius 0
+cmd difficulty peaceful
+clear-chat
+cmd /sel cuboid
+clear-chat
+cmd /pos1 594,215,594
+clear-chat
+cmd /pos2 606,230,606
+clear-chat
+cmd rg define pvpyard
+expect Region 'pvpyard' defined
+clear-chat
+cmd rg flag pvpyard damage-animals deny
+expect Flag damage-animals updated
+clear-chat
+cmd rg flag pvpyard pvp allow
+expect Flag pvp updated

@@ -1,0 +1,13 @@
+# Setup for the two-player clan tests: new players join in survival on one platform. The fixture holds clan
+# Blades (leader Alpha, member Beta, clan PvP off).
+# client: Tester
+wait 1
+cmd tp Tester 400.5 221 400.5
+wait 3
+cmd fill 396 220 396 404 220 404 minecraft:stone
+cmd setworldspawn 400 221 400
+cmd gamerule respawn_radius 0
+cmd difficulty peaceful
+cmd defaultgamemode survival
+cmd op Alpha
+wait 1

@@ -171,6 +171,8 @@ struct State {
     last_move: Instant,
     /// id of the most recently added entity (for `interact-last`)
     entities: Vec<(i32, i32, [f64; 3])>,
+    /// entity id of the most recently added other player (for `attack-player`)
+    last_player: Option<i32>,
     /// open container window id (0 = none) and its last state id (for `trade`)
     container: i32,
     state_id: i32,
@@ -321,6 +323,10 @@ fn pump(
                         );
                     }
                     st.entities.push((p.id, p.kind, p.position));
+                    // offline-mode player UUIDs are name-based (version 3); other entities get random ones
+                    if (p.uuid >> 76) & 0xf == 3 {
+                        st.last_player = Some(p.id);
+                    }
                 }
             }
             cb::MAP_ITEM_DATA => {
@@ -469,6 +475,7 @@ fn main() {
                 seen_tp: 0,
                 last_move: Instant::now(),
                 entities: vec![],
+                last_player: None,
                 container: 0,
                 state_id: 0,
                 block_updates: Default::default(),
@@ -510,6 +517,7 @@ fn main() {
         seen_tp: 0,
         last_move: Instant::now(),
         entities: vec![],
+        last_player: None,
         container: 0,
         state_id: 0,
                 block_updates: Default::default(),
@@ -949,6 +957,29 @@ fn main() {
                     println!("PAYLOAD {c} {h}");
                 }
                 Ok(())
+            }
+            "attack-player" => match st.last_player {
+                None => Err("attack-player: no other player has come into view".into()),
+                Some(id) => {
+                    println!("> attack player entity {id}");
+                    c.send(&play::Serverbound::Attack(play::Attack { id }).encode())
+                        .map_err(e)
+                        .and_then(|_| c.send(&play::Serverbound::Punch(Empty).encode()).map_err(e))
+                        .and_then(|_| pump(&mut c, &mut st, Duration::from_millis(800), &|_| false))
+                }
+            },
+            "await" => {
+                // wait up to 90 s for a chat line containing TEXT, however long ago it came: two scripts keep in step
+                let found = |s: &State| s.chat.iter().any(|l| l.contains(rest));
+                let r = if found(&st) { Ok(()) } else { pump(&mut c, &mut st, Duration::from_secs(90), &found) };
+                if found(&st) {
+                    println!("PASS await {rest:?}");
+                    Ok(())
+                } else {
+                    println!("FAIL await {rest:?}");
+                    failed += 1;
+                    r
+                }
             }
             "expect-none" => {
                 // nothing containing TEXT may arrive in the next 3 seconds

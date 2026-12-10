@@ -158,6 +158,10 @@ def read_script(path):
         elif l and not l.startswith("#"): ops.append(l)
     return name, refused, " ; ".join(ops)
 
+def partners_of(path):
+    """'# partner: NAME FILE': another player who runs FILE (beside the script) at the same time."""
+    return [m.groups() for l in path.read_text().splitlines() if (m := re.match(r"#\s*partner:\s*(\S+)\s+(\S+)", l.strip()))]
+
 def cmd_test(names):
     # Ensure a bounded foreground driver stopping hp still reaps this test server.
     signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
@@ -199,7 +203,24 @@ def cmd_test(names):
                 cname, refused, script = read_script(sp)
                 cmd = [str(TARGET / "hp-client"), "--server", f"127.0.0.1:{port}", "--name", cname, "--script", script]
                 if refused: cmd += ["--expect-refused", refused]
-                r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                partners = []
+                for pname, pfile in partners_of(sp):
+                    out = open(tmp / f"{pfile}.out", "w+")
+                    pcmd = [str(TARGET / "hp-client"), "--server", f"127.0.0.1:{port}", "--name", pname, "--script", read_script(sp.parent / pfile)[2]]
+                    partners.append((pfile, subprocess.Popen(pcmd, stdout=out, stderr=subprocess.STDOUT, text=True), out))
+                try:
+                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+                    for pfile, pp, out in partners:
+                        try: pp.wait(120)
+                        except subprocess.TimeoutExpired: pp.kill(); pp.wait()
+                        out.seek(0); text = out.read()
+                        if pp.returncode:
+                            ok = False
+                            print(f"--- {pfile} (partner) FAILED ---\n" + text[-int(os.environ.get("HP_OUT_CHARS", "2000")):])
+                finally:
+                    for _, pp, out in partners:
+                        if pp.poll() is None: pp.kill(); pp.wait()
+                        out.close()
                 if r.returncode:
                     ok = False
                     # the failing lines first (the tail below can scroll them out), then the tail
