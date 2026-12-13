@@ -339,6 +339,13 @@ thread_local! {
     static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Runs `f` with what it logs kept out of the command's reply.
+pub(super) fn uncaptured(f: impl FnOnce()) {
+    let held = CAPTURE.take();
+    f();
+    CAPTURE.set(held);
+}
+
 /// Runs `f` and returns the lines it logged.
 fn capture_log(f: impl FnOnce()) -> Vec<String> {
     CAPTURE.set(Some(Vec::new()));
@@ -2041,22 +2048,6 @@ impl Game<'_> {
                         },
                     ],
                 ));
-            }
-            "say" if !rest.is_empty() => {
-                // SayCommand from the console: an unsigned system chat
-                // message of type say_command, logged as not secure.
-                let message = rest.join(" ");
-                // An RCON client's `say` is `[Rcon] message`, and its reply stays empty: the line is
-                // the console's own log, not a message to the source.
-                let name = if self.rcon_source { "Rcon" } else { "Server" };
-                let held = self.rcon_source.then(|| CAPTURE.take());
-                log("INFO", &format!("[Not Secure] [{name}] {message}"));
-                if let Some(held) = held {
-                    CAPTURE.set(held);
-                }
-                if let Some(h) = &self.lan {
-                    h.hub.say(name, &message);
-                }
             }
             _ => {
                 // The game's dispatcher, captured for the console.

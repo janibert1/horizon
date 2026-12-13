@@ -4,6 +4,7 @@ use crate::game::chat::PLAYER_NAME;
 use horizon_client::{
     clock::SprintReport,
     java_text::format_fixed,
+    scoreboard::PlayerTeam,
     text::{self, Text},
 };
 use horizon_core::random::RandomSource;
@@ -303,7 +304,9 @@ impl Game<'_> {
     pub(super) fn cmd_teammsg(&mut self, ctx: &Context) -> R<i32> {
         let entity = match self.command_source {
             Some(s) => s.entity,
-            None => Some(Target::Player),
+            // The console is no entity; a player's own command is theirs.
+            None => (self.lan_acting.is_some() || self.console_broadcast.is_none())
+                .then_some(Target::Player),
         };
         let Some(entity) = entity else {
             return Err(err("permissions.requires.entity", &[]));
@@ -314,7 +317,11 @@ impl Game<'_> {
         let Some(team) = self.score.board.players_team(&holder).cloned() else {
             return Err(err("commands.teammsg.failed.noteam", &[]));
         };
-        // Only the local player can be on the receiving end.
+        // On a server: the team's players, the sender's own line as sent.
+        if self.lan.is_some() {
+            return Ok(self.send_team_message(ctx, entity, &team));
+        }
+        // Without one, only the local player can be on the receiving end.
         let player_name = PLAYER_NAME.to_owned();
         let player_in_team = self
             .score
@@ -329,12 +336,7 @@ impl Game<'_> {
             _ => String::new(),
         };
         let message = self.expand_selectors(&raw);
-        let hover = text::Style {
-            hover: Some(Box::new(Text::translate("chat.type.team.hover", &[]))),
-            click: Some(text::ClickEvent::SuggestCommand("/teammsg ".into())),
-            ..text::Style::default()
-        };
-        let team_name = team.formatted_display_name().with_style(&hover);
+        let team_name = team_name_text(&team);
         let sender = self.target_name(entity);
         let key = if entity == Target::Player {
             "chat.type.team.sent"
@@ -344,4 +346,59 @@ impl Game<'_> {
         self.system_message(Text::translate(key, &[team_name, sender, message]));
         Ok(1)
     }
+
+    /// `TeamMsgCommand.sendMessage`: every player on the team, how many there were.
+    fn send_team_message(&mut self, ctx: &Context, entity: Target, team: &PlayerTeam) -> i32 {
+        use horizon_client::lan::data::component_nbt;
+        let raw = match ctx.get("message") {
+            Some(Arg::Str(m)) => m.clone(),
+            _ => String::new(),
+        };
+        let message = component_nbt(&self.expand_selectors(&raw).component());
+        let shown = component_nbt(&team_name_text(team).component());
+        let name = component_nbt(&self.target_name(entity).component());
+        let sender = self.message_sender();
+        let Some(host) = &self.lan else {
+            return 0;
+        };
+        let members: Vec<u32> = host
+            .hub
+            .guests
+            .iter()
+            .filter(|g| {
+                g.placed
+                    && self
+                        .score
+                        .board
+                        .players_team(&g.name)
+                        .is_some_and(|t| t.name == team.name)
+            })
+            .map(|g| g.conn)
+            .collect();
+        for &conn in &members {
+            let chat_type = if Some(conn) == sender {
+                "team_msg_command_outgoing"
+            } else {
+                "team_msg_command_incoming"
+            };
+            host.hub.command_chat_to(
+                conn,
+                chat_type,
+                name.clone(),
+                Some(shown.clone()),
+                message.clone(),
+            );
+        }
+        members.len() as i32
+    }
+}
+
+/// The team's name as a team message shows it (`TeamMsgCommand.SUGGEST_STYLE`).
+fn team_name_text(team: &PlayerTeam) -> Text {
+    let hover = text::Style {
+        hover: Some(Box::new(Text::translate("chat.type.team.hover", &[]))),
+        click: Some(text::ClickEvent::SuggestCommand("/teammsg ".into())),
+        ..text::Style::default()
+    };
+    team.formatted_display_name().with_style(&hover)
 }
