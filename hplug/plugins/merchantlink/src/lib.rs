@@ -624,6 +624,7 @@ fn handle_menu_click_event(
                 with_state(ctx, |s| {
                     if let Some(p) = s.profiles.get_mut(&owner_uuid) {
                         p.merchant_pos = None;
+                        p.merchant_uuid = None;
                     }
                 });
                 save_state(ctx);
@@ -667,6 +668,61 @@ fn is_merchant(ctx: &mut Ctx, dim: &str, id: u32) -> bool {
     hplug::entity_info(ctx, dim, id).is_some_and(|i| i.tags.iter().any(|t| t.starts_with("ml_")))
 }
 
+fn owner_tag(owner_uuid: &str) -> String {
+    format!("ml_{owner_uuid}")
+}
+
+fn parse_uuid(text: &str) -> Option<u128> {
+    u128::from_str_radix(&text.replace('-', ""), 16).ok()
+}
+
+fn post_loaded(ctx: &mut Ctx, pos: &StoredPos) -> bool {
+    ctx.host.chunk_is_loaded(&pos.dim, [(pos.x.floor() as i32) >> 4, (pos.z.floor() as i32) >> 4])
+}
+
+/// A merchant summoned by Paper carries no `ml_` tag; the imported store names it by entity UUID. Tag exactly that
+/// villager (never one that only stands near the post) and give it the merchant flags again.
+fn adopt_imported(ctx: &mut Ctx) {
+    let imported: Vec<(String, u128, StoredPos)> = with_state(ctx, |s| {
+        s.profiles
+            .values()
+            .filter_map(|p| Some((p.owner_uuid.clone(), parse_uuid(p.merchant_uuid.as_deref()?)?, p.merchant_pos.clone()?)))
+            .collect()
+    });
+    for (owner, uuid, pos) in imported {
+        if !post_loaded(ctx, &pos) {
+            continue;
+        }
+        let Some((dim, id, kind)) = ctx.host.entity_by_uuid(uuid) else { continue };
+        if kind != "minecraft:villager" || dim != pos.dim {
+            continue;
+        }
+        let tag = owner_tag(&owner);
+        if hplug::entity_info(ctx, &dim, id).is_none_or(|i| i.tags.contains(&tag)) {
+            continue;
+        }
+        let target = hplug::uuid_dashed(uuid);
+        ctx.console(format!("tag {target} add {tag}"));
+        ctx.console(format!("data merge entity {target} {{Invulnerable:1b,NoAI:1b,NoGravity:1b,Silent:1b}}"));
+    }
+}
+
+/// Whether `owner`'s merchant exists in a loaded level: tagged, or the imported villager by UUID.
+fn merchant_stands(ctx: &mut Ctx, owner_uuid: &str, dim: &str, imported: Option<u128>) -> bool {
+    if imported.is_some_and(|u| ctx.host.entity_by_uuid(u).is_some()) {
+        return true;
+    }
+    let tag = owner_tag(owner_uuid);
+    let villagers: Vec<u32> = ctx
+        .host
+        .level_entities(dim)
+        .into_iter()
+        .filter(|(_, kind, _)| kind == "minecraft:villager")
+        .map(|(id, _, _)| id)
+        .collect();
+    villagers.into_iter().any(|id| hplug::entity_info(ctx, dim, id).is_some_and(|i| i.tags.contains(&tag)))
+}
+
 fn refresh_merchants(ctx: &mut Ctx) {
     let posts: Vec<StoredPos> = with_state(ctx, |s| s.profiles.values().filter_map(|p| p.merchant_pos.clone()).collect());
     let mut dims: Vec<&str> = posts.iter().map(|p| p.dim.as_str()).collect();
@@ -703,26 +759,36 @@ pub fn plugin() -> Plugin {
             let sub = args.get(0).map(|s| s.to_lowercase()).unwrap_or_default();
             match sub.as_str() {
                 "spawn" => {
-                    let (already_spawned, pos_desc) = with_state(ctx, |s| {
+                    let (owner, post, imported) = with_state(ctx, |s| {
                         let prof = get_profile(s, player.uuid, &player.name);
-                        if let Some(pos) = &prof.merchant_pos {
-                            (true, format!("{:.1}, {:.1}, {:.1}", pos.x, pos.y, pos.z))
-                        } else {
-                            let pos = StoredPos {
-                                dim: player.dimension.clone(),
-                                x: player.position[0],
-                                y: player.position[1],
-                                z: player.position[2],
-                            };
-                            prof.merchant_pos = Some(pos);
-                            (false, String::new())
-                        }
+                        let imported = prof.merchant_uuid.as_deref().and_then(parse_uuid);
+                        (prof.owner_uuid.clone(), prof.merchant_pos.clone(), imported)
                     });
 
-                    if already_spawned {
-                        ctx.reply(format!("{PREFIX}You already have a merchant active at {pos_desc}."));
-                        return Ok(());
+                    // A post whose villager is gone (killed, or never carried over from Paper) takes a new one.
+                    // Only a loaded post can be judged: elsewhere the merchant may simply be unloaded.
+                    if let Some(pos) = post {
+                        let at = format!("{:.1}, {:.1}, {:.1}", pos.x, pos.y, pos.z);
+                        if merchant_stands(ctx, &owner, &pos.dim, imported) {
+                            ctx.reply(format!("{PREFIX}You already have a merchant active at {at}."));
+                            return Ok(());
+                        }
+                        if !post_loaded(ctx, &pos) {
+                            ctx.reply(format!("{PREFIX}You already have a merchant active at {at}. If it is gone, stand there and use /ml spawn again, or /ml remove."));
+                            return Ok(());
+                        }
                     }
+
+                    with_state(ctx, |s| {
+                        let prof = get_profile(s, player.uuid, &player.name);
+                        prof.merchant_uuid = None;
+                        prof.merchant_pos = Some(StoredPos {
+                            dim: player.dimension.clone(),
+                            x: player.position[0],
+                            y: player.position[1],
+                            z: player.position[2],
+                        });
+                    });
 
                     save_state(ctx);
                     let tag = format!("ml_{:032x}", player.uuid);
@@ -739,6 +805,7 @@ pub fn plugin() -> Plugin {
                         let prof = get_profile(s, player.uuid, &player.name);
                         if prof.merchant_pos.is_some() {
                             prof.merchant_pos = None;
+                            prof.merchant_uuid = None;
                             true
                         } else {
                             false
@@ -1033,34 +1100,21 @@ pub fn plugin() -> Plugin {
                     true
                 }
                 Action::InteractEntity { entity, kind } => {
-                    if kind == "minecraft:villager" {
-                        // Check if player clicked a merchant
-                        let matched_merchant = with_state(ctx, |s| {
-                            // Find merchant near player
-                            s.profiles.values().find_map(|p| {
-                                if let Some(pos) = &p.merchant_pos
-                                    && pos.dim == player.dimension {
-                                        let dx = pos.x - player.position[0];
-                                        let dy = pos.y - player.position[1];
-                                        let dz = pos.z - player.position[2];
-                                        if (dx*dx + dy*dy + dz*dz) < 36.0 {
-                                            return Some(p.owner_uuid.clone());
-                                        }
-                                    }
-                                None
-                            })
-                        });
-
-                        if let Some(owner_uuid) = matched_merchant {
-                            if owner_uuid == uuid_key(player.uuid) {
-                                open_manage_gui(ctx, player.uuid);
-                            } else {
-                                open_shop_gui(ctx, player.uuid, &owner_uuid);
-                            }
-                            return true;
-                        }
+                    if kind != "minecraft:villager" {
+                        return false;
                     }
-                    false
+                    // the clicked villager's own tag says whose shop it is; one that merely stands near a post is nobody's
+                    let tags = hplug::entity_info(ctx, &player.dimension, *entity as u32).map(|i| i.tags).unwrap_or_default();
+                    let owner = with_state(ctx, |s| {
+                        tags.iter().filter_map(|t| t.strip_prefix("ml_")).find(|o| s.profiles.contains_key(*o)).map(str::to_string)
+                    });
+                    let Some(owner_uuid) = owner else { return false };
+                    if owner_uuid == uuid_key(player.uuid) {
+                        open_manage_gui(ctx, player.uuid);
+                    } else {
+                        open_shop_gui(ctx, player.uuid, &owner_uuid);
+                    }
+                    true
                 }
                 _ => false,
             }
@@ -1152,6 +1206,7 @@ pub fn plugin() -> Plugin {
                 }).collect()
             });
             *FIRE_GUARD.lock().unwrap_or_else(|e| e.into_inner()) = chests;
+            adopt_imported(ctx);
             refresh_merchants(ctx);
             let snaps: Vec<(String, String, StoredPos)> = with_state(ctx, |s| {
                 s.profiles.values()

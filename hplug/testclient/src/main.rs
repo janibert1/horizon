@@ -7,7 +7,7 @@
 //!   | chat TEXT (unsigned chat message) | expect-none TEXT (no chat line with TEXT within 3 s)
 //!   | clear-chat (discard received chat before a repeated-response assertion)
 //!   | click SLOT [BUTTON [MODE]] | close (operate a real open container)
-//!   | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
+//!   | expect-no-window | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
 //!   | expect-sign-editor (the server opened a sign editor within 10 s) | sign X Y Z l1|l2|l3|l4 (write the front of the sign being edited)
 //!   | pos (print position) | expect-pos X Y Z TOL (position within TOL blocks of target within 10 s)
 //! `--protocol 26.2`: join as a client of that older release (see `join`).
@@ -726,6 +726,15 @@ fn main() {
                     .map_err(e);
                 st.container = 0;
                 result.and_then(|_| pump(&mut c, &mut st, Duration::from_millis(200), &|_| false))
+            }
+            "expect-no-window" => {
+                if st.container == 0 {
+                    println!("PASS expect-no-window");
+                } else {
+                    println!("FAIL expect-no-window");
+                    failed += 1;
+                }
+                Ok(())
             }
             "pos" => {
                 println!(
