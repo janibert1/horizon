@@ -1018,24 +1018,57 @@ pub fn upgrade_world_data_with(
     upgrade_saved_data(&base.join("data"), &run)?;
     for file in players {
         run.check()?;
-        if let Some(mut tag) = read_dat(&file)? {
-            super::update_player(&mut tag);
-            set(&mut tag, "DataVersion", Tag::Int(CURRENT));
-            write_dat(&file, &tag)?;
+        upgrade_player(&file)?;
+        progress.increment_finished_operations();
+    }
+    for (files, ty) in [(advancements, Ty::Advancements), (stats, Ty::Stats)] {
+        for file in files {
+            run.check()?;
+            match upgrade_json(&file, ty) {
+                // Vanilla reads these as each player joins and carries on past a bad one.
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => left_as_it_is(&file, &e),
+                result => result?,
+            }
+            progress.increment_finished_operations();
         }
-        progress.increment_finished_operations();
-    }
-    for file in advancements {
-        run.check()?;
-        upgrade_json(&file, Ty::Advancements)?;
-        progress.increment_finished_operations();
-    }
-    for file in stats {
-        run.check()?;
-        upgrade_json(&file, Ty::Stats)?;
-        progress.increment_finished_operations();
     }
     Ok(())
+}
+
+fn left_as_it_is(file: &Path, why: &io::Error) {
+    log::warn!(
+        "Horizon: {} does not read ({why}): left as it is, not upgraded",
+        file.display()
+    );
+}
+
+/// One player file. One that does not read never stops the world from opening (vanilla only
+/// reads it when its player joins) and is not touched; its `.dat_old`, which the join then
+/// loads (`PlayerDataStorage.load`), is upgraded in its place.
+fn upgrade_player(file: &Path) -> io::Result<()> {
+    let (file, mut tag) = match read_dat(file) {
+        Ok(Some(tag)) => (file.to_path_buf(), tag),
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            left_as_it_is(file, &e);
+            let old = file.with_extension("dat_old");
+            match read_dat(&old) {
+                Ok(Some(tag)) => (old, tag),
+                Ok(None) => return Ok(()),
+                Err(e) => {
+                    left_as_it_is(&old, &e);
+                    return Ok(());
+                }
+            }
+        }
+    };
+    super::update_player(&mut tag);
+    set(&mut tag, "DataVersion", Tag::Int(CURRENT));
+    // Whole or not at all: a torn file would now be passed over instead of reported.
+    let mut partial = file.clone().into_os_string();
+    partial.push(".upgrading");
+    write_dat(Path::new(&partial), &tag)?;
+    fs::rename(&partial, &file)
 }
 
 /// A world in the layout of before 1.16 (dimension folders in the world folder,
@@ -1159,6 +1192,45 @@ mod upgrade_tests {
         assert_eq!(progress.total_file_fix_stats().total_operations(), 2);
         assert_eq!(progress.total_file_fix_stats().finished_operations(), 2);
         assert_eq!(progress.total_file_fix_stats().progress(), 1.0);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Empty and cut-short files in `players` (a copied Paper world has them) are left byte for
+    /// byte, the world still upgrades, and a player whose file is one of them has their
+    /// `.dat_old` upgraded instead.
+    #[test]
+    fn unreadable_player_files_do_not_stop_the_upgrade() {
+        let base = std::env::temp_dir().join(format!("horizon-badplayer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let level = Tag::compound([("Data", Tag::compound([("DataVersion", Tag::Int(4899))]))]);
+        write_dat(&base.join("level.dat"), &level).unwrap();
+        let player = Tag::compound([("DataVersion", Tag::Int(4899))]);
+        let data = base.join("players/data");
+        write_dat(&data.join("good.dat"), &player).unwrap();
+        write_dat(&data.join("broken.dat_old"), &player).unwrap();
+        let whole = fs::read(data.join("good.dat")).unwrap();
+        let bad: [(PathBuf, &[u8]); 5] = [
+            (data.join("empty-123.dat"), b""),
+            (data.join("short-456.dat"), &whole[..10]),
+            (data.join("broken.dat"), b"not gzip at all"),
+            (base.join("players/stats/a.json"), b""),
+            (base.join("players/advancements/a.json"), b"{\"cut"),
+        ];
+        for (file, bytes) in &bad {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, bytes).unwrap();
+        }
+
+        upgrade_world(&base).unwrap();
+
+        assert_eq!(level_version(&base), CURRENT);
+        for (file, bytes) in &bad {
+            assert_eq!(&fs::read(file).unwrap(), bytes, "{}", file.display());
+        }
+        for file in ["good.dat", "broken.dat_old"] {
+            let tag = read_dat(&data.join(file)).unwrap().unwrap();
+            assert_eq!(data_version(&tag, -1), CURRENT, "{file}");
+        }
         let _ = fs::remove_dir_all(&base);
     }
 

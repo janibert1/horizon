@@ -79,7 +79,10 @@ pub fn with_warden(guest: &mut Guest, tracker: Option<Tag>) -> &mut Guest {
 /// between its two renames leaves, `write_dat`).
 pub fn load(guest: &mut Guest, world: &Path) -> bool {
     let file = path(world, guest.uuid);
-    let Some(tag) = read_dat(&file).or_else(|| read_dat(&file.with_extension("dat_old"))) else {
+    let Some(tag) = read_dat(&file).or_else(|| {
+        keep_unreadable(&file, &guest.name);
+        read_dat(&file.with_extension("dat_old"))
+    }) else {
         return false;
     };
     let mut level = Level {
@@ -92,6 +95,25 @@ pub fn load(guest: &mut Guest, world: &Path) -> bool {
     level.player_extra = Some(tag);
     apply(guest, &level);
     true
+}
+
+/// `PlayerDataStorage.backup`: a player file that is there but does not read is copied to
+/// `<uuid>_corrupted_<time>.dat`, since the player's next save replaces it.
+fn keep_unreadable(file: &Path, name: &str) {
+    if !file.is_file() {
+        return;
+    }
+    let mut copy = file.with_extension("").into_os_string();
+    copy.push(format!("_corrupted_{}.dat", crate::save::backup_stamp()));
+    let copy = PathBuf::from(copy);
+    match std::fs::copy(file, &copy) {
+        Ok(_) => log::warn!(
+            "Failed to load player data for {name}: {} is kept as {}",
+            file.display(),
+            copy.display()
+        ),
+        Err(e) => log::warn!("Failed to copy the player.dat file for {name}: {e}"),
+    }
 }
 
 /// `PlayerList.loadPlayerData` for the world's single-player owner: the file
@@ -941,6 +963,25 @@ mod tests {
         loaded.attachments = loaded.attachments.copy_on_death().unwrap();
         assert_eq!(loaded.attachments.get(&keep), Ok(31));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_player_file_that_does_not_read_is_kept_before_anything_replaces_it() {
+        let dir = world("corrupted");
+        let mut g = guest();
+        let file = path(&dir, g.uuid);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"cut short").unwrap();
+        // With no `.dat_old` the player starts fresh, and the bytes are still there.
+        assert!(!load(&mut g, &dir));
+        let kept: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains("_corrupted_"))
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"cut short");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

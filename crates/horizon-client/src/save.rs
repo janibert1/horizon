@@ -3304,7 +3304,7 @@ pub fn restore_level_data_from_old(dir: &Path) -> bool {
     true
 }
 /// `FileNameDateFormatter`: the time in the names of backed-up unreadable files.
-fn backup_stamp() -> String {
+pub(crate) fn backup_stamp() -> String {
     chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 /// `LevelStorageAccess.getUnfixedDataTagWithFallback`, which the dedicated server's `Main` calls:
