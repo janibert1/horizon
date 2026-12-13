@@ -1,0 +1,9 @@
+await MOUNT
+clear-chat
+interact-last
+wait 2
+await OPEN
+clear-chat
+interact-last
+expect permission for this area
+await HOOKS-DONE

@@ -1,0 +1,5 @@
+await PLACE-SIGN
+use 42 200 40
+expect-sign-editor
+sign 42 201 40 [Warp]|signperm||
+wait 3

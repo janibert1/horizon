@@ -1,0 +1,55 @@
+# Deny flags judged from hooks that run inside the player's own turn (pickup, mounting, opening a container
+# entity, hunger): the engine hides its player list there. Fletcher is no op, so no region bypass.
+# client: Tester
+# partner: Fletcher testzzz_hooks.partner
+wait 2
+cmd tp Tester 700.5 201 700.5
+wait 8
+cmd fill 694 200 694 706 200 706 minecraft:stone
+cmd /pos1 694,190,694
+cmd /pos2 706,215,706
+wait 1
+cmd rg define hooks
+expect Region 'hooks' defined
+cmd rg flag hooks item-pickup deny
+cmd rg flag hooks ride deny
+cmd rg flag hooks chest-access deny
+cmd rg flag hooks natural-hunger-drain deny
+cmd rg flag hooks passthrough allow
+wait 1
+cmd gamemode survival Fletcher
+cmd tp Fletcher 697.5 201 697.5
+wait 4
+cmd clear Fletcher
+# pickup
+cmd summon minecraft:item 697.5 201 697.5 {Item:{id:"minecraft:dirt",count:1},PickupDelay:0}
+wait 3
+clear-chat
+cmd execute if items entity Fletcher container.* minecraft:dirt
+expect commands.execute.conditional.fail
+cmd kill @e[type=item]
+# hunger
+cmd effect give Fletcher minecraft:hunger 20 255
+wait 8
+clear-chat
+cmd execute if entity @a[name=Fletcher,nbt={foodLevel:20}]
+expect conditional.pass
+cmd effect clear Fletcher
+# riding
+cmd summon minecraft:oak_boat 699.5 201 697.5
+wait 2
+cmd tellraw Fletcher "MOUNT"
+wait 5
+clear-chat
+cmd execute if entity @a[name=Fletcher,nbt={RootVehicle:{}}]
+expect commands.execute.conditional.fail
+# opening a container entity
+cmd ride Fletcher dismount
+cmd kill @e[type=oak_boat]
+cmd tp Fletcher 697.5 201 697.5
+cmd summon minecraft:chest_minecart 699.5 201 697.5
+wait 2
+cmd tellraw Fletcher "OPEN"
+wait 5
+cmd tellraw Fletcher "HOOKS-DONE"
+wait 1

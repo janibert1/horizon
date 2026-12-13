@@ -1,0 +1,18 @@
+# A sign is written inside the writer's own turn: a player without essentials.signs.create.warp must not get a
+# working [Warp] sign (the plugin allows everything when it cannot tell who is writing).
+# client: Tester
+# partner: Signer test5_signperm.partner
+wait 2
+cmd tp Tester 40.5 201 40.5
+cmd tp Signer 42.5 201 42.5
+wait 6
+cmd setwarp signperm
+expect Warp signperm set.
+cmd setblock 42 200 40 minecraft:stone
+cmd item replace entity Signer weapon.mainhand with minecraft:oak_sign
+wait 1
+cmd tellraw Signer "PLACE-SIGN"
+wait 6
+clear-chat
+cmd data get block 42 201 40 front_text.messages
+expect §4[Warp]
