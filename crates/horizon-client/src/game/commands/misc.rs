@@ -4,7 +4,7 @@ use crate::game::chat::PLAYER_NAME;
 use horizon_client::{
     clock::SprintReport,
     java_text::format_fixed,
-    scoreboard::PlayerTeam,
+    scoreboard::Team,
     text::{self, Text},
 };
 use horizon_core::random::RandomSource;
@@ -348,7 +348,7 @@ impl Game<'_> {
     }
 
     /// `TeamMsgCommand.sendMessage`: every player on the team, how many there were.
-    fn send_team_message(&mut self, ctx: &Context, entity: Target, team: &PlayerTeam) -> i32 {
+    fn send_team_message(&mut self, ctx: &Context, entity: Target, team: &Team) -> i32 {
         use horizon_client::lan::data::component_nbt;
         let raw = match ctx.get("message") {
             Some(Arg::Str(m)) => m.clone(),
@@ -394,7 +394,7 @@ impl Game<'_> {
 }
 
 /// The team's name as a team message shows it (`TeamMsgCommand.SUGGEST_STYLE`).
-fn team_name_text(team: &PlayerTeam) -> Text {
+fn team_name_text(team: &Team) -> Text {
     let hover = text::Style {
         hover: Some(Box::new(Text::translate("chat.type.team.hover", &[]))),
         click: Some(text::ClickEvent::SuggestCommand("/teammsg ".into())),
