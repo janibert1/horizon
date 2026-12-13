@@ -286,6 +286,16 @@ fn pump(
                     st.chat.push(t);
                 }
             }
+            cb::SET_TITLE_TEXT | cb::SET_SUBTITLE_TEXT => {
+                let text = match play::Clientbound::decode(id, &body) {
+                    Ok(play::Clientbound::SetTitleText(t)) => Some(("TITLE", t)),
+                    Ok(play::Clientbound::SetSubtitleText(t)) => Some(("SUBTITLE", t)),
+                    _ => None,
+                };
+                if let Some((kind, t)) = text {
+                    println!("{kind}: {}", horizon_protocol::text::plain(&t.text, chat_language()));
+                }
+            }
             cb::BLOCK_UPDATE => {
                 if let Ok(play::Clientbound::BlockUpdate(p))=play::Clientbound::decode(id,&body) { st.block_updates.insert(p.pos,p.state); }
             }
