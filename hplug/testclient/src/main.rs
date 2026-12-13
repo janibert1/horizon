@@ -537,7 +537,10 @@ fn main() {
     let mut failed = 0;
     // let the join settle: first teleport + chat lines
     let _ = pump(&mut c, &mut st, Duration::from_secs(3), &|_| false);
-    for op in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+    // `\;` is a literal semicolon (SNBT int arrays such as a UUID)
+    let script = script.replace("\\;", "\u{1}");
+    for op in script.split(';').map(|s| s.trim().replace('\u{1}', ";")).filter(|s| !s.is_empty()) {
+        let op = op.as_str();
         let (verb, rest) = op.split_once(' ').unwrap_or((op, ""));
         let res: Result<(), String> = match verb {
             "clear-chat" => {

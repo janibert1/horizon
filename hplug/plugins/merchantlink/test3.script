@@ -4,7 +4,7 @@ cmd tp @s 96.5 146 -24.5
 wait 2
 
 # The imported merchant: the UUID the store names, none of our tags
-cmd summon minecraft:villager 96.5 146 -26.5 {UUID:[I;1,2,3,4],NoAI:1b,NoGravity:1b,Tags:["paper"]}
+cmd summon minecraft:villager 96.5 146 -26.5 {UUID:[I\;1,2,3,4],NoAI:1b,NoGravity:1b,Tags:["paper"]}
 wait 3
 clear-chat
 cmd execute if entity @e[type=minecraft:villager,tag=paper,tag=ml_000000000000000000000000000000aa]
