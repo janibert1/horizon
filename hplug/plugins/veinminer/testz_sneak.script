@@ -1,0 +1,27 @@
+# mustSneak: whether the player is sneaking is asked inside their own turn (block break).
+wait 3
+cmd tp @s 40.5 100 0.5
+wait 4
+cmd fill 34 99 0 48 99 8 minecraft:stone
+cmd fill 39 100 2 42 100 2 minecraft:iron_ore
+cmd tp @s 40.5 100 0.5
+cmd gamemode survival @s
+cmd effect give @s minecraft:haste 1000 100 true
+cmd attribute @s minecraft:block_break_speed base set 100000
+cmd item replace entity @s weapon.mainhand with minecraft:iron_pickaxe
+cmd veinminer settings mustSneak true
+wait 1
+# standing: no vein
+break 39 100 2
+wait 3
+cmd execute if block 40 100 2 minecraft:iron_ore
+expect commands.execute.conditional.pass
+# sneaking: the rest of the vein goes too
+sneak on
+break 40 100 2
+wait 3
+sneak off
+clear-chat
+cmd execute if block 42 100 2 minecraft:air
+expect commands.execute.conditional.pass
+cmd veinminer settings mustSneak false

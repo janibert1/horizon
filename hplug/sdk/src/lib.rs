@@ -2527,16 +2527,17 @@ impl Hooks for Plugin {
     fn player_logged_out(&self, host: &mut dyn Host, event: &mut PlayerLoggedOutEvent<'_>) {
         guard(&self.id, "player_logged_out", (), || {
             let _mutated = Mutated;
+            // taken before the refresh below, which drops the player who left
+            let player = player_record(host, &self.shared, event.player).or_else(|| {
+                let kept = self.shared.lock().unwrap_or_else(|e| e.into_inner()).cache.clone();
+                kept.iter().find(|p| p.uuid == event.player).cloned()
+            });
             self.refresh_players(host);
             self.shared
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .players
                 .retain(|(_, u)| *u != event.player);
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == event.player);
             for f in &self.quit {
                 f(&mut Ctx {
                     host,

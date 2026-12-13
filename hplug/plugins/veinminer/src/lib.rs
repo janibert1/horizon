@@ -96,9 +96,6 @@ struct Plan {
     settings: Settings,
     targets: BTreeSet<String>,
 }
-fn sneaking(ctx: &Ctx, entity_id: i32) -> bool {
-    ctx.host.entity(entity_id as u32).and_then(|e| ctx.host.entity_is_shift_key_down(e)).unwrap_or(false)
-}
 fn held(ctx: &Ctx, uuid: u128) -> (String, u32) {
     ctx.main_hand_item(uuid).map(|s| (s.item.to_string(), s.damage)).unwrap_or_else(|| ("minecraft:air".to_owned(), 0))
 }
@@ -106,7 +103,7 @@ fn age_of(ctx: &Ctx, pos: [i32; 3]) -> Option<i32> {
     ctx.host.block_property(pos, "age").and_then(|a| a.parse().ok())
 }
 /// `allowedToVeinmine`: the plan for breaking `block` at `pos`, or None.
-fn allowed(ctx: &Ctx, uuid: u128, name: &str, entity_id: i32, game_mode: i32, pos: [i32; 3], block: &str) -> Option<Plan> {
+fn allowed(ctx: &Ctx, uuid: u128, name: &str, sneaking: bool, game_mode: i32, pos: [i32; 3], block: &str) -> Option<Plan> {
     if game_mode == 1 {
         return None;
     }
@@ -139,7 +136,7 @@ fn allowed(ctx: &Ctx, uuid: u128, name: &str, entity_id: i32, game_mode: i32, po
     if !is_group && !listed {
         return None;
     }
-    if settings.must_sneak && !sneaking(ctx, entity_id) {
+    if settings.must_sneak && !sneaking {
         return None;
     }
     let now = now_ms();
@@ -170,7 +167,7 @@ fn try_vein(ctx: &mut Ctx, pos: [i32; 3]) {
         return;
     }
     let block = ctx.host.block(pos);
-    let Some(plan) = allowed(ctx, p.uuid, &p.name, p.entity_id, p.game_mode, pos, &block) else { return };
+    let Some(plan) = allowed(ctx, p.uuid, &p.name, p.sneaking, p.game_mode, pos, &block) else { return };
     let targets = plan.targets.clone();
     let s = plan.settings.clone();
     let hits = {
