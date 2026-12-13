@@ -266,6 +266,14 @@ fn pump(
                 {
                     let t = horizon_protocol::text::plain(&p.message, chat_language());
                     println!("CHAT: {t}");
+                    // Who it is from and to, for tests that read the output.
+                    let plain = |tag| horizon_protocol::text::plain(tag, chat_language());
+                    println!(
+                        "BOUND: {} | {} | {}",
+                        plain(&p.chat_type.name),
+                        p.chat_type.target.as_ref().map(plain).unwrap_or_default(),
+                        t
+                    );
                     st.chat.push(t);
                 }
             }

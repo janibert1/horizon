@@ -1612,6 +1612,18 @@ impl Game<'_> {
         }
     }
 
+    /// Ends a mod's reply line in an RCON reply. CraftBukkit puts a newline after every message a
+    /// plugin sends RCON, and callers read such replies line by line; vanilla's own commands have none.
+    fn end_plugin_line(&self) {
+        if self.rcon_source {
+            CAPTURE.with_borrow_mut(|lines| {
+                if let Some(lines) = lines {
+                    lines.push("\n".to_owned());
+                }
+            });
+        }
+    }
+
     /// One console line, then the operators' share of its feedback.
     fn console_line(&mut self, state: &mut ServerState, line: &str) {
         self.console_line_telling(state, line, state.broadcast_console);
@@ -1661,6 +1673,7 @@ impl Game<'_> {
         self.native_console_line(source, line, &mut cancel, &mut replies);
         for reply in replies {
             self.console_reply(reply);
+            self.end_plugin_line();
         }
         if cancel {
             return;
@@ -2054,11 +2067,15 @@ impl Game<'_> {
                 self.chat_capture = Some(Vec::new());
                 // A command a native mod registered goes to the mods first,
                 // looked up by the same first word the match above read.
-                if !self.perform_native_console_command(line.trim()) {
+                let by_mod = self.perform_native_console_command(line.trim());
+                if !by_mod {
                     self.as_console_in_overworld(|g| g.run_command(line));
                 }
                 for text in self.chat_capture.take().unwrap_or_default() {
                     self.console_reply(text);
+                    if by_mod {
+                        self.end_plugin_line();
+                    }
                 }
                 // ServerPlayer.onEffectAdded and onEffectUpdated send an effect
                 // the command gave as it was given: vanilla's console runs after
