@@ -1,7 +1,7 @@
 # A sign is written inside the writer's own turn: a player without essentials.signs.create.warp must not get a
 # working [Warp] sign (the plugin allows everything when it cannot tell who is writing).
 # client: Tester
-# partner: Signer test5_signperm.partner
+# partner: Signer test1z_signperm.partner
 wait 2
 cmd tp Tester 40.5 201 40.5
 cmd tp Signer 42.5 201 42.5
