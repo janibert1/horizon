@@ -2,4 +2,8 @@
   "owner_uuid": "000000000000000000000000000000aa", "owner_name": "PaperOwner",
   "merchant_uuid": "00000001-0000-0002-0000-000300000004",
   "merchant_pos": {"dim": "minecraft:overworld", "x": 96.5, "y": 146.0, "z": -26.5},
-  "supply_chests": [], "return_chest": null, "listings": {}}}}}
+  "supply_chests": [{"pos": {"dim": "minecraft:overworld", "x": 1000, "y": 100, "z": 1000}, "kind": "Supply",
+    "contents": [{"item": "minecraft:iron_ingot", "count": 5}]}],
+  "return_chest": {"pos": {"dim": "minecraft:overworld", "x": 1002, "y": 100, "z": 1000}, "kind": "Return", "contents": []},
+  "listings": {"minecraft:iron_ingot": {"item_key": "minecraft:iron_ingot",
+    "product": {"item": "minecraft:iron_ingot", "count": 1}, "cost": {"item": "minecraft:coal", "count": 2}}}}}}}

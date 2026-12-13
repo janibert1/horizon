@@ -1109,11 +1109,16 @@ pub fn plugin() -> Plugin {
                         tags.iter().filter_map(|t| t.strip_prefix("ml_")).find(|o| s.profiles.contains_key(*o)).map(str::to_string)
                     });
                     let Some(owner_uuid) = owner else { return false };
-                    if owner_uuid == uuid_key(player.uuid) {
-                        open_manage_gui(ctx, player.uuid);
-                    } else {
-                        open_shop_gui(ctx, player.uuid, &owner_uuid);
-                    }
+                    // A menu cannot be opened inside the player's own packet (the engine has its connection hub
+                    // taken out): open it on the next tick.
+                    let clicker = player.uuid;
+                    ctx.run_later(1, move |ctx| {
+                        if owner_uuid == uuid_key(clicker) {
+                            open_manage_gui(ctx, clicker);
+                        } else {
+                            open_shop_gui(ctx, clicker, &owner_uuid);
+                        }
+                    });
                     true
                 }
                 _ => false,

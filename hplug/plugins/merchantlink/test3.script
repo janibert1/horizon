@@ -12,9 +12,12 @@ expect commands.execute.conditional.pass
 clear-chat
 cmd damage @e[type=minecraft:villager,tag=paper,limit=1] 100 minecraft:player_attack by Tester
 expect commands.damage.invulnerable
-# right click opens its shop
+# right click opens its shop, and a click in it buys
+cmd give @s minecraft:coal 2
+wait 1
 interact-last
 click 0
+expect Purchased 1x minecraft:iron_ingot for 2x minecraft:coal.
 close
 
 # An unrelated villager right beside the post is not adopted, not protected and not a shop
