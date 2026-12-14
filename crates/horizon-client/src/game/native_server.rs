@@ -906,9 +906,13 @@ impl Game<'_> {
     /// sent to the player whose command it is after the call, as vanilla
     /// commands' feedback is.
     pub(super) fn native_feedback(&mut self, line: Text) {
-        match &mut self.chat_capture {
-            Some(lines) => lines.push(line),
-            None => self.system_message(line),
+        if let Some(lines) = &mut self.chat_capture {
+            lines.push(line);
+        } else if let Some(uuid) = self.lan_acting_uuid {
+            // In a player's hook (a click, a menu): the answer is theirs, not the server chat's.
+            self.native_tell(uuid, line);
+        } else {
+            self.system_message(line);
         }
     }
     /// The player whose action or command a hook hears, as their state is
@@ -1300,18 +1304,49 @@ impl Game<'_> {
         let s = self.inventory.get(self.selected)?.as_ref()?;
         Some((s.item.to_string(), s.count, plain(s)))
     }
+    /// The inventory, off hand and selected slot the item helpers act on: the
+    /// acting player's, or in `native_menu_clicked`, where nobody's state is
+    /// swapped in, the clicker's. None with neither.
+    fn native_item_carrier(
+        &mut self,
+    ) -> Option<(&mut [Option<ItemStack>], &mut Option<ItemStack>, usize)> {
+        if self.lan_acting.is_none()
+            && let Some(uuid) = self.native_click_cursor.as_ref().map(|c| c.0)
+        {
+            let guests = &mut self.lan.as_mut()?.hub.guests;
+            let g = guests
+                .iter_mut()
+                .find(|g| g.placed && !g.dead && g.uuid == uuid)?;
+            return Some((&mut g.inventory, &mut g.offhand, g.selected));
+        }
+        self.player.as_ref()?;
+        Some((&mut self.inventory, &mut self.offhand, self.selected))
+    }
     /// How many of plain `item` (`minecraft:diamond`) the player carries.
     pub(super) fn native_count_items(&mut self, item: &str) -> u32 {
-        count_in(&slots(&mut self.inventory, &mut self.offhand), item)
+        self.native_item_carrier()
+            .map_or(0, |(inventory, offhand, _)| {
+                count_in(&slots(inventory, offhand), item)
+            })
     }
     /// Every plain item the player carries, with how many, by id.
     pub(super) fn native_carried_items(&self) -> Vec<(String, u32)> {
         let mut out: Vec<(String, u32)> = Vec::new();
-        let held = self
-            .inventory
-            .iter()
-            .take(36)
-            .chain(std::iter::once(&self.offhand));
+        // `native_item_carrier`'s choice, read only.
+        let (inventory, offhand) = match (self.lan_acting, self.native_click_cursor.as_ref()) {
+            (None, Some((uuid, _))) => {
+                let guests = self.lan.iter().flat_map(|host| &host.hub.guests);
+                let Some(g) = guests
+                    .into_iter()
+                    .find(|g| g.placed && !g.dead && g.uuid == *uuid)
+                else {
+                    return out;
+                };
+                (&g.inventory, &g.offhand)
+            }
+            _ => (&self.inventory, &self.offhand),
+        };
+        let held = inventory.iter().take(36).chain(std::iter::once(offhand));
         for s in held.flatten().filter(|s| plain(s)) {
             match out.iter_mut().find(|(i, _)| *i == *s.item) {
                 Some((_, n)) => *n += s.count,
@@ -1322,27 +1357,20 @@ impl Game<'_> {
     }
     /// Takes up to `count` plain `item`, the main hand first; what it took.
     pub(super) fn native_take_items(&mut self, item: &str, count: u32) -> u32 {
-        if self.player.is_none() {
-            return 0;
-        }
-        let selected = self.selected;
-        take_from(
-            slots(&mut self.inventory, &mut self.offhand),
-            selected,
-            item,
-            count,
-        )
+        self.native_item_carrier()
+            .map_or(0, |(inventory, offhand, selected)| {
+                take_from(slots(inventory, offhand), selected, item, count)
+            })
     }
     /// How many plain `item` still fit; 0 for an unknown item.
     pub(super) fn native_room_for(&mut self, item: &str) -> u32 {
         let Some(max) = self.res.items().get(item).map(|i| i.max_stack) else {
             return 0;
         };
-        room_in(
-            &slots(&mut self.inventory, &mut self.offhand),
-            item,
-            max.max(1),
-        )
+        self.native_item_carrier()
+            .map_or(0, |(inventory, offhand, _)| {
+                room_in(&slots(inventory, offhand), item, max.max(1))
+            })
     }
     /// Gives up to `count` plain `item` where they fit, as `Inventory.add`
     /// places them; what it gave (nothing is dropped). 0 for an unknown item.
@@ -1350,17 +1378,16 @@ impl Game<'_> {
         let Some(max) = self.res.items().get(item).map(|i| i.max_stack) else {
             return 0;
         };
-        if self.player.is_none() {
-            return 0;
-        }
-        let selected = self.selected;
-        add_to(
-            slots(&mut self.inventory, &mut self.offhand),
-            selected,
-            item,
-            max.max(1),
-            count,
-        )
+        self.native_item_carrier()
+            .map_or(0, |(inventory, offhand, selected)| {
+                add_to(
+                    slots(inventory, offhand),
+                    selected,
+                    item,
+                    max.max(1),
+                    count,
+                )
+            })
     }
     /// Gives `stack` whole (its damage, name, enchantments... kept) to the
     /// player `uuid`, as `Inventory.add` places it: onto equal stacks first,

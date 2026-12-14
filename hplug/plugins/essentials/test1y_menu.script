@@ -1,0 +1,16 @@
+# A real click in the /enderchest view moves the clicker's own stack into their ender chest.
+wait 4
+cmd clear @s
+cmd item replace entity @s hotbar.0 with minecraft:diamond 3
+cmd item replace entity @s enderchest.0 with minecraft:air
+wait 1
+cmd echest
+wait 2
+click 54
+wait 2
+clear-chat
+cmd execute if items entity @s enderchest.* minecraft:diamond
+expect conditional.pass
+clear-chat
+cmd execute unless items entity @s hotbar.0 minecraft:diamond
+expect conditional.pass

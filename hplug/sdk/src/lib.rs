@@ -2790,12 +2790,14 @@ impl Hooks for Plugin {
 
     fn menu_clicked(&self, host: &mut dyn Host, event: &mut MenuClickedEvent) {
         guard(&self.id, "menu_clicked", (), || {
+            // nobody is swapped in for a menu click: give the handler the clicker's record all the same
+            let player = player_record(host, &self.shared, event.uuid);
             for f in &self.menu_click {
                 f(
                     &mut Ctx {
                         host,
                         uuid: Some(event.uuid),
-                        player: None,
+                        player: player.clone(),
                         plugin_id: &self.id,
                         shared: &self.shared,
                     },

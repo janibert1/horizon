@@ -1,5 +1,6 @@
 # The wand and brushes act from the player's own click, inside their turn: the held item must still be read.
 wait 2
+cmd fill 298 200 298 304 200 304 minecraft:stone
 cmd tp @s 300.5 201 300.5
 wait 4
 cmd setblock 302 200 300 minecraft:dirt
