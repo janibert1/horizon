@@ -1129,8 +1129,15 @@ mod tests {
         let mut g = guest();
         assert!(load(&mut g, &dir).unwrap());
         save(&g, &dir);
-        let saved = format!("{:?}", read_dat(&path(&dir, 2)).unwrap());
-        assert!(saved.contains("sharpness"), "{saved}");
+        let saved = read_dat(&path(&dir, 2)).unwrap();
+        let Some(Tag::List(items)) = saved.get("Inventory") else {
+            panic!("no inventory: {saved:?}");
+        };
+        let level = items[0]
+            .get("components")
+            .and_then(|c| c.get("minecraft:enchantments"))
+            .and_then(|e| e.get("minecraft:sharpness"));
+        assert_eq!(level, Some(&Tag::Int(3)), "{saved:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

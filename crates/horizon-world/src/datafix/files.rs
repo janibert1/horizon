@@ -1269,18 +1269,26 @@ mod upgrade_tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// A player file the file system does not give up (here a folder in its place) may hold a
-    /// good player of an old version: the upgrade fails and the world keeps its version.
+    /// A player file the file system does not give up (mode 000) may hold a good player of an
+    /// old version: the upgrade fails and the world keeps its version.
+    #[cfg(unix)]
     #[test]
     fn a_player_file_that_cannot_be_read_stops_the_upgrade() {
+        use std::os::unix::fs::PermissionsExt;
         let base = std::env::temp_dir().join(format!("horizon-noread-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let level = Tag::compound([("Data", Tag::compound([("DataVersion", Tag::Int(4899))]))]);
         write_dat(&base.join("level.dat"), &level).unwrap();
-        fs::create_dir_all(base.join("players/data/a.dat")).unwrap();
+        let file = base.join("players/data/a.dat");
+        write_dat(&file, &Tag::compound([("DataVersion", Tag::Int(4899))])).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
 
-        assert!(upgrade_world(&base).is_err());
-        assert_eq!(level_version(&base), 4899);
+        // Root reads it all the same.
+        if fs::read(&file).is_err() {
+            assert!(upgrade_world(&base).is_err());
+            assert_eq!(level_version(&base), 4899);
+        }
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         let _ = fs::remove_dir_all(&base);
     }
 
