@@ -76,10 +76,12 @@ def serve(a):
     try:
         hp.wait_ready(srv / "server.log", server)
         say(f"READY {srv}")
-        bot("Tester", "wait 8; cmd rewards weblink; await GO-MSG; cmd msg @a[name=Buddy] BOTSEL-token; "
-                      "await GO-TEAM; cmd teammsg BOTTEAM-token; wait 600")
+        def until(token):      # one `await` gives up after 90 s; the driver can be further behind than that
+            return "; ".join([f"await {token}"] * 6)
+        bot("Tester", f"wait 8; cmd rewards weblink; {until('GO-MSG')}; cmd msg @a[name=Buddy] BOTSEL-token; "
+                      f"{until('GO-TEAM')}; cmd teammsg BOTTEAM-token; wait 600")
         bot("Buddy", "wait 600")
-        bot("helperx", "await GO-HELPER; cmd gamemode creative; wait 600")
+        bot("helperx", f"{until('GO-HELPER')}; cmd gamemode creative; wait 600")
         bot("Kickme", "wait 600")
         for line in sys.stdin:     # the driver closes it when it is done
             if line.startswith("LOG "):
