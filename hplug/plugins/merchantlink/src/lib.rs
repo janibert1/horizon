@@ -128,6 +128,8 @@ pub struct OpenSession {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static PENDING_LINKS: Mutex<Option<HashMap<u128, LinkKind>>> = Mutex::new(None);
 static OPEN_MENUS: Mutex<Option<HashMap<u128, OpenSession>>> = Mutex::new(None);
+/// A shop click waiting for its `/ml confirm`: (buyer, merchant owner, listing key, quantity).
+static PENDING_BUYS: Mutex<Vec<(u128, String, String, u32)>> = Mutex::new(Vec::new());
 
 fn pending_links() -> std::sync::MutexGuard<'static, Option<HashMap<u128, LinkKind>>> {
     let mut g = PENDING_LINKS.lock().unwrap_or_else(|e| e.into_inner());
@@ -552,14 +554,10 @@ fn handle_menu_click_event(
                 1
             };
 
-            match perform_purchase(ctx, clicker_uuid, &owner_uuid, key, quantity) {
-                Ok(msg) => {
-                    ctx.tell(clicker_uuid, format!("{PREFIX}{msg}"));
-                }
-                Err(err) => {
-                    ctx.tell(clicker_uuid, format!("{PREFIX}§c{err}"));
-                }
-            };
+            // A menu click has no player swapped in, so the inventory helpers reach nobody: trade inside a
+            // command run as the buyer.
+            PENDING_BUYS.lock().unwrap_or_else(|e| e.into_inner()).push((clicker_uuid, owner_uuid.clone(), key.clone(), quantity));
+            ctx.host.run_command_as(clicker_uuid, "ml confirm");
 
             // Refresh menu display after purchase
             let updated_items = with_state(ctx, |s| {
@@ -793,7 +791,7 @@ pub fn plugin() -> Plugin {
                     save_state(ctx);
                     let tag = format!("ml_{:032x}", player.uuid);
                     let cmd = format!(
-                        "execute in {} run summon villager {:.2} {:.2} {:.2} {{NoAI:1b,Invulnerable:1b,NoGravity:1b,Silent:1b,Tags:[\"{}\"],CustomName:'\"{} Merchant\"'}}",
+                        "execute in {} run summon villager {:.2} {:.2} {:.2} {{NoAI:1b,Invulnerable:1b,NoGravity:1b,Silent:1b,Tags:[\"{}\"],CustomName:\"{} Merchant\"}}",
                         player.dimension, player.position[0], player.position[1], player.position[2], tag, player.name
                     );
                     ctx.console(cmd);
@@ -930,6 +928,17 @@ pub fn plugin() -> Plugin {
                             });
                             ctx.reply(format!("{PREFIX}Stock: {stock_info}"));
                         }
+                    }
+                }
+                "confirm" => {
+                    let pending = {
+                        let mut all = PENDING_BUYS.lock().unwrap_or_else(|e| e.into_inner());
+                        all.iter().position(|b| b.0 == player.uuid).map(|i| all.remove(i))
+                    };
+                    let Some((_, owner_uuid, key, quantity)) = pending else { return Ok(()) };
+                    match perform_purchase(ctx, player.uuid, &owner_uuid, &key, quantity) {
+                        Ok(msg) => ctx.reply(format!("{PREFIX}{msg}")),
+                        Err(err) => ctx.reply(format!("{PREFIX}§c{err}")),
                     }
                 }
                 "buy" => {
