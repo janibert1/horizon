@@ -549,6 +549,8 @@ pub struct Streaming {
     pub mod_forced: HashSet<(i32, i32)>,
     /// No work is scheduled while paused (title screen).
     pub paused: bool,
+    /// [`Self::update_keeping_columns`] is running.
+    keeping_columns: bool,
     /// Finished meshes the renderer has not taken yet (the game's pending
     /// uploads): they count against the meshing room as the jobs do.
     pub upload_backlog: usize,
@@ -1158,6 +1160,7 @@ impl Streaming {
             forced: HashSet::new(),
             mod_forced: HashSet::new(),
             paused: false,
+            keeping_columns: false,
             upload_backlog: 0,
             sky_light: true,
             nether_shading: false,
@@ -1678,6 +1681,21 @@ impl Streaming {
             ("meshing", self.meshing.len()),
         ]
     }
+    /// [`Self::update`] for a caller blocked until columns arrive (`/forceload add`'s
+    /// `getChunk`): no column unloads. A column's entities and unsaved blocks are
+    /// written when the tick takes it from [`Self::update`] (`ChunkMap.processUnloads`);
+    /// one dropped by a waiting command kept its entities in the level, to be doubled
+    /// when it next loaded, and lost its unsaved blocks.
+    pub fn update_keeping_columns(
+        &mut self,
+        world: &mut World,
+    ) -> Vec<((i32, i32, i32), SectionMesh)> {
+        self.keeping_columns = true;
+        let (uploads, unloaded) = self.update(world);
+        self.keeping_columns = false;
+        debug_assert!(unloaded.is_empty());
+        uploads
+    }
     /// Advance streaming: collect finished work, then schedule more.
     /// Returns meshes ready for upload and columns that were unloaded.
     pub fn update(
@@ -1704,9 +1722,11 @@ impl Streaming {
         // at once when the view moves and every eighth tick otherwise: a
         // column can stay a little past the edge without anyone noticing.
         let area = (self.center, self.radius);
-        let sweep = area != self.scan_area || self.scan_age >= 8;
-        self.scan_area = area;
-        self.scan_age = if sweep { 0 } else { self.scan_age + 1 };
+        let sweep = !self.keeping_columns && (area != self.scan_area || self.scan_age >= 8);
+        if !self.keeping_columns {
+            self.scan_area = area;
+            self.scan_age = if sweep { 0 } else { self.scan_age + 1 };
+        }
         self.requeue();
         self.relight_edits(world);
         let deferred = std::mem::take(&mut self.deferred);

@@ -110,7 +110,7 @@ impl Game<'_> {
                 log::warn!("Horizon: /forceload: chunks {min:?}..{max:?} are not loaded yet");
                 return;
             }
-            let _ = self.streaming.update(&mut self.world);
+            let _uploads = self.streaming.update_keeping_columns(&mut self.world);
             self.streaming.wait(std::time::Duration::from_millis(5));
         }
     }
