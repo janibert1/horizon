@@ -21,7 +21,7 @@ expect Purchased 1x minecraft:iron_ingot for 2x minecraft:coal.
 # the items really moved: one ingot in, no coal left
 clear-chat
 cmd clear @s minecraft:iron_ingot 0
-expect commands.clear.test.success
+expect commands.clear.test.single
 close
 
 # An unrelated villager right beside the post is not adopted, not protected and not a shop
