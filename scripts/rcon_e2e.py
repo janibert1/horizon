@@ -18,6 +18,52 @@ HERE = pathlib.Path(__file__).resolve().parent
 
 
 # ---------------------------------------------------------------- serve: the server and its players
+def descendants(pid):
+    """{pid: process group} of every process below `pid`."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, check=True).stdout
+    rows = [tuple(map(int, line.split())) for line in out.splitlines()]
+    found, parents = {}, [pid]
+    while parents:
+        parent = parents.pop()
+        for child, its_parent, group in rows:
+            if its_parent == parent and child not in found:
+                found[child] = group
+                parents.append(child)
+    return found
+
+
+def group_runs(group):
+    try:
+        os.killpg(group, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
+
+
+def stop_server(server, srv, grace=150):
+    """Ends the supervisor and its engine, then removes `srv`. The engine has a process group of its own,
+    and the supervisor gives it 120 s to save: `grace` outlasts that. `srv` stays while anything runs."""
+    groups = {server.pid, *descendants(server.pid).values()}  # looked up while the engine is still its child
+    try:
+        os.killpg(server.pid, signal.SIGTERM)
+        server.wait(grace)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        pass
+    groups.update(descendants(server.pid).values())
+    for group in groups:
+        if group_runs(group):
+            os.killpg(group, signal.SIGKILL)
+    server.wait(10)
+    end = time.time() + 10
+    while any(map(group_runs, groups)):
+        if time.time() > end:
+            print(f"the server did not end; {srv} is left", file=sys.stderr, flush=True)
+            return False
+        time.sleep(0.1)
+    shutil.rmtree(srv, ignore_errors=True)
+    return True
+
+
 def serve(a):
     loader = importlib.machinery.SourceFileLoader("hp", str(HERE.parent / "hplug/hp"))
     os.environ["HP_BIN_DIR"], os.environ["HP_RESOURCES"] = a.bin, a.resources
@@ -59,19 +105,11 @@ def serve(a):
             say(f"BOT {name} EXITED {p.wait()}")
         threading.Thread(target=pump, daemon=True).start()
 
-    def stop(*_):
+    def stop():
         for p in bots:
             p.kill()
-        try:
-            os.killpg(server.pid, signal.SIGTERM)
-            server.wait(30)
-        except (ProcessLookupError, subprocess.TimeoutExpired):
-            pass
-        try:
-            os.killpg(server.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        shutil.rmtree(srv, ignore_errors=True)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a second one must not cut the cleanup short
+        stop_server(server, srv)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         hp.wait_ready(srv / "server.log", server)
@@ -89,6 +127,11 @@ def serve(a):
                 for hit in [l for l in text.splitlines() if line[4:].strip() in l][-20:]:
                     say(f"LOG {hit}")
                 say("LOGEND")
+            elif line.startswith("CMD "):  # the control endpoint's console, as the panel uses it
+                out = subprocess.run([hs, "--dir", str(srv), "cmd", *line[4:].split()], capture_output=True, text=True, timeout=30)
+                for reply in (out.stdout + out.stderr).splitlines():
+                    say(f"CMD {reply}")
+                say("CMDEND")
     finally:
         stop()
 
@@ -129,12 +172,24 @@ class Server:
     def drain(self, secs):
         self.wait(r"(?!)", len(self.lines), secs)
 
+    def cmd(self, line):
+        """`horizon-server cmd <line>` on the server host; its output."""
+        since = len(self.lines)
+        self.p.stdin.write(f"CMD {line}\n")
+        self.p.stdin.flush()
+        assert self.wait(r"^CMDEND", since, 40), "no answer from horizon-server cmd"
+        return "\n".join(l[4:] for l in self.lines[since:] if l.startswith("CMD "))
+
     def close(self):
         try:
             self.p.stdin.close()
-            self.p.wait(60)
+            self.p.wait(210)  # longer than `stop_server` takes at its slowest
         except (BrokenPipeError, subprocess.TimeoutExpired):
-            self.p.kill()
+            self.p.terminate()
+            try:
+                self.p.wait(210)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
 
 
 def free_port():
@@ -276,6 +331,22 @@ def drive(a):
         m = mark()
         rc("tellraw Tester \"GO-TEAM\"")
         check("a player's own teammsg reaches the teammate", bound("Buddy", "Tester", TEAM, "BOTTEAM-token", m, 30), "nothing")
+
+        # ---- the panel/API console (`horizon-server cmd`) is the server too, not a player
+        rc("team add ghosts")
+        rc("team join ghosts Player")  # an account of that name must not stand in for the console
+        rc("team join ghosts Buddy")
+        m = mark()
+        srv.cmd("say CTLSAY-token")
+        check("cmd say is from Server", bound("Buddy", "Server", "", "CTLSAY-token", m), "no such BOUND line")
+        m = mark()
+        srv.cmd("msg Buddy CTLMSG-token")
+        check("cmd msg is from Server", bound("Buddy", "Server", "", "CTLMSG-token", m), "no such BOUND line")
+        m = mark()
+        out = srv.cmd("teammsg CTLTEAM-token")
+        check("cmd teammsg is refused", re.search(r"(?i)entity is required", out), out)
+        check("cmd teammsg reaches nobody", not heard("Buddy", "CTLTEAM-token", m, 1), "Buddy heard it")
+        rc("team remove ghosts")
 
         # ---- tellraw, title, give, clear, selectors
         m = mark()
