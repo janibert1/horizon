@@ -100,7 +100,7 @@ class Server:
             self.local_port = free_port()
             script = f"{a.remote_tree}/scripts/rcon_e2e.py"
             cmd = ["ssh", "-o", "ExitOnForwardFailure=yes", "-L", f"127.0.0.1:{self.local_port}:127.0.0.1:{a.rport}", a.ssh,
-                   " ".join(map(shlex.quote, inner + [script] + args))]
+                   " ".join(map(shlex.quote, shlex.split(a.remote_prefix) + inner + [script] + args))]
         else:
             self.local_port = a.rport
             cmd = [sys.executable, "-u", __file__] + args
@@ -213,7 +213,7 @@ def drive(a):
             failures.append(label)
 
     try:
-        assert srv.wait(r"^READY", timeout=180), "server did not start"
+        assert srv.wait(r"^READY", timeout=a.start_timeout), "server did not start"
         for name in ("Tester", "Buddy", "helperx", "Kickme"):
             assert srv.wait(rf"^BOT {name} POS:", timeout=60), f"{name} did not join"
         r = Rcon(srv.local_port, password)
@@ -511,6 +511,8 @@ def main():
     p.add_argument("--rport", type=int, default=0, help="RCON port on the server host")
     p.add_argument("--ssh", help="run the server on this host")
     p.add_argument("--remote-tree", help="the Horizon checkout on that host")
+    p.add_argument("--remote-prefix", default="", help="command put before the server on that host (a build lock)")
+    p.add_argument("--start-timeout", type=int, default=180, help="seconds to wait for the server, lock wait included")
     p.add_argument("--mcrcon", help="mcrcon binary on this host")
     p.add_argument("--callers", default=str(pathlib.Path.home()), help="folder holding the callers' checkouts")
     p.add_argument("--dump")
