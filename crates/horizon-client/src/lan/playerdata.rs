@@ -3,7 +3,7 @@
 use super::guest::{Guest, SavedBody};
 use crate::{
     items::ItemStack,
-    save::{Level, put, read_dat, uuid_from_tag, uuid_tag, write_dat},
+    save::{Level, put, uuid_from_tag, uuid_tag, write_dat},
 };
 use horizon_protocol::crypto::uuid_string;
 use horizon_world::{
@@ -710,6 +710,7 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
 mod tests {
     use super::*;
     use crate::lan::{Joined, PlayerSender};
+    use crate::save::read_dat;
     use horizon_protocol::packets::configuration::ClientInformation;
     use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
