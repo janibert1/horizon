@@ -2149,7 +2149,9 @@ impl Game<'_> {
                         }
                         host.hub.former_names.insert(uuid, old.name);
                     }
-                    self.lan_guest_joined(&mut host, conn, entities, spawn);
+                    if !self.lan_guest_joined(&mut host, conn, entities, spawn) {
+                        continue;
+                    }
                     if self.options.dedicated.is_some()
                         && let Some(g) = host.hub.guest(conn)
                     {
@@ -2905,20 +2907,36 @@ impl Game<'_> {
         conn: u32,
         entities: &[EntityState],
         spawn: [f64; 3],
-    ) {
+    ) -> bool {
         let default_mode = host.hub.config.default_game_mode;
         let force = host.hub.config.force_game_mode;
         let root = self.world_root.clone();
         let in_place = host.hub.config.dimension.clone();
         let owner = host.owner.as_mut();
         let Some(g) = host.hub.guest_mut(conn) else {
-            return;
+            return false;
         };
         // PlayerList.loadPlayerData: the owner gets the world's player file,
         // everyone else their own.
-        let known = match owner.filter(|o| o.uuid == g.uuid) {
-            Some(o) => playerdata::load_owner(g, &root, o.saved.take().as_deref()),
+        let loaded = match owner.filter(|o| o.uuid == g.uuid) {
+            Some(o) => playerdata::load_owner(g, &root, o.saved.as_deref())
+                .inspect(|_| o.saved = None),
             None => playerdata::load(g, &root),
+        };
+        let known = match loaded {
+            Ok(known) => known,
+            // Not placed, so nothing of theirs is saved when they leave.
+            Err(e) => {
+                log::error!("Horizon: {} is not let in: {e}", g.name);
+                host.hub.kick(
+                    conn,
+                    horizon_protocol::text::translatable(
+                        "multiplayer.disconnect.invalid_player_data",
+                        &[],
+                    ),
+                );
+                return false;
+            }
         };
         self.guest_attachments
             .insert(g.uuid, std::mem::take(&mut g.attachments));
@@ -2995,7 +3013,7 @@ impl Game<'_> {
         let entities = if elsewhere {
             if let Err(e) = self.enter_level(Some(host), level) {
                 log::error!("could not open {}: {e}", level.id());
-                return;
+                return true;
             }
             // A dedicated server has no host player.
             self.lan_entities(
@@ -3034,6 +3052,7 @@ impl Game<'_> {
         if elsewhere && let Err(e) = self.enter_level(Some(host), back) {
             log::error!("could not reopen {}: {e}", back.id());
         }
+        true
     }
 
     /// Level events the game queued, for the guests (`process_level_events`).
