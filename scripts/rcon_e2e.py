@@ -87,7 +87,8 @@ def serve(a):
                         "resetvote": {"min_playtime_hours": 0}, "trustedhelperguard": {"trusted_players": ["helperx"]}}.items():
         (conf / f"{name}.json").write_text(json.dumps(value))
     log = open(srv / "server.log", "w")
-    server = subprocess.Popen(["nice", "-n", "19", hs, "run", "--dir", str(srv)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    # stdin is the driver's: the server (its console reads stdin) and the bots must not eat those lines
+    server = subprocess.Popen(["nice", "-n", "19", hs, "run", "--dir", str(srv)], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     bots, lock = [], threading.Lock()
 
     def say(line):
@@ -95,7 +96,7 @@ def serve(a):
             print(line, flush=True)
 
     def bot(name, script):
-        p = subprocess.Popen([str(pathlib.Path(a.bin) / "hp-client"), "--server", f"127.0.0.1:{port}", "--name", name, "--script", script],
+        p = subprocess.Popen([str(pathlib.Path(a.bin) / "hp-client"), "--server", f"127.0.0.1:{port}", "--name", name, "--script", script], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         bots.append(p)
 
