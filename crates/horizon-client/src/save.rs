@@ -4847,10 +4847,10 @@ impl Level {
             write_saved_data(dir, "game_rules", rules)?;
         }
         if write_player {
-            let file = dir.join("players").join("data").join(format!(
-                "{}.dat",
-                uuid_text(self.ensure_player_uuid())
-            ));
+            let file = dir
+                .join("players")
+                .join("data")
+                .join(format!("{}.dat", uuid_text(self.ensure_player_uuid())));
             // A player file that does not read is left as it is; level.dat is still saved.
             match crate::lan::playerdata::read_files(&file, "the owner") {
                 Ok(_) => self.write_player(dir)?,

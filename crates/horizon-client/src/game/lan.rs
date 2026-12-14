@@ -2919,8 +2919,9 @@ impl Game<'_> {
         // PlayerList.loadPlayerData: the owner gets the world's player file,
         // everyone else their own.
         let loaded = match owner.filter(|o| o.uuid == g.uuid) {
-            Some(o) => playerdata::load_owner(g, &root, o.saved.as_deref())
-                .inspect(|_| o.saved = None),
+            Some(o) => {
+                playerdata::load_owner(g, &root, o.saved.as_deref()).inspect(|_| o.saved = None)
+            }
             None => playerdata::load(g, &root),
         };
         let known = match loaded {

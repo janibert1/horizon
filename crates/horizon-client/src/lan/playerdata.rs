@@ -151,11 +151,7 @@ fn keep_unreadable(file: &Path, name: &str) -> Result<(), String> {
 /// world opening found instead (the newest player file, the legacy
 /// `Data.Player`, or nothing in a new world). Returns whether the player has
 /// been in this world before.
-pub fn load_owner(
-    guest: &mut Guest,
-    world: &Path,
-    saved: Option<&Level>,
-) -> Result<bool, String> {
+pub fn load_owner(guest: &mut Guest, world: &Path, saved: Option<&Level>) -> Result<bool, String> {
     if let Some(level) = saved.filter(|l| l.singleplayer_file) {
         // The owner's saves replace their own file too: it must be readable or kept.
         read_files(&path(world, guest.uuid), &guest.name)?;
@@ -1164,7 +1160,10 @@ mod tests {
         assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         let mut g = guest();
         g.uuid = owner;
-        assert!(load(&mut g, &dir).unwrap(), "a guest's own file falls back too");
+        assert!(
+            load(&mut g, &dir).unwrap(),
+            "a guest's own file falls back too"
+        );
         assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         let _ = std::fs::remove_dir_all(&dir);
     }

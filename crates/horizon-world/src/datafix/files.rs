@@ -1087,10 +1087,7 @@ fn upgrade_player(file: &Path) -> io::Result<()> {
             left_as_it_is(file, &e);
             Ok((None, true))
         }
-        Err(e) => Err(io::Error::new(
-            e.kind(),
-            format!("{}: {e}", file.display()),
-        )),
+        Err(e) => Err(io::Error::new(e.kind(), format!("{}: {e}", file.display()))),
         Ok(tag) => Ok((tag, false)),
     };
     let (mut file, (mut tag, broken)) = (file.to_path_buf(), read(file)?);
