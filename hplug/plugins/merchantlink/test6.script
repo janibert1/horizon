@@ -1,0 +1,39 @@
+# hp-client script for MerchantLink: a sale while the owner has the supply chest open creates no items
+wait 1
+cmd tp @s 96.5 146 -27.5
+cmd clear @s
+wait 2
+cmd scoreboard objectives add t dummy
+cmd ml unlink supply
+cmd ml unlink supply
+cmd ml unlink return
+cmd setblock 98 146 -28 minecraft:chest
+cmd setblock 98 146 -30 minecraft:chest
+cmd ml link supply
+break 98 146 -28
+expect Supply chest linked.
+cmd ml link return
+break 98 146 -30
+expect Return chest linked.
+cmd item replace block 98 146 -28 container.0 with minecraft:iron_ingot 5
+cmd ml price minecraft:iron_ingot minecraft:coal 1 1
+cmd give @s minecraft:coal 1
+wait 1
+use 98 146 -28
+wait 1
+cmd ml buy Tester minecraft:iron_ingot 1
+expect Purchased 1x minecraft:iron_ingot for 1x minecraft:coal.
+# shift-click what the window shows: the four that are left, not the five from before the sale
+click 0 0 1
+wait 1
+close
+cmd execute store result score n t run clear @s minecraft:iron_ingot 0
+cmd execute if score n t matches 5 run say open-iron=5.
+expect open-iron=5.
+cmd execute store result score n t run execute if items block 98 146 -28 container.* minecraft:iron_ingot
+cmd execute if score n t matches 0 run say open-chest=0.
+expect open-chest=0.
+cmd execute store result score n t run execute if items block 98 146 -30 container.* minecraft:coal
+cmd execute if score n t matches 1 run say open-till=1.
+expect open-till=1.
+expect-none That command failed
