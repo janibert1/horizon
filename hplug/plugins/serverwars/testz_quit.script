@@ -1,0 +1,10 @@
+# The lobby is told who left when a member disconnects: the quit handler needs the leaver's name.
+# client: Tester
+# partner: Leaver testz_quit.partner
+wait 2
+cmd sw lobby create open race
+expect Created a Serverwar lobby.
+cmd tellraw Leaver "JOIN"
+expect Leaver has left the Serverwar
+cmd sw lobby delete confirm
+expect The Serverwar lobby has been deleted.

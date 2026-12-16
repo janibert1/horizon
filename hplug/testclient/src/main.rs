@@ -9,7 +9,7 @@
 //!   | click SLOT [BUTTON [MODE]] | close (operate a real open container)
 //!   | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
 //!   | expect-sign-editor (the server opened a sign editor within 10 s) | sign X Y Z l1|l2|l3|l4 (write the front of the sign being edited)
-//!   | pos (print position) | expect-pos X Y Z TOL (position within TOL blocks of target within 10 s)
+//!   | sneak on|off (hold or release shift) | pos (print position) | expect-pos X Y Z TOL (position within TOL blocks of target within 10 s)
 //! `--protocol 26.2`: join as a client of that older release (see `join`).
 //! `--expect-refused TEXT`: the login must be refused with a reason containing TEXT (no script runs).
 //! Exit code 0 when every `expect*` passed, 1 otherwise. Chat lines print as `CHAT: ...`.
@@ -852,6 +852,14 @@ fn main() {
             }
             // `rot YAW PITCH`: one move packet with that look (a pitch beyond 90 is one no vanilla client
             // sends: the anticheat's `badpackets` check, grimcompat's test).
+            "sneak" => {
+                // sneak on|off: hold or release the shift key
+                let flags = if rest == "off" { 0 } else { 32 };
+                println!("> sneak {rest}");
+                c.send(&play::Serverbound::PlayerInput(play::PlayerInput { flags }).encode())
+                    .map_err(e)
+                    .and_then(|_| pump(&mut c, &mut st, Duration::from_millis(300), &|_| false))
+            }
             "rot" => {
                 let v: Vec<f32> = rest
                     .split_whitespace()

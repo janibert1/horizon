@@ -738,7 +738,7 @@ impl Plugin {
         if self.pickup.is_empty() {
             return Flow::Continue;
         }
-        let p = host.server_players().into_iter().find(|p| p.uuid == player);
+        let p = player_record(host, &self.shared, player);
         let mut cancel = false;
         for f in &self.pickup {
             let mut ctx = Ctx {
@@ -890,9 +890,9 @@ pub fn with_perm_env<R>(env: PermEnv, f: impl FnOnce() -> R) -> R {
 pub fn perm_env_for(host: &dyn Host, perms: &Value, uuid: u128) -> PermEnv {
     PermEnv {
         world: host
-            .server_players()
-            .into_iter()
-            .find(|p| p.uuid == uuid)
+            .acting_player()
+            .filter(|p| p.uuid == uuid)
+            .or_else(|| host.server_players().into_iter().find(|p| p.uuid == uuid))
             .map(|p| p.dimension),
         server: perms
             .get("server")
@@ -1631,33 +1631,12 @@ impl Ctx<'_> {
     /// Every plugin that changes a prefix or nickname calls this; nothing else should call `set_nickname`.
     /// What an online player holds in their main hand (a full stack: components included).
     pub fn main_hand_item(&self, uuid: u128) -> Option<ItemStack> {
-        let p = self
-            .host
-            .server_players()
-            .into_iter()
-            .find(|p| p.uuid == uuid)?;
-        let e = self.host.entity(p.entity_id as u32)?;
-        let l = self.host.living(e)?;
-        self.host
-            .living_hand_item(l, horizon_client::mod_api::Hand::Main)
+        self.host.held_stack(uuid)
     }
-    /// What `uuid` wears or holds in `slot` (online players). Paper: `getEquipment().getItem(slot)`.
+    /// What `uuid` wears or holds in `slot`. Paper: `getEquipment().getItem(slot)`. Inside a player's turn only
+    /// that player's can be read; None for anyone else there.
     pub fn equipment_of(&self, uuid: u128, slot: EquipmentSlot) -> Option<ItemStack> {
-        let p = self
-            .host
-            .server_players()
-            .into_iter()
-            .find(|p| p.uuid == uuid)?;
-        let l = self.host.living(self.host.entity(p.entity_id as u32)?)?;
-        match slot {
-            EquipmentSlot::MainHand => self
-                .host
-                .living_hand_item(l, horizon_client::mod_api::Hand::Main),
-            EquipmentSlot::OffHand => self
-                .host
-                .living_hand_item(l, horizon_client::mod_api::Hand::Off),
-            s => self.host.living_equipment(l, s),
-        }
+        self.host.player_equipment(uuid, slot)
     }
     /// Put `stack` (None: empty) in `uuid`'s `slot`. Paper: `getEquipment().setItem(slot, stack)`. Call from a tick or
     /// `run_later`, not inside the player's own command (their state is swapped in there).
@@ -1762,12 +1741,7 @@ impl Ctx<'_> {
     }
     /// Grant flight without changing a player who is already flying.
     pub fn set_may_fly(&mut self, uuid: u128, allow: bool) -> bool {
-        let flying = self
-            .host
-            .server_players()
-            .into_iter()
-            .find(|p| p.uuid == uuid)
-            .is_some_and(|p| p.flying);
+        let flying = player_record(&*self.host, self.shared, uuid).is_some_and(|p| p.flying);
         self.host.set_flight(uuid, allow, flying)
     }
     /// Run a console command (op level 4) at the next tick start. Paper: `dispatchCommand(console, ..)`.
@@ -1820,6 +1794,14 @@ impl Ctx<'_> {
         s.later.retain(|t| t.id != task.0);
         s.later.len() != n
     }
+    /// [`perm_env_for`], with the world also of a player the engine's list doesn't reach now.
+    fn perm_env(&self, perms: &Value, uuid: u128) -> PermEnv {
+        let mut env = perm_env_for(&*self.host, perms, uuid);
+        env.world = env
+            .world
+            .or_else(|| player_record(&*self.host, self.shared, uuid).map(|p| p.dimension));
+        env
+    }
     /// Paper: `player.hasPermission(node)`. Ops (level >= 2, `ops.json`) have every node. Everybody else
     /// needs the node in `<config_dir>/hplug/permissions.json` (LuckPerms-like, managed by the `perms` plugin's `/lp`):
     /// `{"default": ["a.b"], "groups": {"default": {"nodes": [..]}, "vip": {"inherit": ["default"], "nodes": ["x.*", "-x.y"],
@@ -1836,19 +1818,19 @@ impl Ctx<'_> {
             return true;
         }
         let v = read_permissions(&*self.host);
-        let env = perm_env_for(&*self.host, &v, uuid);
+        let env = self.perm_env(&v, uuid);
         with_perm_env(env, || perm_matches(&v, uuid, name, node))
     }
     /// A permission that players have unless it is set false (Bukkit `default: true`): `voicechat.speak`. Ops too.
     pub fn has_default_perm(&self, uuid: u128, name: &str, node: &str) -> bool {
         let v = read_permissions(&*self.host);
-        let env = perm_env_for(&*self.host, &v, uuid);
+        let env = self.perm_env(&v, uuid);
         with_perm_env(env, || perm_verdict(&v, uuid, name, node)) != Some(false)
     }
     /// LuckPerms meta value `key` of a player (`/lp user X meta set key value`), in their current context.
     pub fn perm_meta(&self, uuid: u128, name: &str, key: &str) -> Option<String> {
         let v = read_permissions(&*self.host);
-        let env = perm_env_for(&*self.host, &v, uuid);
+        let env = self.perm_env(&v, uuid);
         with_perm_env(env, || player_meta(&v, uuid, name, key))
     }
     pub fn tick(&self) -> u64 {
@@ -1927,20 +1909,7 @@ impl Plugin {
             else {
                 return;
             };
-            // the dying player may be missing from the live list: fall back to last tick's record (like player_died)
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == uuid)
-                .or_else(|| {
-                    self.shared
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .cache
-                        .iter()
-                        .find(|p| p.uuid == uuid)
-                        .cloned()
-                });
+            let player = player_record(host, &self.shared, uuid);
             for f in &self.death_drops {
                 f(
                     &mut Ctx {
@@ -2068,6 +2037,21 @@ fn players_in_sight(
         }
     }
     all
+}
+
+/// `uuid`'s record, also inside a player's turn: the acting player's live one, else the engine's list, else (that
+/// list out of reach, so empty) the one kept from the start of the tick.
+fn player_record(host: &dyn Host, shared: &Mutex<Shared>, uuid: u128) -> Option<NativeServerPlayer> {
+    if let Some(p) = host.acting_player().filter(|p| p.uuid == uuid) {
+        return Some(p);
+    }
+    let live = host.server_players();
+    let all: &[NativeServerPlayer] = &live;
+    if !all.is_empty() {
+        return live.into_iter().find(|p| p.uuid == uuid);
+    }
+    let kept = shared.lock().unwrap_or_else(|e| e.into_inner()).cache.clone();
+    kept.iter().find(|p| p.uuid == uuid).cloned()
 }
 
 /// Runs a hook body so a panic in plugin code is logged and answered with `default` (no cancel) instead of
@@ -2318,7 +2302,7 @@ impl Hooks for Plugin {
     }
     fn food_level_changed(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::FoodLevelChangedEvent<'_>) -> Flow {
         if e.to>=e.from {return Flow::Continue;}
-        let Some(p)=host.server_players().into_iter().find(|p|p.uuid==e.player) else{return Flow::Continue;};
+        let Some(p)=player_record(host,&self.shared,e.player) else{return Flow::Continue;};
         self.region_rule(RegionRule {dimension:&p.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"natural-hunger-drain",player:Some(p.uuid),detail:""})
     }
     fn can_player_sleep(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::CanPlayerSleepEvent<'_>) {
@@ -2327,7 +2311,7 @@ impl Hooks for Plugin {
     }
     fn entity_mount(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityMountEvent<'_>) -> Flow {
         if !e.mounting {return Flow::Continue;}
-        let Some(p)=host.server_players().into_iter().find(|p|p.entity_id==e.entity as i32) else{return Flow::Continue;};
+        let Some(p)=players_in_sight(host,&self.shared,host.acting_player().map(|p|p.uuid)).into_iter().find(|p|p.entity_id==e.entity as i32) else{return Flow::Continue;};
         self.region_rule(RegionRule {dimension:e.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"ride",player:Some(p.uuid),detail:e.vehicle_kind})
     }
     fn entity_join_level(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityJoinLevelEvent<'_>) -> Flow {
@@ -2358,11 +2342,11 @@ impl Hooks for Plugin {
         self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"mob-spawning",player:None,detail:e.category})
     }
     fn item_dropped_v2(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::ItemDroppedV2Event<'_>) -> Flow {
-        let Some(p)=host.acting_player().filter(|p|p.uuid==e.player).or_else(||host.server_players().into_iter().find(|p|p.uuid==e.player)) else {return Flow::Continue;};
+        let Some(p)=player_record(host,&self.shared,e.player) else {return Flow::Continue;};
         self.region_rule(RegionRule {dimension:&p.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"item-drop",player:Some(e.player),detail:&e.stack.item})
     }
     fn block_place(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::BlockPlaceEvent<'_>) -> Flow {
-        let Some(p)=host.acting_player().filter(|p|p.uuid==e.player).or_else(||host.server_players().into_iter().find(|p|p.uuid==e.player)) else {return Flow::Continue;};
+        let Some(p)=player_record(host,&self.shared,e.player) else {return Flow::Continue;};
         self.region_rule(RegionRule {dimension:&p.dimension,pos:e.pos,flag:"block-place",player:Some(e.player),detail:&e.stack.item})
     }
 
@@ -2543,16 +2527,17 @@ impl Hooks for Plugin {
     fn player_logged_out(&self, host: &mut dyn Host, event: &mut PlayerLoggedOutEvent<'_>) {
         guard(&self.id, "player_logged_out", (), || {
             let _mutated = Mutated;
+            // taken before the refresh below, which drops the player who left
+            let player = player_record(host, &self.shared, event.player).or_else(|| {
+                let kept = self.shared.lock().unwrap_or_else(|e| e.into_inner()).cache.clone();
+                kept.iter().find(|p| p.uuid == event.player).cloned()
+            });
             self.refresh_players(host);
             self.shared
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .players
                 .retain(|(_, u)| *u != event.player);
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == event.player);
             for f in &self.quit {
                 f(&mut Ctx {
                     host,
@@ -2626,20 +2611,7 @@ impl Hooks for Plugin {
                 tool: c.tool.map(|s| s.item.to_string()),
                 explosion: c.explosion,
             };
-            let player = c.player.and_then(|u| {
-                host.server_players()
-                    .into_iter()
-                    .find(|p| p.uuid == u)
-                    .or_else(|| {
-                        self.shared
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .cache
-                            .iter()
-                            .find(|p| p.uuid == u)
-                            .cloned()
-                    })
-            });
+            let player = c.player.and_then(|u| player_record(host, &self.shared, u));
             for f in &self.loot {
                 f(
                     &mut Ctx {
@@ -2735,10 +2707,7 @@ impl Hooks for Plugin {
             if self.plugin_msg.is_empty() {
                 return;
             }
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == event.player);
+            let player = player_record(host, &self.shared, event.player);
             for f in &self.plugin_msg {
                 f(
                     &mut Ctx {
@@ -2761,19 +2730,7 @@ impl Hooks for Plugin {
                 return;
             }
             let uuid = event.player;
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == uuid)
-                .or_else(|| {
-                    self.shared
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .cache
-                        .iter()
-                        .find(|p| p.uuid == uuid)
-                        .cloned()
-                });
+            let player = player_record(host, &self.shared, uuid);
             for f in &self.craft {
                 f(
                     &mut Ctx {
@@ -2815,10 +2772,7 @@ impl Hooks for Plugin {
         event: &mut PlayerAdvancementDoneEvent<'_>,
     ) {
         guard(&self.id, "player_advancement_done", (), || {
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == event.player);
+            let player = player_record(host, &self.shared, event.player);
             for f in &self.advancement {
                 f(
                     &mut Ctx {
@@ -2836,12 +2790,14 @@ impl Hooks for Plugin {
 
     fn menu_clicked(&self, host: &mut dyn Host, event: &mut MenuClickedEvent) {
         guard(&self.id, "menu_clicked", (), || {
+            // nobody is swapped in for a menu click: give the handler the clicker's record all the same
+            let player = player_record(host, &self.shared, event.uuid);
             for f in &self.menu_click {
                 f(
                     &mut Ctx {
                         host,
                         uuid: Some(event.uuid),
-                        player: None,
+                        player: player.clone(),
                         plugin_id: &self.id,
                         shared: &self.shared,
                     },
@@ -2873,10 +2829,7 @@ impl Hooks for Plugin {
 
     fn player_portal(&self, host: &mut dyn Host, event: &mut PlayerPortalEvent<'_>) -> Flow {
         guard(&self.id, "player_portal", Flow::Continue, || {
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == event.player);
+            let player = player_record(host, &self.shared, event.player);
             let mut cancel = false;
             for f in &self.portal {
                 let mut ctx = Ctx {
@@ -2952,10 +2905,7 @@ impl Hooks for Plugin {
             if self.sign.is_empty() {
                 return Flow::Continue;
             }
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == event.player);
+            let player = player_record(host, &self.shared, event.player);
             let mut cancel = false;
             for f in &self.sign {
                 let mut ctx = Ctx {
@@ -3039,10 +2989,7 @@ impl Hooks for Plugin {
             if self.action.is_empty() {
                 return Flow::Continue;
             }
-            let player = host
-                .server_players()
-                .into_iter()
-                .find(|p| p.uuid == event.player);
+            let player = player_record(host, &self.shared, event.player);
             let a = Action::ContainerOpen {
                 kind: event.kind.to_owned(),
             };

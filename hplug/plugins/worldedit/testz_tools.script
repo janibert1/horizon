@@ -1,0 +1,21 @@
+# The wand and brushes act from the player's own click, inside their turn: the held item must still be read.
+wait 2
+cmd fill 298 200 298 304 200 304 minecraft:stone
+cmd tp @s 300.5 201 300.5
+wait 4
+cmd setblock 302 200 300 minecraft:dirt
+cmd item replace entity @s weapon.mainhand with minecraft:wooden_axe
+wait 1
+clear-chat
+use 302 200 300
+expect Second position set
+# a brush bound to a stick paints where the player clicks
+cmd item replace entity @s weapon.mainhand with minecraft:stick
+wait 1
+cmd /brush sphere stone 2
+expect Brush bound: sphere.
+use 302 200 300
+wait 3
+clear-chat
+cmd execute if block 302 202 300 minecraft:stone
+expect conditional.pass

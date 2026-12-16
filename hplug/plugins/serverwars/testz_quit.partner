@@ -1,0 +1,4 @@
+await JOIN
+cmd sw lobby join
+expect Joined the Serverwar.
+wait 3
