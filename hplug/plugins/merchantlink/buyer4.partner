@@ -1,0 +1,22 @@
+# the non-op of test4.script: links two empty chests, then tries to stock them by command
+wait 6
+chat mint-ready
+await go-mint
+cmd ml link supply
+expect Left-click the chest to link as your Supply chest.
+break 96 144 -40
+expect Supply chest linked.
+cmd ml link return
+expect Left-click the chest to link as your Return chest.
+break 96 144 -42
+expect Return chest linked.
+cmd ml stock add supply1 minecraft:diamond 64
+expect Stock is what is in your supply chests
+cmd ml price minecraft:diamond minecraft:dirt 1 1
+expect Price set: 1x minecraft:diamond costs 1x minecraft:dirt.
+cmd ml buy Buyer minecraft:diamond 1
+expect Insufficient stock for bulk purchase (0/1 available).
+cmd ml test fill_return
+expect Unknown subcommand.
+chat mint-done
+wait 2

@@ -1,7 +1,17 @@
-# hp-client script for MerchantLink: a merchant Paper spawned (imported store, no ml_ tag) is adopted by UUID only
+# hp-client script for MerchantLink: a shop as the Paper import leaves it (no ml_ tag, a double supply chest, item
+# components, Paper's listing keys), traded by two different buyers against the real chests
+# partner: Buyer buyer3.partner
 wait 1
-cmd tp @s 96.5 146 -24.5
+cmd tp @s 96.5 146 -27.5
 wait 2
+cmd scoreboard objectives add t dummy
+cmd setblock 94 146 -30 minecraft:chest[facing=north,type=left]
+cmd setblock 95 146 -30 minecraft:chest[facing=north,type=right]
+cmd setblock 99 146 -30 minecraft:chest
+cmd item replace block 95 146 -30 container.0 with minecraft:diamond_sword[minecraft:damage=3,minecraft:custom_name="Excalibur",minecraft:enchantments={"minecraft:sharpness":3}]
+cmd item replace block 95 146 -30 container.1 with minecraft:diamond_sword
+cmd item replace block 94 146 -30 container.0 with minecraft:diamond 3
+cmd item replace block 95 146 -30 container.2 with minecraft:apple 2
 
 # The imported merchant: the UUID the store names, none of our tags
 cmd summon minecraft:villager 96.5 146 -26.5 {UUID:[I\;1,2,3,4],NoAI:1b,NoGravity:1b,Tags:["paper"]}
@@ -12,17 +22,161 @@ expect commands.execute.conditional.pass
 clear-chat
 cmd damage @e[type=minecraft:villager,tag=paper,limit=1] 100 minecraft:player_attack by Tester
 expect commands.damage.invulnerable
-# right click opens its shop, and a click in it buys
-cmd give @s minecraft:coal 2
+
+# Only the owner opens a linked chest, either half of it, and nobody else breaks it
+use 94 146 -30
+expect No permission.
+expect-no-window
+clear-chat
+use 95 146 -30
+expect No permission.
+expect-no-window
+clear-chat
+break 95 146 -30
+expect No permission.
+cmd execute if block 95 146 -30 minecraft:chest run say half-stands.
+expect half-stands.
+
+# right click opens its shop; no payment, no goods
+interact-last
+click 1
+expect You do not have the required barter items.
+cmd execute store result score n t run clear @s minecraft:diamond 0
+cmd execute if score n t matches 0 run say poor-diamond=0.
+expect poor-diamond=0.
+cmd execute store result score n t run execute if items block 94 146 -30 container.* minecraft:diamond
+cmd execute if score n t matches 3 run say poor-stock=3.
+expect poor-stock=3.
+close
+cmd give @s minecraft:coal 3
 wait 1
 interact-last
+click 1
+expect Purchased 1x minecraft:diamond for 2x minecraft:coal.
+cmd execute store result score n t run clear @s minecraft:diamond 0
+cmd execute if score n t matches 1 run say one-diamond=1.
+expect one-diamond=1.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 1 run say one-coal=1.
+expect one-coal=1.
+cmd execute store result score n t run execute if items block 94 146 -30 container.* minecraft:diamond
+cmd execute if score n t matches 2 run say one-stock=2.
+expect one-stock=2.
+cmd execute store result score n t run execute if items block 99 146 -30 container.* minecraft:coal
+cmd execute if score n t matches 2 run say one-till=2.
+expect one-till=2.
+# a second click with too little left
+click 1
+expect You do not have the required barter items.
+cmd execute store result score n t run clear @s minecraft:diamond 0
+cmd execute if score n t matches 1 run say two-diamond=1.
+expect two-diamond=1.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 1 run say two-coal=1.
+expect two-coal=1.
+cmd execute store result score n t run execute if items block 94 146 -30 container.* minecraft:diamond
+cmd execute if score n t matches 2 run say two-stock=2.
+expect two-stock=2.
+cmd execute store result score n t run execute if items block 99 146 -30 container.* minecraft:coal
+cmd execute if score n t matches 2 run say two-till=2.
+expect two-till=2.
+# right click is eight: more than there is (the stored picture's five and the far chest count for nothing)
+click 1 1
+expect Insufficient stock for bulk purchase (2/8 available). A supply chest is not loaded.
+
+# The item with components: exactly it leaves the chest, never the plain sword beside it
+cmd give @s minecraft:emerald 4
+wait 1
+click 2
+expect Purchased 1x minecraft:diamond_sword for 2x minecraft:emerald.
+cmd execute store result score n t run execute if items entity @s container.* minecraft:diamond_sword[minecraft:damage=3,minecraft:custom_name="Excalibur",minecraft:enchantments={"minecraft:sharpness":3}]
+cmd execute if score n t matches 1 run say sword-mine=1.
+expect sword-mine=1.
+cmd execute store result score n t run execute if items block 95 146 -30 container.0 *
+cmd execute if score n t matches 0 run say sword-gone=0.
+expect sword-gone=0.
+cmd execute store result score n t run execute if items block 95 146 -30 container.* minecraft:diamond_sword
+cmd execute if score n t matches 1 run say sword-plain=1.
+expect sword-plain=1.
+click 2
+expect Insufficient stock for bulk purchase (0/1 available).
+cmd execute store result score n t run clear @s minecraft:emerald 0
+cmd execute if score n t matches 2 run say sword-emerald=2.
+expect sword-emerald=2.
+
+# A price in items with components: plain ones of that material don't pay
+cmd give @s minecraft:gold_nugget 5
+wait 1
 click 0
-expect Purchased 1x minecraft:iron_ingot for 2x minecraft:coal.
-# the items really moved: one ingot in, no coal left
-clear-chat
-cmd clear @s minecraft:iron_ingot 0
-expect commands.clear.test.single
+expect You do not have the required barter items.
+cmd give @s minecraft:gold_nugget[minecraft:custom_name="Token"]
+wait 1
+click 0
+expect Purchased 1x minecraft:apple for 1x minecraft:gold_nugget.
+cmd execute store result score n t run clear @s minecraft:gold_nugget 0
+cmd execute if score n t matches 5 run say plain-nugget=5.
+expect plain-nugget=5.
+cmd execute store result score n t run execute if items block 99 146 -30 container.* minecraft:gold_nugget[minecraft:custom_name="Token"]
+cmd execute if score n t matches 1 run say till-token=1.
+expect till-token=1.
+
+# No room for the goods: nothing is paid
+cmd clear @s
+cmd give @s minecraft:coal 3
+cmd give @s minecraft:stone 2240
+wait 1
+click 1
+expect You do not have enough inventory space.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 3 run say room-coal=3.
+expect room-coal=3.
+cmd execute store result score n t run execute if items block 94 146 -30 container.* minecraft:diamond
+cmd execute if score n t matches 2 run say room-stock=2.
+expect room-stock=2.
 close
+cmd clear @s
+
+# A second buyer pays from their own inventory and gets the goods
+await buyer-ready
+cmd give Buyer minecraft:coal 7
+cmd give @s minecraft:coal 9
+wait 1
+cmd say go-buyer
+await buyer-done
+cmd execute store result score n t run clear Buyer minecraft:diamond 0
+cmd execute if score n t matches 1 run say b-diamond=1.
+expect b-diamond=1.
+cmd execute store result score n t run clear Buyer minecraft:coal 0
+cmd execute if score n t matches 5 run say b-coal=5.
+expect b-coal=5.
+cmd execute store result score n t run clear @s minecraft:diamond 0
+cmd execute if score n t matches 0 run say t-diamond=0.
+expect t-diamond=0.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 9 run say t-coal=9.
+expect t-coal=9.
+cmd execute store result score n t run execute if items block 94 146 -30 container.* minecraft:diamond
+cmd execute if score n t matches 1 run say b-stock=1.
+expect b-stock=1.
+cmd execute store result score n t run execute if items block 99 146 -30 container.* minecraft:coal
+cmd execute if score n t matches 4 run say b-till=4.
+expect b-till=4.
+
+# A shop whose return chest is not loaded sells nothing
+cmd setblock 91 146 -30 minecraft:chest
+cmd item replace block 91 146 -30 container.0 with minecraft:iron_ingot 4
+wait 1
+cmd ml buy FarTill minecraft:iron_ingot 1
+expect The return chest is not loaded
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 9 run say far-coal=9.
+expect far-coal=9.
+cmd execute store result score n t run execute if items block 91 146 -30 container.* minecraft:iron_ingot
+cmd execute if score n t matches 4 run say far-stock=4.
+expect far-stock=4.
+
+cmd tp @s 96.5 146 -24.5
+wait 2
 
 # An unrelated villager right beside the post is not adopted, not protected and not a shop
 cmd summon minecraft:villager 97.5 146 -26.5 {NoAI:1b,NoGravity:1b,Tags:["bystander"]}

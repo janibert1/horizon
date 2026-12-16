@@ -1,4 +1,4 @@
-# hp-client script for MerchantLink: Spawn, Linking, Pricing, Rollback, GUI & Purchases
+# hp-client script for MerchantLink: Spawn, Linking, Pricing, Rollback, GUI & Purchases, against the real chests
 wait 1
 cmd ml status
 expect You do not have a merchant.
@@ -24,6 +24,7 @@ clear-chat
 cmd execute if entity @e[type=minecraft:villager,tag=bystander]
 expect commands.execute.conditional.fail
 
+cmd scoreboard objectives add t dummy
 cmd setblock 96 144 -30 minecraft:chest
 cmd setblock 96 144 -28 minecraft:chest
 
@@ -37,48 +38,84 @@ expect Left-click the chest to link as your Return chest.
 break 96 144 -28
 expect Return chest linked.
 
+# Stock is what is in the supply chest: no command makes any
 cmd ml stock add supply1 minecraft:iron_ingot 10
-expect Added 10x minecraft:iron_ingot to supply1.
+expect Stock is what is in your supply chests
+cmd item replace block 96 144 -30 container.0 with minecraft:iron_ingot 10
+wait 1
 
 cmd ml price minecraft:iron_ingot minecraft:coal 2 1
 expect Price set: 1x minecraft:iron_ingot costs 2x minecraft:coal.
+cmd ml price minecraft:iron_ingot minecraft:coal 0 1
+expect '0' is not a positive number.
+cmd ml price minecraft:iron_ingot minecraft:coal 2 0
+expect '0' is not a positive number.
 
 cmd ml status
 expect 1 supply chests, 1 return chest, 1 listings.
 
-# Rollback test 1: Buyer has 0 coal, buy fails, inventory untouched
+# Refusals move nothing
 cmd ml buy Tester minecraft:iron_ingot 1
 expect You do not have the required barter items.
-
-# Rollback test 2: Buyer has 50 coal, tries to buy 20 (stock is only 10), buy fails, coal untouched
 cmd give @s minecraft:coal 50
 wait 1
 cmd ml buy Tester minecraft:iron_ingot 20
 expect Insufficient stock for bulk purchase (10/20 available).
 
-# Rollback test 3: Return chest is full, buy fails, coal untouched
-cmd ml test fill_return
-expect Return chest filled to maximum capacity.
+# the return chest is really full
+cmd data merge block 96 144 -28 {Items:[{Slot:0b,id:"minecraft:cobblestone",count:64},{Slot:1b,id:"minecraft:cobblestone",count:64},{Slot:2b,id:"minecraft:cobblestone",count:64},{Slot:3b,id:"minecraft:cobblestone",count:64},{Slot:4b,id:"minecraft:cobblestone",count:64},{Slot:5b,id:"minecraft:cobblestone",count:64},{Slot:6b,id:"minecraft:cobblestone",count:64},{Slot:7b,id:"minecraft:cobblestone",count:64},{Slot:8b,id:"minecraft:cobblestone",count:64},{Slot:9b,id:"minecraft:cobblestone",count:64},{Slot:10b,id:"minecraft:cobblestone",count:64},{Slot:11b,id:"minecraft:cobblestone",count:64},{Slot:12b,id:"minecraft:cobblestone",count:64},{Slot:13b,id:"minecraft:cobblestone",count:64},{Slot:14b,id:"minecraft:cobblestone",count:64},{Slot:15b,id:"minecraft:cobblestone",count:64},{Slot:16b,id:"minecraft:cobblestone",count:64},{Slot:17b,id:"minecraft:cobblestone",count:64},{Slot:18b,id:"minecraft:cobblestone",count:64},{Slot:19b,id:"minecraft:cobblestone",count:64},{Slot:20b,id:"minecraft:cobblestone",count:64},{Slot:21b,id:"minecraft:cobblestone",count:64},{Slot:22b,id:"minecraft:cobblestone",count:64},{Slot:23b,id:"minecraft:cobblestone",count:64},{Slot:24b,id:"minecraft:cobblestone",count:64},{Slot:25b,id:"minecraft:cobblestone",count:64},{Slot:26b,id:"minecraft:cobblestone",count:64}]}
+wait 1
 cmd ml buy Tester minecraft:iron_ingot 1
 expect Return chest cannot hold payment for that bulk purchase.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 50 run say full-coal=50.
+expect full-coal=50.
+cmd execute store result score n t run execute if items block 96 144 -30 container.* minecraft:iron_ingot
+cmd execute if score n t matches 10 run say full-supply=10.
+expect full-supply=10.
+cmd execute store result score n t run clear @s minecraft:iron_ingot 0
+cmd execute if score n t matches 0 run say full-iron=0.
+expect full-iron=0.
+cmd data merge block 96 144 -28 {Items:[]}
+wait 1
 
-# Reset return chest for legitimate trades
-cmd ml unlink return
-expect return chest unlinked.
-cmd ml link return
-expect Left-click the chest to link as your Return chest.
-break 96 144 -28
-expect Return chest linked.
-
-# Successful purchase via /ml buy
+# A trade: the goods leave the supply chest and the payment is in the return chest
 cmd ml buy Tester minecraft:iron_ingot 2
 expect Purchased 2x minecraft:iron_ingot for 4x minecraft:coal.
+cmd execute store result score n t run clear @s minecraft:iron_ingot 0
+cmd execute if score n t matches 2 run say buy-iron=2.
+expect buy-iron=2.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 46 run say buy-coal=46.
+expect buy-coal=46.
+cmd execute store result score n t run execute if items block 96 144 -30 container.* minecraft:iron_ingot
+cmd execute if score n t matches 8 run say buy-supply=8.
+expect buy-supply=8.
+cmd execute store result score n t run execute if items block 96 144 -28 container.* minecraft:coal
+cmd execute if score n t matches 4 run say buy-till=4.
+expect buy-till=4.
 
-# Shop GUI & menu click path test (buying 1 via menu click)
+# Shop GUI & menu click path
 cmd ml shop Tester
 expect Shop GUI opened.
 cmd ml test click 0 0 0
 expect Purchased 1x minecraft:iron_ingot for 2x minecraft:coal.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 44 run say click-coal=44.
+expect click-coal=44.
+cmd execute store result score n t run execute if items block 96 144 -30 container.* minecraft:iron_ingot
+cmd execute if score n t matches 7 run say click-supply=7.
+expect click-supply=7.
+cmd execute store result score n t run execute if items block 96 144 -28 container.* minecraft:coal
+cmd execute if score n t matches 6 run say click-till=6.
+expect click-till=6.
+# the drop key and number keys are not orders
+cmd ml test click 0 0 4
+cmd ml test click 0 2 2
+expect-none Purchased
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 44 run say drop-coal=44.
+expect drop-coal=44.
 
 # Management GUI & menu click path test (unlinking supply chest via menu click)
 cmd ml manage

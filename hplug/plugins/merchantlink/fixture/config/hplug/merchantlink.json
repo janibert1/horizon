@@ -1,9 +1,258 @@
-{"state": {"profiles": {"000000000000000000000000000000aa": {
-  "owner_uuid": "000000000000000000000000000000aa", "owner_name": "PaperOwner",
-  "merchant_uuid": "00000001-0000-0002-0000-000300000004",
-  "merchant_pos": {"dim": "minecraft:overworld", "x": 96.5, "y": 146.0, "z": -26.5},
-  "supply_chests": [{"pos": {"dim": "minecraft:overworld", "x": 1000, "y": 100, "z": 1000}, "kind": "Supply",
-    "contents": [{"item": "minecraft:iron_ingot", "count": 5}]}],
-  "return_chest": {"pos": {"dim": "minecraft:overworld", "x": 1002, "y": 100, "z": 1000}, "kind": "Return", "contents": []},
-  "listings": {"minecraft:iron_ingot": {"item_key": "minecraft:iron_ingot",
-    "product": {"item": "minecraft:iron_ingot", "count": 1}, "cost": {"item": "minecraft:coal", "count": 2}}}}}}}
+{
+ "state": {
+  "profiles": {
+   "000000000000000000000000000000aa": {
+    "owner_uuid": "000000000000000000000000000000aa",
+    "owner_name": "PaperOwner",
+    "merchant_uuid": "00000001-0000-0002-0000-000300000004",
+    "merchant_pos": {
+     "dim": "minecraft:overworld",
+     "x": 96.5,
+     "y": 146.0,
+     "z": -26.5
+    },
+    "supply_chests": [
+     {
+      "pos": {
+       "dim": "minecraft:overworld",
+       "x": 94,
+       "y": 146,
+       "z": -30
+      },
+      "kind": "Supply",
+      "size": 54,
+      "slot_index": 0,
+      "contents": [
+       {
+        "item": "minecraft:diamond",
+        "count": 5,
+        "slot": 27
+       }
+      ]
+     },
+     {
+      "pos": {
+       "dim": "minecraft:overworld",
+       "x": 1000,
+       "y": 100,
+       "z": 1000
+      },
+      "kind": "Supply",
+      "size": 27,
+      "slot_index": 1,
+      "contents": []
+     }
+    ],
+    "return_chest": {
+     "pos": {
+      "dim": "minecraft:overworld",
+      "x": 99,
+      "y": 146,
+      "z": -30
+     },
+     "kind": "Return",
+     "size": 27,
+     "slot_index": 0,
+     "contents": []
+    },
+    "listings": {
+     "rO0ABXdiamond==": {
+      "item_key": "rO0ABXdiamond==",
+      "product": {
+       "item": "minecraft:diamond",
+       "count": 1
+      },
+      "cost": {
+       "item": "minecraft:coal",
+       "count": 2
+      }
+     },
+     "rO0ABXsword==": {
+      "item_key": "rO0ABXsword==",
+      "product": {
+       "item": "minecraft:diamond_sword",
+       "count": 1,
+       "snbt": "{id:\"minecraft:diamond_sword\",count:1,components:{\"minecraft:damage\":3,\"minecraft:custom_name\":\"Excalibur\",\"minecraft:enchantments\":{\"minecraft:sharpness\":3}}}"
+      },
+      "cost": {
+       "item": "minecraft:emerald",
+       "count": 2
+      }
+     },
+     "rO0ABXapple==": {
+      "item_key": "rO0ABXapple==",
+      "product": {
+       "item": "minecraft:apple",
+       "count": 1
+      },
+      "cost": {
+       "item": "minecraft:gold_nugget",
+       "count": 1,
+       "snbt": "{id:\"minecraft:gold_nugget\",count:1,components:{\"minecraft:custom_name\":\"Token\"}}"
+      }
+     }
+    }
+   },
+   "000000000000000000000000000000bb": {
+    "owner_uuid": "000000000000000000000000000000bb",
+    "owner_name": "FarTill",
+    "merchant_uuid": null,
+    "merchant_pos": null,
+    "supply_chests": [
+     {
+      "pos": {
+       "dim": "minecraft:overworld",
+       "x": 91,
+       "y": 146,
+       "z": -30
+      },
+      "kind": "Supply",
+      "size": 27,
+      "slot_index": 0,
+      "contents": []
+     }
+    ],
+    "return_chest": {
+     "pos": {
+      "dim": "minecraft:overworld",
+      "x": 1000,
+      "y": 100,
+      "z": 1002
+     },
+     "kind": "Return",
+     "size": 27,
+     "slot_index": 0,
+     "contents": []
+    },
+    "listings": {
+     "minecraft:iron_ingot": {
+      "item_key": "minecraft:iron_ingot",
+      "product": {
+       "item": "minecraft:iron_ingot",
+       "count": 1
+      },
+      "cost": {
+       "item": "minecraft:coal",
+       "count": 1
+      }
+     }
+    }
+   },
+   "000000000000000000000000000000cc": {
+    "owner_uuid": "000000000000000000000000000000cc",
+    "owner_name": "NetherMerchant",
+    "merchant_uuid": "00000005-0000-0006-0000-000700000008",
+    "merchant_pos": {
+     "dim": "minecraft:the_nether",
+     "x": 8.5,
+     "y": 120.0,
+     "z": 8.5
+    },
+    "supply_chests": [],
+    "return_chest": {
+     "pos": {
+      "dim": "minecraft:the_nether",
+      "x": 10,
+      "y": 120,
+      "z": 12
+     },
+     "kind": "Return",
+     "size": 27,
+     "slot_index": 0,
+     "contents": []
+    },
+    "listings": {}
+   },
+   "000000000000000000000000000000dd": {
+    "owner_uuid": "000000000000000000000000000000dd",
+    "owner_name": "NetherTill",
+    "merchant_uuid": null,
+    "merchant_pos": null,
+    "supply_chests": [
+     {
+      "pos": {
+       "dim": "minecraft:overworld",
+       "x": 91,
+       "y": 146,
+       "z": -30
+      },
+      "kind": "Supply",
+      "size": 27,
+      "slot_index": 0,
+      "contents": []
+     }
+    ],
+    "return_chest": {
+     "pos": {
+      "dim": "minecraft:the_nether",
+      "x": 10,
+      "y": 120,
+      "z": 10
+     },
+     "kind": "Return",
+     "size": 27,
+     "slot_index": 0,
+     "contents": []
+    },
+    "listings": {
+     "minecraft:iron_ingot": {
+      "item_key": "minecraft:iron_ingot",
+      "product": {
+       "item": "minecraft:iron_ingot",
+       "count": 1
+      },
+      "cost": {
+       "item": "minecraft:coal",
+       "count": 1
+      }
+     }
+    }
+   },
+   "000000000000000000000000000000ee": {
+    "owner_uuid": "000000000000000000000000000000ee",
+    "owner_name": "ShutNether",
+    "merchant_uuid": null,
+    "merchant_pos": null,
+    "supply_chests": [
+     {
+      "pos": {
+       "dim": "minecraft:overworld",
+       "x": 91,
+       "y": 146,
+       "z": -30
+      },
+      "kind": "Supply",
+      "size": 27,
+      "slot_index": 0,
+      "contents": []
+     }
+    ],
+    "return_chest": {
+     "pos": {
+      "dim": "minecraft:the_nether",
+      "x": 4000,
+      "y": 120,
+      "z": 4000
+     },
+     "kind": "Return",
+     "size": 27,
+     "slot_index": 0,
+     "contents": []
+    },
+    "listings": {
+     "minecraft:iron_ingot": {
+      "item_key": "minecraft:iron_ingot",
+      "product": {
+       "item": "minecraft:iron_ingot",
+       "count": 1
+      },
+      "cost": {
+       "item": "minecraft:coal",
+       "count": 1
+      }
+     }
+    }
+   }
+  }
+ }
+}

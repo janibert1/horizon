@@ -1,0 +1,24 @@
+# hp-client script for MerchantLink: a player who is not an op cannot make stock out of nothing
+# partner: Buyer buyer4.partner
+wait 1
+cmd scoreboard objectives add t dummy
+cmd setblock 96 144 -40 minecraft:chest
+cmd setblock 96 144 -42 minecraft:chest
+await mint-ready
+cmd clear Buyer
+cmd give Buyer minecraft:dirt 1
+wait 1
+cmd say go-mint
+await mint-done
+cmd execute store result score n t run clear Buyer minecraft:diamond 0
+cmd execute if score n t matches 0 run say mint-diamond=0.
+expect mint-diamond=0.
+cmd execute store result score n t run clear Buyer minecraft:dirt 0
+cmd execute if score n t matches 1 run say mint-dirt=1.
+expect mint-dirt=1.
+cmd execute store result score n t run execute if items block 96 144 -40 container.* minecraft:diamond
+cmd execute if score n t matches 0 run say mint-stock=0.
+expect mint-stock=0.
+cmd execute store result score n t run execute if items block 96 144 -42 container.* minecraft:dirt
+cmd execute if score n t matches 0 run say mint-till=0.
+expect mint-till=0.

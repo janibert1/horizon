@@ -1,0 +1,8 @@
+# the second buyer of test3.script
+wait 6
+chat buyer-ready
+await go-buyer
+cmd ml buy PaperOwner minecraft:diamond 1
+expect Purchased 1x minecraft:diamond for 2x minecraft:coal.
+chat buyer-done
+wait 2
