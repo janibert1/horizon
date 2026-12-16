@@ -17,9 +17,9 @@ expect Tester is not muted.
 # the plugin's /unmute also lifts a mute the chat filter (on by default) holds
 clear-chat
 cmd tempmute Tester 1h
-expect horizon.moderation
+expect Muted Tester for 60 minutes
 clear-chat
 cmd unmute Tester
-expect horizon.moderation.unmuted
+expect Unmuted Tester
 chat free again
 expect free again
