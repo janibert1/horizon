@@ -75,7 +75,7 @@ impl Reply {
 }
 
 /// The operator level the mute commands need, as `/ban`'s.
-const MUTE_LEVEL: u8 = 3;
+pub(super) const MUTE_LEVEL: u8 = 3;
 
 /// The commands of `mute_command`.
 pub(super) const MUTE_COMMANDS: [&str; 4] = ["mute", "tempmute", "mutelist", "unmute"];

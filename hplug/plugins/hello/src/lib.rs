@@ -3,6 +3,8 @@ use hplug::{json, Plugin};
 
 static BLOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ADV_ECHO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The window `/menutest` opened: every plugin hears every menu's clicks.
+static MENU: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MIN);
 
 pub fn plugin() -> Plugin {
     Plugin::new("hello")
@@ -70,6 +72,21 @@ pub fn plugin() -> Plugin {
             ctx.run_later(2, |_| panic!("deliberate test panic in a tick task"));
             ctx.reply("panic scheduled");
             Ok(())
+        })
+        .command("menutest", 2, |ctx, _| {
+            let viewer = ctx.player().uuid;
+            // menus are refused while the player's state is swapped in (this command): next tick
+            ctx.run_later(1, move |c| {
+                if let Some(window) = c.host.open_menu(viewer, 1, hplug::Message::literal("Menu test"), vec![None; 9]) {
+                    MENU.store(window, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+            Ok(())
+        })
+        .on_menu_click(|ctx, window, slot, _button, _mode| {
+            if window == MENU.load(std::sync::atomic::Ordering::SeqCst) {
+                ctx.reply(format!("menu slot {slot} clicked"));
+            }
         })
         .command("permtest", 0, |ctx, _| {
             let p = ctx.player().clone();

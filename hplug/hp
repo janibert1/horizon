@@ -67,7 +67,7 @@ static MOD_API_LEVEL: [u8; horizon_mods::api_level::MARK.len()] = horizon_mods::
 
 fn main() {{
     std::hint::black_box(&MOD_API_LEVEL);
-    let plugins = vec![{items}];
+    let plugins: Vec<hplug::Plugin> = vec![{items}];
     let ids: Vec<&'static str> = plugins.iter().map(|p| &*Box::leak(p.id().to_owned().into_boxed_str())).collect();
     horizon_client::mod_api::name_mods(Box::leak(ids.into_boxed_slice()));
     let mods: horizon_client::mod_api::Mods = plugins.into_iter().map(|p| Box::new(p) as Box<dyn horizon_client::mod_api::Hooks>).collect::<Vec<_>>().into();
@@ -147,6 +147,12 @@ def cmd_run(d):
     print(f"starting server in {srv} on 127.0.0.1:{PORT} (Ctrl-C stops it)")
     os.execv(hs, [hs, "run", "--dir", str(srv)])
 
+DROPPED = "a native mod's command was left out: "
+
+def dropped_commands(log):
+    """The commands the server's log says it did not take (engine command tree, hplug duplicates)."""
+    return {l.split(DROPPED, 1)[1].strip() for l in log.splitlines() if DROPPED in l}
+
 def read_script(path):
     """-> (client name, expect_refused or None, script text). Directives are comments:
     '# client: NAME' and '# expect-refused: TEXT'."""
@@ -168,7 +174,7 @@ def cmd_test(names):
     cmd_build()
     names = names or [n for n in plugin_names() if (PLUGINS / n / "test.script").exists()]
     scripts_of = lambda n: sorted((PLUGINS / n).glob("test*.script"))
-    failed = []
+    failed, dropped = [], set()
     for n in names:
         # A prior server can still be flushing its world when its supervisor exits.
         # Reserve a fresh loopback port for this independent throwaway server.
@@ -241,7 +247,11 @@ def cmd_test(names):
             try: os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError: pass
             f.close()
-    sys.exit(1 if failed else 0)
+            dropped.update(dropped_commands(log.read_text(errors="replace")))
+    # A command the engine refused runs nowhere (or somewhere else): every linked plugin's counts.
+    if dropped:
+        print("[FAIL] commands left out:\n  " + "\n  ".join(sorted(dropped)))
+    sys.exit(1 if failed or dropped else 0)
 
 def main():
     a = sys.argv[1:]

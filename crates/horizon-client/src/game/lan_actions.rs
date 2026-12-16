@@ -3711,12 +3711,22 @@ impl Game<'_> {
             return;
         }
         // The chat filter's mute commands (game/chat_filter.rs), on servers that filter.
+        // A mod's command of one of these names replaces Horizon's (`yield_to_mods`).
+        let modded = Self::native_command_level(host, words[0]).is_some();
         if super::chat_filter::MUTE_COMMANDS.contains(&words[0]) && host.hub.chat_filter_on() {
-            self.guest_mute_command(host, conn, &words);
-            return;
+            if !modded {
+                self.guest_mute_command(host, conn, &words);
+                return;
+            }
+            // The mod's `/unmute` still lifts a mute the filter holds.
+            if host.hub.guest(conn).is_some_and(|g| g.permission >= super::chat_filter::MUTE_LEVEL)
+                && filter_muted(host, &words)
+            {
+                self.guest_mute_command(host, conn, &words);
+            }
         }
         // Horizon's `/tempban` (game/tempban.rs), on dedicated servers.
-        if super::tempban::TEMPBAN_COMMANDS.contains(&words[0]) && self.server_lists.is_some() {
+        if super::tempban::TEMPBAN_COMMANDS.contains(&words[0]) && !modded && self.server_lists.is_some() {
             self.guest_tempban_command(host, conn, &words);
             return;
         }
@@ -3736,12 +3746,13 @@ impl Game<'_> {
         };
         self.native_player_command_level(uuid, &name, line, &mut permission);
         let permission = permission.min(4);
-        if let Some(level) = Self::native_command_level(host, line)
+        // `command` keeps the second slash of `//name`, so vanilla's `/name` is told apart.
+        if let Some(level) = Self::native_command_level(host, command)
             && (permission >= level || Self::native_command_node(host, line).is_some())
         {
             host.commands.push(GuestCommand {
                 conn,
-                command: command.trim_start_matches('/').to_owned(),
+                command: command.to_owned(),
                 permission,
                 integrated,
                 quiet: false,
@@ -6229,6 +6240,11 @@ fn captured_block_break(sound: &horizon_client::audio::CapturedSound, blocks: &[
         && blocks
             .iter()
             .any(|b| (0..3).all(|k| (b[k] + 0.5 - sound.position[k]).abs() < 1e-6))
+}
+
+/// Whether `words` is `unmute <name>` for someone the chat filter has muted.
+fn filter_muted(host: &LanHost, words: &[&str]) -> bool {
+    matches!(words, ["unmute", name] if host.hub.mutes().iter().any(|m| m.name.eq_ignore_ascii_case(name)))
 }
 
 /// ClientboundSwingAnimationPacket: the hand and the animation (its type and

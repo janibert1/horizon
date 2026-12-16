@@ -1,0 +1,7 @@
+# ctx.reply from a menu click answers the player who clicked, not the server chat
+# partner: Watcher testz_watcher.partner
+wait 4
+cmd menutest
+wait 2
+click 0
+expect menu slot 0 clicked

@@ -614,6 +614,14 @@ impl Lists {
             || self.white.contains(user)
             || self.bypasses_whitelist(user.id)
     }
+    /// Who of `online` an enforced whitelist sends away: not on `whitelist.json`, and without a
+    /// `whitelist-bypass.txt` prefix, which let them in. Operators are not spared here.
+    fn unlisted(&self, online: impl Iterator<Item = NameAndId>) -> Vec<u128> {
+        online
+            .filter(|p| !self.white.contains(p) && !self.bypasses_whitelist(p.id))
+            .map(|p| p.id)
+            .collect()
+    }
     fn bypasses_whitelist(&self, id: u128) -> bool {
         let id = horizon_protocol::crypto::uuid_string(id);
         self.whitelist_bypass
@@ -1857,9 +1865,14 @@ impl Game<'_> {
             }
             "whitelist" => self.console_whitelist(state, &rest),
             // The chat filter's (game/chat_filter.rs), on servers that filter.
+            // A mod's command of the same name replaces it; its `/unmute` still lifts
+            // a mute the filter holds.
             command
                 if super::chat_filter::MUTE_COMMANDS.contains(&command)
-                    && self.lan.as_ref().is_some_and(|h| h.hub.chat_filter_on()) =>
+                    && self.lan.as_ref().is_some_and(|h| {
+                        h.hub.chat_filter_on()
+                            && Self::native_command_level(h, command).is_none()
+                    }) =>
             {
                 if let Some(mut host) = self.lan.take() {
                     let words: Vec<&str> = [command].into_iter().chain(rest).collect();
@@ -1871,7 +1884,13 @@ impl Game<'_> {
                 }
             }
             // Horizon's temporary ban (game/tempban.rs), as an operator's `/tempban`.
-            command if super::tempban::TEMPBAN_COMMANDS.contains(&command) => {
+            command
+                if super::tempban::TEMPBAN_COMMANDS.contains(&command)
+                    && self
+                        .lan
+                        .as_ref()
+                        .is_none_or(|h| Self::native_command_level(h, command).is_none()) =>
+            {
                 if let Some(mut host) = self.lan.take() {
                     let words: Vec<&str> = [command].into_iter().chain(rest).collect();
                     let replies = self.tempban_command(&mut host, &words, "Server");
@@ -2063,6 +2082,20 @@ impl Game<'_> {
                 ));
             }
             _ => {
+                // The mod's `/unmute` still lifts a mute the chat filter holds.
+                if command == "unmute"
+                    && rest.len() == 1
+                    && self.lan.as_ref().is_some_and(|h| {
+                        h.hub.mutes().iter().any(|m| m.name.eq_ignore_ascii_case(rest[0]))
+                    })
+                    && let Some(mut host) = self.lan.take()
+                {
+                    let replies = self.mute_command(&mut host, &["unmute", rest[0]], "Server");
+                    self.lan = Some(host);
+                    for reply in replies {
+                        self.console_reply(reply.text());
+                    }
+                }
                 // The game's dispatcher, captured for the console.
                 self.chat_capture = Some(Vec::new());
                 // A command a native mod registered goes to the mods first,
@@ -2233,8 +2266,7 @@ impl Game<'_> {
     }
 
     /// MinecraftServer.kickUnlistedPlayers: with `enforce-whitelist` and the
-    /// whitelist on, whoever is online and not on the whitelist file is
-    /// disconnected (operators are not spared here).
+    /// whitelist on, whoever is online and `Lists::unlisted` is disconnected.
     pub(super) fn kick_unlisted_players(&mut self, lists: &Arc<Mutex<Lists>>) {
         let unlisted: Vec<u128> = {
             let l = lists.lock().unwrap();
@@ -2244,17 +2276,10 @@ impl Game<'_> {
             if !(l.enforce_whitelist && l.use_whitelist) {
                 return;
             }
-            host.hub
-                .guests
-                .iter()
-                .filter(|g| {
-                    !l.white.contains(&NameAndId {
-                        id: g.uuid,
-                        name: g.name.clone(),
-                    })
-                })
-                .map(|g| g.uuid)
-                .collect()
+            l.unlisted(host.hub.guests.iter().map(|g| NameAndId {
+                id: g.uuid,
+                name: g.name.clone(),
+            }))
         };
         for uuid in unlisted {
             self.kick_uuid(
@@ -2673,6 +2698,38 @@ mod tests {
             assert_log_lines(&fs::read_to_string(home.join("logs/latest.log")).unwrap());
             fs::remove_dir_all(home).unwrap();
         }
+    }
+
+    /// `enforce-whitelist` keeps those a `whitelist-bypass.txt` prefix admitted: they are never on
+    /// `whitelist.json`.
+    #[test]
+    fn an_enforced_whitelist_keeps_bypassed_players() {
+        use super::{Lists, NameAndId};
+        let dir = std::env::temp_dir().join(format!("horizon-enforce-{}", std::process::id()));
+        let lists = Lists {
+            ops: super::OpList::new(dir.join("ops.json")),
+            white: super::WhiteList::new(dir.join("whitelist.json")),
+            bans: super::BanList::new(dir.join("banned-players.json")),
+            ip_bans: super::IpBanList::new(dir.join("banned-ips.json")),
+            use_whitelist: true,
+            enforce_whitelist: true,
+            op_level: 4,
+            player_idle_timeout: 0,
+            stop: false,
+            autosave: true,
+            whitelist_bypass: vec!["00000000-0000-0000-0009-".into()],
+        };
+        let player = |id: u128, name: &str| NameAndId {
+            id,
+            name: name.into(),
+        };
+        let bedrock = player(0x0009_0000_0000_03e9, ".Rig_Kid_7");
+        let stranger = player(0x1234_5678_9abc_def0_1234_5678_9abc_def0, "Stranger");
+        assert!(lists.whitelisted(&bedrock), "admitted at login");
+        assert_eq!(
+            lists.unlisted([bedrock, stranger.clone()].into_iter()),
+            [stranger.id]
+        );
     }
 
     /// A temporary ban (`/tempban`, the chat filter's) keeps the player out and says when it ends;

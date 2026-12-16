@@ -846,6 +846,7 @@ pub fn plugin() -> Plugin {
             .command("tptoggle", 0, cmd_tptoggle)
             .command("back", 0, cmd_back)
             .alias("return")
+            .over_vanilla() // vanilla has /return (for functions); Essentials takes it, as on Paper
             .command("r <message:text>", 0, cmd_r)
             .alias("reply")
             .command("nick <nick:word> [player:word]", 0, cmd_nick)

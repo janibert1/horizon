@@ -2346,16 +2346,13 @@ pub fn plugin() -> Plugin {
         "schem",
         "cancel",
     ] {
-        // SDK command routing ignores leading slashes, so //fill would shadow (and break) vanilla /fill:
-        // `//fill` is not registered (known gap, `//fillr` and `//drain` etc. are); vanilla /fill keeps working.
-        if name == "fill" {
-            continue;
+        p = p.command(&format!("/{name} [args:text]"), 0, move |ctx, a| {
+            command(ctx, name, a)
+        });
+        // Vanilla keeps its own `/fill`, `/perf` and `/rotate`; only the `//` forms are WorldEdit's.
+        if !matches!(name, "fill" | "perf" | "rotate") {
+            p = p.alias(name);
         }
-        p = p
-            .command(&format!("/{name} [args:text]"), 0, move |ctx, a| {
-                command(ctx, name, a)
-            })
-            .alias(name);
     }
     p
 }

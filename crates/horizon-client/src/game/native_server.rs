@@ -144,6 +144,20 @@ fn typed_words(line: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The level of the mods' root that the first typed word (`name`) runs. A mod's
+/// `//name` (the root `/name`) also answers a bare `name`, unless vanilla has
+/// that one: `/rotate` stays vanilla's beside WorldEdit's `//rotate`.
+fn root_level(
+    levels: &HashMap<String, u8>,
+    name: &str,
+    vanilla: impl Fn(&str) -> bool,
+) -> Option<u8> {
+    levels
+        .get(name)
+        .copied()
+        .or_else(|| levels.get(&format!("/{name}")).copied().filter(|_| !vanilla(name)))
+}
+
 /// The literal words a usage starts with (`eco give` for `eco give <player:player>`), its root
 /// without slashes.
 fn literal_words(usage: &str) -> Vec<&str> {
@@ -188,6 +202,16 @@ fn permission_roots(usages: &[NativeCommand]) -> Vec<String> {
     roots.sort();
     roots.dedup();
     roots
+}
+
+/// Takes out of Horizon's own commands (`extras`) those a mod registers itself:
+/// the mod's replaces Horizon's (a server's own `/mute` over the chat filter's).
+pub(super) fn yield_to_mods(extras: &mut Vec<NativeCommand>, mods: &[NativeCommand]) {
+    extras.retain(|e| {
+        !mods
+            .iter()
+            .any(|m| usage_root(&m.usage) == usage_root(&e.usage))
+    });
 }
 
 /// Native mods' commands as a root in the commands report's format
@@ -1658,10 +1682,11 @@ impl Game<'_> {
         self.native_register_commands(&mut commands);
         // Horizon's own moderation commands go in the same tree, so operators' clients complete them
         // instead of showing them as unknown; the game still runs them itself (`run_guest_command`).
-        let extras = super::tempban::moderation_commands(
+        let mut extras = super::tempban::moderation_commands(
             host.hub.chat_filter_on(),
             self.server_lists.is_some(),
         );
+        yield_to_mods(&mut extras, &commands);
         commands.extend(extras.iter().cloned());
         let (tree, mut levels, problems) =
             command_tree(&commands, |name| host.hub.vanilla_command(name));
@@ -1782,10 +1807,7 @@ impl Game<'_> {
     pub(super) fn native_command_level(host: &LanHost, line: &str) -> Option<u8> {
         let name = line.split(' ').next().unwrap_or_default();
         let commands = host.native_commands.as_ref()?;
-        commands
-            .get(name)
-            .or_else(|| commands.get(&format!("/{name}")))
-            .copied()
+        root_level(commands, name, |name| host.hub.vanilla_command(name))
     }
 
     /// The permission node of the usage a mod's command line runs
@@ -1856,7 +1878,7 @@ impl Game<'_> {
             ..server_player(host, g)
         };
         let mut ran = false;
-        self.native_perform_command(&player, line, &mut ran);
+        self.native_perform_command(&player, line.trim_start_matches('/'), &mut ran);
         if !ran {
             // Registered, but no mod took it: vanilla's unknown command.
             self.native_feedback(
@@ -1898,6 +1920,39 @@ mod tests {
 
     fn tree(commands: &[NativeCommand]) -> (Value, HashMap<String, u8>, Vec<String>) {
         command_tree(commands, |name| name == "give")
+    }
+
+    #[test]
+    fn a_mods_command_replaces_horizons_own_of_that_name() {
+        let mods = [
+            NativeCommand::op("mute <player:word>", 2),
+            NativeCommand::op("unmute <player:word>", 2),
+        ];
+        let mut extras = vec![
+            NativeCommand::op("mute <player:player> [reason:text]", 3),
+            NativeCommand::op("tempmute <player:player> <duration:word>", 3),
+            NativeCommand::op("unmute <player:player>", 3),
+        ];
+        yield_to_mods(&mut extras, &mods);
+        assert_eq!(extras.len(), 1);
+        let all: Vec<NativeCommand> = mods.into_iter().chain(extras).collect();
+        let (_, levels, problems) = tree(&all);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((levels["mute"], levels["unmute"], levels["tempmute"]), (2, 2, 3));
+    }
+
+    #[test]
+    fn a_bare_vanilla_name_stays_vanillas_beside_a_mods_double_slash_one() {
+        let (_, levels, problems) = tree(&[
+            NativeCommand::new("/give [args:text]"),
+            NativeCommand::new("/set [args:text]"),
+        ]);
+        assert!(problems.is_empty(), "{problems:?}");
+        let vanilla = |name: &str| name == "give";
+        assert_eq!(root_level(&levels, "/give", vanilla), Some(0), "//give");
+        assert_eq!(root_level(&levels, "give", vanilla), None, "vanilla's /give");
+        assert_eq!(root_level(&levels, "/set", vanilla), Some(0));
+        assert_eq!(root_level(&levels, "set", vanilla), Some(0), "no vanilla /set");
     }
 
     fn stack(item: &str, count: u32) -> Option<ItemStack> {

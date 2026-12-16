@@ -71,6 +71,10 @@ expect Clipboard copied: 1 blocks
 clear-chat
 cmd /rotate 45
 expect Rotation currently requires multiples of 90 degrees
+# one slash is vanilla's /rotate, not the clipboard's
+clear-chat
+cmd rotate @s 90 0
+expect commands.rotate.success
 clear-chat
 cmd /clearclipboard
 expect Cleared
@@ -89,3 +93,10 @@ expect Schematic loaded: format-first
 clear-chat
 cmd /schem delete format-first
 expect Schematic deleted
+# //fill is WorldEdit's, /fill stays vanilla's
+clear-chat
+cmd fill 94 140 -36 94 140 -36 minecraft:glass
+expect commands.fill.success
+clear-chat
+cmd /fill stone 2 1
+expect Edit complete
