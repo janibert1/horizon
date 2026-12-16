@@ -159,6 +159,7 @@ pub fn scramble(
 static CHUNKS: AtomicU64 = AtomicU64::new(0);
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+static SKIPPED: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 static QUEUE: Mutex<VecDeque<(String, [i32; 2], u32)>> = Mutex::new(VecDeque::new());
 /// New chunks seen loading since the last tick.
 static LOADED: AtomicU64 = AtomicU64::new(0);
@@ -275,7 +276,12 @@ pub fn plugin() -> Plugin {
                 Err(e) if tries < 40 && e == "chunk not loaded" => {
                     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back((dim, chunk, tries + 1));
                 }
-                Err(e) => ctx.log(format!("scramble of {dim} {chunk:?} skipped: {e}")),
+                // once per dimension and reason: a world it cannot edit fails on every chunk
+                Err(e) => {
+                    if SKIPPED.lock().unwrap_or_else(|e| e.into_inner()).insert((dim.clone(), e.to_string())) {
+                        ctx.log(format!("scramble of {dim} {chunk:?} skipped: {e} (further chunks not logged)"));
+                    }
+                }
             }
         })
 }

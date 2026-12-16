@@ -695,6 +695,18 @@ fn merchant_stands(ctx: &mut Ctx, owner_uuid: &str, dim: &str, imported: Option<
     villagers.into_iter().any(|id| hplug::entity_info(ctx, dim, id).is_some_and(|i| i.tags.contains(&tag)))
 }
 
+/// The tags of every loaded villager in `dim`.
+fn villager_tags(ctx: &mut Ctx, dim: &str) -> std::collections::HashSet<String> {
+    let villagers: Vec<u32> = ctx
+        .host
+        .level_entities(dim)
+        .into_iter()
+        .filter(|(_, kind, _)| kind == "minecraft:villager")
+        .map(|(id, _, _)| id)
+        .collect();
+    villagers.into_iter().filter_map(|id| hplug::entity_info(ctx, dim, id)).flat_map(|i| i.tags).collect()
+}
+
 fn refresh_merchants(ctx: &mut Ctx) {
     let posts: Vec<StoredPos> = with_state(ctx, |s| s.profiles.values().filter_map(|p| p.merchant_pos.clone()).collect());
     let mut dims: Vec<&str> = posts.iter().map(|p| p.dim.as_str()).collect();
@@ -1150,7 +1162,14 @@ pub fn plugin() -> Plugin {
                     .filter_map(|p| p.merchant_pos.as_ref().map(|pos| (p.owner_uuid.clone(), pos.dim.clone(), pos.clone())))
                     .collect()
             });
+            // Only merchants that are there: a `tp` whose selector matches nothing still scans
+            // every entity and logs a failure, every second for each lost or not yet loaded one.
+            let mut present: std::collections::HashMap<String, std::collections::HashSet<String>> = Default::default();
             for (uuid_str, dim, pos) in snaps {
+                let tags = present.entry(dim.clone()).or_insert_with(|| villager_tags(ctx, &dim));
+                if !tags.contains(&owner_tag(&uuid_str)) {
+                    continue;
+                }
                 let cmd = format!(
                     "execute in {} run tp @e[tag=ml_{}] {:.2} {:.2} {:.2}",
                     dim, uuid_str, pos.x, pos.y, pos.z
