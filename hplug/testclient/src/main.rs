@@ -5,6 +5,7 @@
 //! Script ops (separated by `;`):  wait N (seconds, keeps answering the server) | cmd TEXT (a slash command)
 //!   | chat TEXT | expect TEXT (substring of a chat line that arrives within 10 s) | break X Y Z (start-destroy)
 //!   | chat TEXT (unsigned chat message) | expect-none TEXT (no chat line with TEXT within 3 s)
+//!   | expect-unseen TEXT (no chat line with TEXT received so far)
 //!   | clear-chat (discard received chat before a repeated-response assertion)
 //!   | click SLOT [BUTTON [MODE]] | close (operate a real open container)
 //!   | expect-no-window | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
@@ -1018,6 +1019,16 @@ fn main() {
                     failed += 1;
                     r
                 }
+            }
+            // nothing containing TEXT has arrived at all (since the join or the last clear-chat)
+            "expect-unseen" => {
+                if st.chat.iter().any(|l| l.contains(rest)) {
+                    println!("FAIL expect-unseen {rest:?}");
+                    failed += 1;
+                } else {
+                    println!("PASS expect-unseen {rest:?}");
+                }
+                Ok(())
             }
             "expect-none" => {
                 // nothing containing TEXT may arrive in the next 3 seconds

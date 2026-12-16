@@ -1,0 +1,3 @@
+# the other player of test6.script: the clicker's answer must not reach them
+wait 12
+expect-unseen menu slot
