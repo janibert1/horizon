@@ -3,14 +3,18 @@
 //! linked to physical supply and return chests, with barter pricing, chest protection,
 //! full trade simulation with rollback, and server chest GUI.
 #![allow(unused_imports, unused_variables, dead_code)]
-use hplug::{Action, Ctx, Damage, Direction, ItemStack, Message, Plugin, json};
+use hplug::{Action, Ctx, Damage, ItemStack, Message, Nbt, NbtCompound, Plugin, json};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+mod trade;
+use trade::{Books, ChestError, STORAGE};
+
 const PREFIX: &str = "§6[MerchantLink] §r";
 const MAX_CHEST_SLOTS: usize = 27;
-const MAX_STACK_SIZE: u32 = 64;
+/// The Paper plugin's permission, on for everyone unless a permissions plugin takes it away.
+const PERMISSION: &str = "merchantlink.use";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct StoredPos {
@@ -57,9 +61,21 @@ pub struct StoredItem {
 
 impl StoredItem {
     fn stack(&self) -> Option<ItemStack> {
-        match self.snbt.as_deref() {
-            Some(text) => hplug::item_from_snbt(text),
-            None => Some(ItemStack::new(&self.item, self.count)),
+        let mut stack = match self.snbt.as_deref() {
+            Some(text) => hplug::item_from_snbt(text)?,
+            None => ItemStack::new(&self.item, self.count),
+        };
+        stack.count = self.count;
+        Some(stack)
+    }
+
+    fn of(stack: &ItemStack, slot: Option<usize>) -> Self {
+        let plain = stack.damage == 0 && stack.extra.is_none();
+        StoredItem {
+            item: stack.item.to_string(),
+            count: stack.count,
+            snbt: (!plain).then(|| hplug::item_to_snbt(stack)),
+            slot,
         }
     }
 }
@@ -128,8 +144,6 @@ pub struct OpenSession {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static PENDING_LINKS: Mutex<Option<HashMap<u128, LinkKind>>> = Mutex::new(None);
 static OPEN_MENUS: Mutex<Option<HashMap<u128, OpenSession>>> = Mutex::new(None);
-/// A shop click waiting for its `/ml confirm`: (buyer, merchant owner, listing key, quantity).
-static PENDING_BUYS: Mutex<Vec<(u128, String, String, u32)>> = Mutex::new(Vec::new());
 
 fn pending_links() -> std::sync::MutexGuard<'static, Option<HashMap<u128, LinkKind>>> {
     let mut g = PENDING_LINKS.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,102 +216,76 @@ fn find_profile_by_name_or_uuid<'a>(
         .find(|p| p.owner_uuid == clean_uuid || p.owner_name.eq_ignore_ascii_case(&lower))
 }
 
-fn count_stock(profile: &MerchantProfile, item_id: &str) -> u32 {
-    let mut total = 0;
-    for chest in &profile.supply_chests {
-        for stack in &chest.contents {
-            if stack.snbt.is_none() && stack.item == item_id {
-                total += stack.count;
-            }
-        }
-    }
-    total
+/// The listing of exactly this stack's item and components.
+fn listing_like(profile: &MerchantProfile, stack: &ItemStack) -> bool {
+    profile.listings.values().any(|l| l.product.stack().is_some_and(|p| trade::similar(&p, stack)))
 }
 
-fn can_return_chest_fit(chest: &StoredChest, item_id: &str, count: u32) -> bool {
-    let mut remaining = count;
-    // Try to stack with existing stacks of the same item
-    for stack in &chest.contents {
-        if stack.snbt.is_none() && stack.item == item_id && stack.count < MAX_STACK_SIZE {
-            let room = MAX_STACK_SIZE - stack.count;
-            let moved = room.min(remaining);
-            remaining -= moved;
-            if remaining == 0 {
-                return true;
-            }
+/// Everything in a supply chest is listed (unpriced until its owner prices it), as the Paper plugin.
+fn absorb_listings(profile: &mut MerchantProfile) {
+    let stored: Vec<StoredItem> = profile.supply_chests.iter().flat_map(|c| c.contents.clone()).collect();
+    for item in stored {
+        let Some(mut stack) = item.stack() else { continue };
+        stack.count = 1;
+        if listing_like(profile, &stack) {
+            continue;
         }
-    }
-    // Check remaining empty slots
-    let empty_slots = chest.size.saturating_sub(chest.contents.len());
-    let needed_slots = remaining.div_ceil(MAX_STACK_SIZE) as usize;
-    needed_slots <= empty_slots
-}
-
-fn add_to_chest(chest: &mut StoredChest, item_id: &str, count: u32) {
-    let mut remaining = count;
-    for stack in &mut chest.contents {
-        if stack.snbt.is_none() && stack.item == item_id && stack.count < MAX_STACK_SIZE {
-            let room = MAX_STACK_SIZE - stack.count;
-            let moved = room.min(remaining);
-            stack.count += moved;
-            remaining -= moved;
-            if remaining == 0 {
-                return;
-            }
+        // the bare item id stays the plain item's: `/ml price <item>` must never reach an enchanted one by accident
+        let product = StoredItem::of(&stack, None);
+        let mut key = item.item.clone();
+        let mut n = 1;
+        while product.snbt.is_some() && n == 1 || profile.listings.contains_key(&key) {
+            n += 1;
+            key = format!("{}#{n}", item.item);
         }
-    }
-    while remaining > 0 {
-        let chunk = remaining.min(MAX_STACK_SIZE);
-        chest.contents.push(StoredItem {
-            item: item_id.to_string(),
-            count: chunk,
-            snbt: None,
-            slot: None,
-        });
-        remaining -= chunk;
+        profile.listings.insert(key.clone(), StoredListing { item_key: key, product, cost: None });
     }
 }
 
-fn remove_from_supply_chests(profile: &mut MerchantProfile, item_id: &str, count: u32) -> u32 {
-    let mut remaining = count;
-    for chest in &mut profile.supply_chests {
-        for stack in &mut chest.contents {
-            if stack.snbt.is_none() && stack.item == item_id {
-                let moved = stack.count.min(remaining);
-                stack.count -= moved;
-                remaining -= moved;
-                if remaining == 0 {
-                    break;
-                }
-            }
-        }
-        chest.contents.retain(|s| s.count > 0);
-        if remaining == 0 {
-            break;
-        }
-    }
-    count - remaining
-}
-
-/// The existing Host count/take/give path accepts plain material ids only.
-/// Keep component imports readable/persistable, but block trades before any inventory mutation.
-fn ensure_plain_trade(profile: &MerchantProfile) -> Result<(), String> {
-    let component_listing = profile
-        .listings
-        .values()
-        .any(|l| l.product.snbt.is_some() || l.cost.as_ref().is_some_and(|c| c.snbt.is_some()));
-    let component_stock = profile
-        .supply_chests
+/// The picture of one linked chest from the chest itself; kept as it was while the chest can't be read.
+fn picture(ctx: &mut Ctx, chest: &mut StoredChest) {
+    let mut books = Books::default();
+    let Ok(blocks) = books.open(ctx, &chest.pos) else { return };
+    let slots: Vec<&Option<ItemStack>> = blocks.iter().flat_map(|&i| &books.blocks[i].before).collect();
+    chest.size = slots.len();
+    chest.contents = slots
         .iter()
-        .chain(profile.return_chest.iter())
-        .any(|c| c.contents.iter().any(|i| i.snbt.is_some()));
-    if component_listing || component_stock {
-        return Err("This migrated shop contains component items; trading is disabled until lossless inventory exchange is enabled.".into());
-    }
-    Ok(())
+        .enumerate()
+        .filter_map(|(slot, s)| s.as_ref().map(|s| StoredItem::of(s, Some(slot))))
+        .collect();
 }
 
-/// Core trade logic with complete simulation and rollback.
+/// Re-reads a shop's chests (the Paper plugin's `refreshLinkedChests`) and lists what is new in them.
+fn refresh_profile(ctx: &mut Ctx, owner_uuid: &str) {
+    let Some(old) = with_state(ctx, |s| s.profiles.get(owner_uuid).cloned()) else { return };
+    let mut new = old.clone();
+    for chest in new.supply_chests.iter_mut().chain(new.return_chest.iter_mut()) {
+        picture(ctx, chest);
+    }
+    absorb_listings(&mut new);
+    if new != old {
+        with_state(ctx, |s| s.profiles.insert(owner_uuid.to_string(), new));
+        save_state(ctx);
+    }
+}
+
+/// The listing a `/ml buy` names: its key, else the only priced listing of that item.
+fn named_listing<'a>(profile: &'a MerchantProfile, name: &str) -> Result<&'a StoredListing, String> {
+    if let Some(l) = profile.listings.get(name) {
+        return Ok(l);
+    }
+    let of_item: Vec<&StoredListing> = profile.listings.values().filter(|l| l.product.item == name).collect();
+    let priced: Vec<&StoredListing> = of_item.iter().copied().filter(|l| l.cost.is_some()).collect();
+    match (priced.as_slice(), of_item.first()) {
+        ([one], _) => Ok(one),
+        ([], Some(unpriced)) => Ok(unpriced),
+        ([], None) => Err(format!("No listing found for '{name}'.")),
+        _ => Err(format!("Several listings sell {name}: buy it from the merchant's shop window.")),
+    }
+}
+
+/// One trade against the real chests and the buyer's real inventory: all of it happens, or nothing. Runs from a
+/// tick (`run_later`), where no player's state is swapped in.
 fn perform_purchase(
     ctx: &mut Ctx,
     buyer_uuid: u128,
@@ -308,120 +296,135 @@ fn perform_purchase(
     if quantity == 0 {
         return Err("Quantity must be greater than zero.".into());
     }
+    let (listing, supplies, till) = with_state(ctx, |s| {
+        let prof = s.profiles.get(owner_uuid).ok_or("Merchant profile not found.")?;
+        let till = prof.return_chest.as_ref().ok_or("This merchant has no return chest configured.")?;
+        let listing = named_listing(prof, item_or_key)?.clone();
+        let supplies: Vec<ChestPos> = prof.supply_chests.iter().map(|c| c.pos.clone()).collect();
+        Ok::<_, String>((listing, supplies, till.pos.clone()))
+    })?;
+    let cost = listing.cost.as_ref().ok_or("This listing has no barter price set.")?;
+    let (Some(product), Some(cost)) = (listing.product.stack(), cost.stack()) else {
+        return Err("This listing's items cannot be read, so it cannot be traded.".into());
+    };
+    if product.count == 0 || cost.count == 0 {
+        return Err("This listing has an invalid price.".into());
+    }
+    let (Some(total_product), Some(total_cost)) =
+        (product.count.checked_mul(quantity), cost.count.checked_mul(quantity))
+    else {
+        return Err("Bulk trade amount is too large.".into());
+    };
+    let product_item = product.item.to_string();
+    let cost_item = cost.item.to_string();
 
-    // Step 1: Pre-simulation checks on merchant state
-    let (product_item, product_count, cost_item, cost_count, return_pos) = with_state(ctx, |s| {
-        let prof = s
-            .profiles
-            .get_mut(owner_uuid)
-            .ok_or_else(|| "Merchant profile not found.".to_string())?;
-
-        ensure_plain_trade(prof)?;
-
-        let return_chest = prof
-            .return_chest
-            .as_ref()
-            .ok_or_else(|| "This merchant has no return chest configured.".to_string())?;
-
-        let listing = prof
-            .listings
-            .get(item_or_key)
-            .or_else(|| {
-                prof.listings
-                    .values()
-                    .find(|l| l.product.item == item_or_key)
-            })
-            .ok_or_else(|| format!("No listing found for '{item_or_key}'."))?;
-
-        let cost = listing
-            .cost
-            .as_ref()
-            .ok_or_else(|| "This listing has no barter price set.".to_string())?;
-
-        let total_product = (listing.product.count as u64) * (quantity as u64);
-        let total_cost = (cost.count as u64) * (quantity as u64);
-        if total_product > u32::MAX as u64 || total_cost > u32::MAX as u64 {
-            return Err("Bulk trade amount is too large.".into());
+    let mut books = Books::default();
+    let mut stock = Vec::new();
+    let mut unreadable = false;
+    for pos in &supplies {
+        match books.open(ctx, pos) {
+            Ok(blocks) => stock.extend(blocks.into_iter().filter(|i| !stock.contains(i)).collect::<Vec<_>>()),
+            Err(e) => unreadable |= e == ChestError::Unavailable,
         }
-
-        let total_product = total_product as u32;
-        let total_cost = total_cost as u32;
-
-        let available = count_stock(prof, &listing.product.item);
-        if available < total_product {
-            return Err(format!(
-                "Insufficient stock for bulk purchase ({available}/{total_product} available)."
-            ));
-        }
-
-        if !can_return_chest_fit(return_chest, &cost.item, total_cost) {
-            return Err("Return chest cannot hold payment for that bulk purchase.".into());
-        }
-
-        Ok((
-            listing.product.item.clone(),
-            total_product,
-            cost.item.clone(),
-            total_cost,
-            return_chest.pos.clone(),
-        ))
+    }
+    let available: u64 = stock.iter().map(|&i| trade::count(&books.blocks[i].before, &product)).sum();
+    if available < u64::from(total_product) {
+        let why = if unreadable { " A supply chest is not loaded." } else { "" };
+        return Err(format!("Insufficient stock for bulk purchase ({available}/{total_product} available).{why}"));
+    }
+    let till = books.open(ctx, &till).map_err(|e| match e {
+        ChestError::Unavailable => "The return chest is not loaded, so nothing can be paid into it.".to_string(),
+        ChestError::Gone => "This merchant's return chest is gone.".to_string(),
     })?;
 
-    // Step 2: Pre-simulation checks on buyer inventory
-    let buyer_has = ctx.host.count_items(&cost_item);
-    if buyer_has < cost_count {
+    let (before, _) = ctx.host.player_inventory(buyer_uuid, false)?;
+    let mut after = before.clone();
+    if before.len() < STORAGE || trade::count(&before[..STORAGE], &cost) < u64::from(total_cost) {
         return Err("You do not have the required barter items.".into());
     }
+    trade::remove(&mut after[..STORAGE], &cost, total_cost);
 
-    let room = ctx.host.room_for(&product_item);
-    if room < product_count {
+    let mut wanted = total_product;
+    for &i in &stock {
+        wanted = trade::remove(&mut books.blocks[i].after, &product, wanted);
+    }
+    let cost_limit = trade::stack_limit(ctx, &cost);
+    let mut unpaid = total_cost;
+    for &i in &till {
+        unpaid = trade::add(&mut books.blocks[i].after, &cost, unpaid, cost_limit);
+    }
+    if unpaid > 0 {
+        return Err("Return chest cannot hold payment for that bulk purchase.".into());
+    }
+    let product_limit = trade::stack_limit(ctx, &product);
+    if trade::add(&mut after[..STORAGE], &product, total_product, product_limit) > 0 {
         return Err("You do not have enough inventory space.".into());
     }
 
-    // Step 3: Atomic execution with rollback
-    let taken = ctx.host.take_items(&cost_item, cost_count);
-    if taken < cost_count {
-        // Rollback buyer payment
-        if taken > 0 {
-            ctx.host.give_items(&cost_item, taken);
-        }
-        return Err("Trade failed while applying inventory changes (rollback applied).".into());
+    if wanted > 0 || !books.commit(ctx, buyer_uuid, &before, &after) {
+        return Err("Trade failed while applying inventory changes (nothing was exchanged).".into());
     }
-
-    let given = ctx.host.give_items(&product_item, product_count);
-    if given < product_count {
-        // Rollback buyer: take back given items and return payment
-        if given > 0 {
-            ctx.host.take_items(&product_item, given);
-        }
-        ctx.host.give_items(&cost_item, cost_count);
-        return Err("Trade failed while applying inventory changes (rollback applied).".into());
-    }
-
-    // Step 4: Mutate merchant chests & persist
-    with_state(ctx, |s| {
-        if let Some(prof) = s.profiles.get_mut(owner_uuid) {
-            remove_from_supply_chests(prof, &product_item, product_count);
-            if let Some(ret) = &mut prof.return_chest {
-                add_to_chest(ret, &cost_item, cost_count);
-            }
-        }
-    });
-    save_state(ctx);
-
-    // Also attempt inserting into physical return chest in world if block exists
-    ctx.host.insert_item(
-        [return_pos.x, return_pos.y, return_pos.z],
-        Direction::Up,
-        ItemStack::new(&cost_item, cost_count),
-    );
+    refresh_profile(ctx, owner_uuid);
 
     Ok(format!(
-        "Purchased {product_count}x {product_item} for {cost_count}x {cost_item}."
+        "Purchased {total_product}x {product_item} for {total_cost}x {cost_item}."
     ))
 }
 
+/// Trades at the next tick: inside a command or a click the engine holds the buyer's state, and their inventory
+/// can't be replaced there.
+fn queue_purchase(ctx: &mut Ctx, buyer: u128, owner_uuid: String, key: String, quantity: u32) {
+    ctx.run_later(1, move |ctx| {
+        match perform_purchase(ctx, buyer, &owner_uuid, &key, quantity) {
+            Ok(msg) => ctx.tell(buyer, format!("{PREFIX}{msg}")),
+            Err(err) => ctx.tell(buyer, format!("{PREFIX}§c{err}")),
+        };
+        refresh_shop_menu(ctx, buyer, &owner_uuid);
+    });
+}
+
+/// The items of a shop menu the buyer still has open.
+fn refresh_shop_menu(ctx: &mut Ctx, buyer: u128, owner_uuid: &str) {
+    let keys = match open_menus().as_ref().and_then(|m| m.get(&buyer)) {
+        Some(OpenSession { kind: MenuKind::Shop { owner_uuid: o, listing_keys }, .. }) if o == owner_uuid => {
+            listing_keys.clone()
+        }
+        _ => return,
+    };
+    let items = with_state(ctx, |s| {
+        let prof = s.profiles.get(owner_uuid)?;
+        let mut items: Vec<Option<ItemStack>> =
+            keys.iter().map(|k| prof.listings.get(k).and_then(|l| l.product.stack())).collect();
+        items.resize(54, None);
+        Some(items)
+    });
+    if let Some(items) = items {
+        ctx.host.set_menu_items(buyer, items);
+    }
+}
+
+/// The linked chest at `pos`, or whose double chest's other half is there: (owner, kind, supply index).
+fn linked_at(ctx: &mut Ctx, dim: &str, pos: [i32; 3]) -> Option<(String, LinkKind, usize)> {
+    let here = trade::chest_blocks(ctx, dim, pos).unwrap_or_else(|_| vec![pos]);
+    with_state(ctx, |s| {
+        // the block itself first, then its other half
+        for at in std::iter::once(pos).chain(here) {
+            let is = |c: &StoredChest| c.pos.dim == dim && [c.pos.x, c.pos.y, c.pos.z] == at;
+            for (owner, prof) in &s.profiles {
+                if let Some(i) = prof.supply_chests.iter().position(&is) {
+                    return Some((owner.clone(), LinkKind::Supply, i));
+                }
+                if prof.return_chest.as_ref().is_some_and(&is) {
+                    return Some((owner.clone(), LinkKind::Return, 0));
+                }
+            }
+        }
+        None
+    })
+}
+
 fn open_shop_gui(ctx: &mut Ctx, customer_uuid: u128, owner_uuid: &str) -> Option<i32> {
+    refresh_profile(ctx, owner_uuid);
     let (title_text, items, keys) = with_state(ctx, |s| {
         let prof = s.profiles.get(owner_uuid)?;
         let title = format!("{}'s Merchant", prof.owner_name);
@@ -462,6 +465,7 @@ fn open_shop_gui(ctx: &mut Ctx, customer_uuid: u128, owner_uuid: &str) -> Option
 }
 
 fn open_manage_gui(ctx: &mut Ctx, owner_uuid: u128) -> Option<i32> {
+    refresh_profile(ctx, &uuid_key(owner_uuid));
     let (items, keys) = with_state(ctx, |s| {
         let k = uuid_key(owner_uuid);
         let prof = s.profiles.get(&k)?;
@@ -545,39 +549,15 @@ fn handle_menu_click_event(
             if slot < 0 || (slot as usize) >= listing_keys.len() {
                 return;
             }
-            let key = &listing_keys[slot as usize];
-            let quantity: u32 = if mode == 1 {
-                64
-            } else if button == 1 {
-                8
-            } else {
-                1
+            // Left, right and shift clicks buy, as the Paper plugin; the drop key, number keys, drags and
+            // double clicks are not orders.
+            let quantity = match (mode, button) {
+                (0, 0) => 1,
+                (0, 1) => 8,
+                (1, _) => 64,
+                _ => return,
             };
-
-            // A menu click has no player swapped in, so the inventory helpers reach nobody: trade inside a
-            // command run as the buyer.
-            PENDING_BUYS.lock().unwrap_or_else(|e| e.into_inner()).push((clicker_uuid, owner_uuid.clone(), key.clone(), quantity));
-            ctx.host.run_command_as(clicker_uuid, "ml confirm");
-
-            // Refresh menu display after purchase
-            let updated_items = with_state(ctx, |s| {
-                let prof = s.profiles.get(&owner_uuid)?;
-                let mut display_items: Vec<Option<ItemStack>> = Vec::with_capacity(54);
-                for key in &listing_keys {
-                    if let Some(l) = prof.listings.get(key) {
-                        display_items.push(l.product.stack());
-                    } else {
-                        display_items.push(None);
-                    }
-                }
-                while display_items.len() < 54 {
-                    display_items.push(None);
-                }
-                Some(display_items)
-            });
-            if let Some(items) = updated_items {
-                ctx.host.set_menu_items(clicker_uuid, items);
-            }
+            queue_purchase(ctx, clicker_uuid, owner_uuid, listing_keys[slot as usize].clone(), quantity);
         }
         MenuKind::Manage {
             owner_uuid,
@@ -619,16 +599,7 @@ fn handle_menu_click_event(
                 open_manage_gui(ctx, clicker_uuid);
             } else if slot == 16 {
                 // Remove merchant
-                with_state(ctx, |s| {
-                    if let Some(p) = s.profiles.get_mut(&owner_uuid) {
-                        p.merchant_pos = None;
-                        p.merchant_uuid = None;
-                    }
-                });
-                save_state(ctx);
-                ctx.console(format!(
-                    "execute in minecraft:overworld run kill @e[type=villager,tag=ml_{owner_uuid}]"
-                ));
+                remove_merchant(ctx, &owner_uuid);
                 ctx.tell(clicker_uuid, format!("{PREFIX}Merchant removed."));
                 ctx.host.close_menu(clicker_uuid);
             } else if slot >= 27 {
@@ -646,7 +617,9 @@ fn handle_menu_click_event(
                         ctx.tell(clicker_uuid, format!("{PREFIX}Listing removed."));
                         open_manage_gui(ctx, clicker_uuid);
                     } else {
-                        ctx.tell(clicker_uuid, format!("{PREFIX}Set price for {key} with /ml price {key} <cost_item> <cost_count>"));
+                        let item = with_state(ctx, |s| s.profiles.get(&owner_uuid).and_then(|p| p.listings.get(key)).map(|l| l.product.item.clone()));
+                        let item = item.unwrap_or_else(|| key.clone());
+                        ctx.tell(clicker_uuid, format!("{PREFIX}Set price for {item} with /ml price {item} <cost_item> <cost_count>"));
                     }
                 }
             }
@@ -700,8 +673,9 @@ fn adopt_imported(ctx: &mut Ctx) {
             continue;
         }
         let target = hplug::uuid_dashed(uuid);
-        ctx.console(format!("tag {target} add {tag}"));
-        ctx.console(format!("data merge entity {target} {{Invulnerable:1b,NoAI:1b,NoGravity:1b,Silent:1b}}"));
+        // a bare UUID is looked up in the level the command runs in
+        ctx.console(format!("execute in {dim} run tag {target} add {tag}"));
+        ctx.console(format!("execute in {dim} run data merge entity {target} {{Invulnerable:1b,NoAI:1b,NoGravity:1b,Silent:1b}}"));
     }
 }
 
@@ -748,12 +722,46 @@ fn refresh_merchants(ctx: &mut Ctx) {
     *MERCHANTS.lock().unwrap_or_else(|e| e.into_inner()) = ids;
 }
 
+/// Forgets `owner`'s merchant and kills it in the level it stands in.
+fn remove_merchant(ctx: &mut Ctx, owner_uuid: &str) -> bool {
+    let post = with_state(ctx, |s| {
+        let prof = s.profiles.get_mut(owner_uuid)?;
+        prof.merchant_uuid = None;
+        prof.merchant_pos.take()
+    });
+    let Some(post) = post else { return false };
+    save_state(ctx);
+    ctx.console(format!("execute in {} run kill @e[type=villager,tag={}]", post.dim, owner_tag(owner_uuid)));
+    true
+}
+
+fn merchant_nbt(tag: &str, name: &str) -> NbtCompound {
+    let mut nbt = NbtCompound::new();
+    for flag in ["NoAI", "Invulnerable", "NoGravity", "Silent"] {
+        nbt.insert(flag.into(), Nbt::Byte(1));
+    }
+    nbt.insert("Tags".into(), Nbt::List(vec![Nbt::String(tag.into())]));
+    nbt.insert("CustomName".into(), Nbt::String(format!("{name} Merchant").as_str().into()));
+    nbt
+}
+
+/// A count argument: absent is 1, anything but a positive number is refused rather than read as 1.
+fn count_arg(arg: Option<&String>) -> Result<u32, String> {
+    match arg {
+        None => Ok(1),
+        Some(a) => a.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("'{a}' is not a positive number.")),
+    }
+}
+
 pub fn plugin() -> Plugin {
     Plugin::new("merchantlink")
         .command("ml [arg1:word] [arg2:word] [arg3:word] [arg4:word] [arg5:word]", 0, |ctx, args| {
             let Some(player) = ctx.try_player().cloned() else {
                 return Err("This command can only be used by players.".into());
             };
+            if !ctx.has_default_perm(player.uuid, &player.name, PERMISSION) {
+                return Err("You do not have permission to use MerchantLink.".into());
+            }
             let sub = args.get(0).map(|s| s.to_lowercase()).unwrap_or_default();
             match sub.as_str() {
                 "spawn" => {
@@ -777,6 +785,14 @@ pub fn plugin() -> Plugin {
                         }
                     }
 
+                    // Summoned here and now, not by a queued command: a second /ml spawn in the same tick has to
+                    // find this one.
+                    let tag = owner_tag(&owner);
+                    let nbt = merchant_nbt(&tag, &player.name);
+                    let Some(id) = ctx.host.summon(&player.dimension, "minecraft:villager", player.position, nbt) else {
+                        return Err("A merchant cannot be spawned here.".into());
+                    };
+                    MERCHANTS.lock().unwrap_or_else(|e| e.into_inner()).push(id as i32);
                     with_state(ctx, |s| {
                         let prof = get_profile(s, player.uuid, &player.name);
                         prof.merchant_uuid = None;
@@ -787,39 +803,15 @@ pub fn plugin() -> Plugin {
                             z: player.position[2],
                         });
                     });
-
                     save_state(ctx);
-                    let tag = format!("ml_{:032x}", player.uuid);
-                    let cmd = format!(
-                        "execute in {} run summon villager {:.2} {:.2} {:.2} {{NoAI:1b,Invulnerable:1b,NoGravity:1b,Silent:1b,Tags:[\"{}\"],CustomName:\"{} Merchant\"}}",
-                        player.dimension, player.position[0], player.position[1], player.position[2], tag, player.name
-                    );
-                    ctx.console(cmd);
-                    ctx.run_later(2, refresh_merchants);
                     ctx.reply(format!("{PREFIX}Merchant spawned."));
                 }
                 "remove" | "despawn" => {
-                    let had_merchant = with_state(ctx, |s| {
-                        let prof = get_profile(s, player.uuid, &player.name);
-                        if prof.merchant_pos.is_some() {
-                            prof.merchant_pos = None;
-                            prof.merchant_uuid = None;
-                            true
-                        } else {
-                            false
-                        }
-                    });
-
-                    if !had_merchant {
+                    if remove_merchant(ctx, &uuid_key(player.uuid)) {
+                        ctx.reply(format!("{PREFIX}Merchant removed."));
+                    } else {
                         ctx.reply(format!("{PREFIX}You do not have a merchant."));
-                        return Ok(());
                     }
-
-                    save_state(ctx);
-                    let tag = format!("ml_{:032x}", player.uuid);
-                    let cmd = format!("execute in {} run kill @e[tag={tag}]", player.dimension);
-                    ctx.console(cmd);
-                    ctx.reply(format!("{PREFIX}Merchant removed."));
                 }
                 "link" => {
                     let kind_str = args.get(1).map(|s| s.to_lowercase()).unwrap_or_default();
@@ -861,100 +853,71 @@ pub fn plugin() -> Plugin {
                 "price" => {
                     let product = args.get(1).ok_or("Usage: /ml price <product_item> <cost_item> <cost_count> [product_count]")?;
                     let cost = args.get(2).ok_or("Usage: /ml price <product_item> <cost_item> <cost_count> [product_count]")?;
-                    let cost_count: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
-                    let product_count: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1);
+                    let cost_count = count_arg(args.get(3))?;
+                    let product_count = count_arg(args.get(4))?;
+                    if ctx.host.max_stack_size(cost).is_none() {
+                        return Err(format!("Unknown item '{cost}'."));
+                    }
+                    let known = ctx.host.max_stack_size(product).is_some();
+                    // list what the chests hold first, so that the item name means what is really there
+                    refresh_profile(ctx, &uuid_key(player.uuid));
 
                     with_state(ctx, |s| {
                         let prof = get_profile(s, player.uuid, &player.name);
-                        prof.listings.insert(product.clone(), StoredListing {
-                            item_key: product.clone(),
-                            product: StoredItem { item: product.clone(), count: product_count, snbt: None, slot: None },
-                            cost: Some(StoredItem { item: cost.clone(), count: cost_count, snbt: None, slot: None }),
+                        // the listing this names, so that a shop (an imported one too) never gets a second one
+                        let mut of_item = prof.listings.values().filter(|l| l.product.item == *product);
+                        let key = match (prof.listings.contains_key(product), of_item.next(), of_item.next()) {
+                            (true, _, _) => product.clone(),
+                            (false, Some(one), None) => one.item_key.clone(),
+                            (false, None, _) if known => product.clone(),
+                            (false, None, _) => return Err(format!("Unknown item '{product}'.")),
+                            _ => return Err(format!("Several of your listings are {product}; they cannot be re-priced by item name.")),
+                        };
+                        let listing = prof.listings.entry(key.clone()).or_insert_with(|| StoredListing {
+                            item_key: key,
+                            product: StoredItem { item: product.clone(), count: 1, snbt: None, slot: None },
+                            cost: None,
                         });
-                    });
+                        listing.product.count = product_count;
+                        listing.cost = Some(StoredItem { item: cost.clone(), count: cost_count, snbt: None, slot: None });
+                        Ok(())
+                    })?;
                     save_state(ctx);
                     ctx.reply(format!("{PREFIX}Price set: {product_count}x {product} costs {cost_count}x {cost}."));
                 }
                 "stock" => {
-                    let action = args.get(1).map(|s| s.to_lowercase()).unwrap_or_default();
-                    match action.as_str() {
-                        "add" => {
-                            let target_chest = args.get(2).map(|s| s.to_lowercase()).unwrap_or_default();
-                            let item = args.get(3).ok_or("Usage: /ml stock add <supply1|supply2> <item> <count>")?;
-                            let count: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1);
-
-                            let res = with_state(ctx, |s| {
-                                let prof = get_profile(s, player.uuid, &player.name);
-                                let chest_idx = if target_chest == "supply2" { 1 } else { 0 };
-                                if chest_idx >= prof.supply_chests.len() {
-                                    return Err("Supply chest not linked.".to_string());
-                                }
-                                add_to_chest(&mut prof.supply_chests[chest_idx], item, count);
-                                // Automatically absorb listing
-                                prof.listings.entry(item.clone()).or_insert_with(|| StoredListing {
-                                    item_key: item.clone(),
-                                    product: StoredItem { item: item.clone(), count: 1, snbt: None, slot: None },
-                                    cost: None,
-                                });
-                                Ok(())
-                            });
-                            res?;
-                            save_state(ctx);
-                            ctx.reply(format!("{PREFIX}Added {count}x {item} to {target_chest}."));
-                        }
-                        "clear" => {
-                            with_state(ctx, |s| {
-                                let prof = get_profile(s, player.uuid, &player.name);
-                                for c in &mut prof.supply_chests {
-                                    c.contents.clear();
-                                }
-                            });
-                            save_state(ctx);
-                            ctx.reply(format!("{PREFIX}Cleared supply chest stock."));
-                        }
-                        _ => {
-                            let stock_info = with_state(ctx, |s| {
-                                let prof = get_profile(s, player.uuid, &player.name);
-                                let mut lines = vec![];
-                                for (i, c) in prof.supply_chests.iter().enumerate() {
-                                    let items_desc: Vec<String> = c.contents.iter().map(|it| format!("{}x {}", it.count, it.item)).collect();
-                                    lines.push(format!("Supply {}: [{}]", i + 1, items_desc.join(", ")));
-                                }
-                                if let Some(r) = &prof.return_chest {
-                                    let items_desc: Vec<String> = r.contents.iter().map(|it| format!("{}x {}", it.count, it.item)).collect();
-                                    lines.push(format!("Return: [{}]", items_desc.join(", ")));
-                                }
-                                lines.join(" | ")
-                            });
-                            ctx.reply(format!("{PREFIX}Stock: {stock_info}"));
-                        }
+                    // Read only, as in the Paper plugin: stock is what is in the supply chests.
+                    if args.get(1).is_some_and(|a| !a.eq_ignore_ascii_case("list")) {
+                        return Err("Stock is what is in your supply chests: put items into the chest itself.".into());
                     }
-                }
-                "confirm" => {
-                    let pending = {
-                        let mut all = PENDING_BUYS.lock().unwrap_or_else(|e| e.into_inner());
-                        all.iter().position(|b| b.0 == player.uuid).map(|i| all.remove(i))
-                    };
-                    let Some((_, owner_uuid, key, quantity)) = pending else { return Ok(()) };
-                    match perform_purchase(ctx, player.uuid, &owner_uuid, &key, quantity) {
-                        Ok(msg) => ctx.reply(format!("{PREFIX}{msg}")),
-                        Err(err) => ctx.reply(format!("{PREFIX}§c{err}")),
-                    }
+                    let owner = uuid_key(player.uuid);
+                    refresh_profile(ctx, &owner);
+                    let stock_info = with_state(ctx, |s| {
+                        let prof = get_profile(s, player.uuid, &player.name);
+                        let describe = |c: &StoredChest| {
+                            let items: Vec<String> = c.contents.iter().map(|it| format!("{}x {}", it.count, it.item)).collect();
+                            items.join(", ")
+                        };
+                        let mut lines: Vec<String> = prof.supply_chests.iter().enumerate()
+                            .map(|(i, c)| format!("Supply {}: [{}]", i + 1, describe(c)))
+                            .collect();
+                        if let Some(r) = &prof.return_chest {
+                            lines.push(format!("Return: [{}]", describe(r)));
+                        }
+                        lines.join(" | ")
+                    });
+                    ctx.reply(format!("{PREFIX}Stock: {stock_info}"));
                 }
                 "buy" => {
                     let merchant_target = args.get(1).ok_or("Usage: /ml buy <merchantOwner> <item> [amount]")?;
                     let item_target = args.get(2).ok_or("Usage: /ml buy <merchantOwner> <item> [amount]")?;
-                    let amount: u32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(1);
+                    let amount = count_arg(args.get(3))?;
 
                     let owner_uuid = with_state(ctx, |s| {
                         find_profile_by_name_or_uuid(s, merchant_target).map(|p| p.owner_uuid.clone())
                     }).ok_or_else(|| format!("Merchant '{merchant_target}' not found."))?;
 
-                    let res = perform_purchase(ctx, player.uuid, &owner_uuid, item_target, amount);
-                    match res {
-                        Ok(msg) => ctx.reply(format!("{PREFIX}{msg}")),
-                        Err(err) => return Err(err),
-                    }
+                    queue_purchase(ctx, player.uuid, owner_uuid, item_target.clone(), amount);
                 }
                 "manage" => {
                     if open_manage_gui(ctx, player.uuid).is_some() {
@@ -976,6 +939,9 @@ pub fn plugin() -> Plugin {
                     }
                 }
                 "test" => {
+                    if ctx.op_level() < 2 {
+                        return Err("Unknown subcommand.".into());
+                    }
                     let test_action = args.get(1).map(|s| s.to_lowercase()).unwrap_or_default();
                     match test_action.as_str() {
                         "click" => {
@@ -990,21 +956,7 @@ pub fn plugin() -> Plugin {
 
                             handle_menu_click_event(ctx, player.uuid, window, slot, button, mode);
                         }
-                        "fill_return" => {
-                            // Fills return chest with 27 full stacks of cobblestone to simulate full return chest
-                            with_state(ctx, |s| {
-                                let prof = get_profile(s, player.uuid, &player.name);
-                                if let Some(ret) = &mut prof.return_chest {
-                                    ret.contents.clear();
-                                    for _ in 0..27 {
-                                        ret.contents.push(StoredItem { item: "minecraft:cobblestone".into(), count: 64, snbt: None, slot: None });
-                                    }
-                                }
-                            });
-                            save_state(ctx);
-                            ctx.reply(format!("{PREFIX}Return chest filled to maximum capacity."));
-                        }
-                        _ => return Err("Usage: /ml test click <slot> [button] [mode] | /ml test fill_return".into()),
+                        _ => return Err("Usage: /ml test click <slot> [button] [mode]".into()),
                     }
                 }
                 "status" => {
@@ -1031,8 +983,7 @@ pub fn plugin() -> Plugin {
                     let pending = pending_links().as_mut().unwrap().remove(&player.uuid);
                     let Some(kind) = pending else { return false };
 
-                    let block = ctx.host.block(*pos);
-                    if !block.starts_with("minecraft:chest") && !block.starts_with("minecraft:trapped_chest") {
+                    if trade::chest_blocks(ctx, &player.dimension, *pos) == Err(ChestError::Gone) {
                         ctx.tell(player.uuid, format!("{PREFIX}You must left-click a chest to link it."));
                         pending_links().as_mut().unwrap().insert(player.uuid, kind);
                         return true;
@@ -1045,26 +996,15 @@ pub fn plugin() -> Plugin {
                         z: pos[2],
                     };
 
+                    // Already linked, itself or the other half of its double chest
+                    let taken = linked_at(ctx, &player.dimension, *pos);
                     let res = with_state(ctx, |s| {
-                        // Check if already linked to this or any merchant
-                        for p in s.profiles.values() {
-                            for sc in &p.supply_chests {
-                                if sc.pos == chest_pos {
-                                    return Err(if p.owner_uuid == uuid_key(player.uuid) {
-                                        "That chest is already linked to your merchant — left-click a different chest to link instead."
-                                    } else {
-                                        "That chest is already linked to another merchant — left-click a different chest to link instead."
-                                    });
-                                }
-                            }
-                            if let Some(rc) = &p.return_chest
-                                && rc.pos == chest_pos {
-                                    return Err(if p.owner_uuid == uuid_key(player.uuid) {
-                                        "That chest is already linked to your merchant — left-click a different chest to link instead."
-                                    } else {
-                                        "That chest is already linked to another merchant — left-click a different chest to link instead."
-                                    });
-                                }
+                        if let Some((owner, _, _)) = taken {
+                            return Err(if owner == uuid_key(player.uuid) {
+                                "That chest is already linked to your merchant — left-click a different chest to link instead."
+                            } else {
+                                "That chest is already linked to another merchant — left-click a different chest to link instead."
+                            });
                         }
 
                         let prof = get_profile(s, player.uuid, &player.name);
@@ -1099,6 +1039,7 @@ pub fn plugin() -> Plugin {
                     match res {
                         Ok(msg) => {
                             save_state(ctx);
+                            refresh_profile(ctx, &uuid_key(player.uuid));
                             ctx.tell(player.uuid, format!("{PREFIX}{msg}"));
                         }
                         Err(err) => {
@@ -1137,28 +1078,8 @@ pub fn plugin() -> Plugin {
             let Some(player) = ctx.try_player().cloned() else { return false };
             let my_key = uuid_key(player.uuid);
 
-            let check = with_state(ctx, |s| {
-                for (k, prof) in &mut s.profiles {
-                    for (i, c) in prof.supply_chests.iter().enumerate() {
-                        if c.pos.x == pos[0] && c.pos.y == pos[1] && c.pos.z == pos[2] && c.pos.dim == player.dimension {
-                            return if k == &my_key {
-                                Some((true, LinkKind::Supply, i, k.clone()))
-                            } else {
-                                Some((false, LinkKind::Supply, i, k.clone()))
-                            };
-                        }
-                    }
-                    if let Some(rc) = &prof.return_chest
-                        && rc.pos.x == pos[0] && rc.pos.y == pos[1] && rc.pos.z == pos[2] && rc.pos.dim == player.dimension {
-                            return if k == &my_key {
-                                Some((true, LinkKind::Return, 0, k.clone()))
-                            } else {
-                                Some((false, LinkKind::Return, 0, k.clone()))
-                            };
-                        }
-                }
-                None
-            });
+            let check = linked_at(ctx, &player.dimension, pos)
+                .map(|(owner, kind, i)| (owner == my_key, kind, i, owner));
 
             if let Some((is_owner, kind, idx, owner_key)) = check {
                 if !is_owner {
@@ -1187,15 +1108,17 @@ pub fn plugin() -> Plugin {
             linked.iter().any(|(d, c)| *d == f.dimension && (0..3).all(|i| (c[i] - f.pos[i]).abs() <= 1))
         })
         .on_explosion(|ctx, dim, _center, blocks| {
-            blocks.retain(|b| {
-                let is_linked = with_state(ctx, |s| {
-                    s.profiles.values().any(|p| {
-                        p.supply_chests.iter().any(|c| c.pos.x == b[0] && c.pos.y == b[1] && c.pos.z == b[2] && c.pos.dim == dim)
-                            || p.return_chest.as_ref().is_some_and(|c| c.pos.x == b[0] && c.pos.y == b[1] && c.pos.z == b[2] && c.pos.dim == dim)
-                    })
-                });
-                !is_linked
-            });
+            blocks.retain(|b| linked_at(ctx, dim, *b).is_none());
+        })
+        // only its owner opens a linked chest (the Paper plugin's `onLinkedChestOpen`): the stock and the
+        // payments in it are theirs
+        .on_interact(|ctx, pos, _face| {
+            let Some(player) = ctx.try_player().cloned() else { return false };
+            let theirs = linked_at(ctx, &player.dimension, pos).is_some_and(|l| l.0 != uuid_key(player.uuid));
+            if theirs {
+                ctx.tell(player.uuid, format!("{PREFIX}No permission."));
+            }
+            theirs
         })
         .on_menu_click(|ctx, window, slot, button, mode| {
             if let Some(uuid) = ctx.player_uuid() {
@@ -1263,7 +1186,6 @@ mod migration_tests {
         let value: json::Value = json::from_str(text).unwrap();
         let state: State = json::from_value(value["state"].clone()).unwrap();
         let p = &state.profiles["owner"];
-        assert!(ensure_plain_trade(p).is_err());
         assert_eq!(p.supply_chests[0].size, 54);
         assert_eq!(p.supply_chests[0].contents[0].slot, Some(40));
         assert_eq!(p.listings["key"].cost.as_ref().unwrap().count, 5);
@@ -1276,14 +1198,25 @@ mod migration_tests {
     }
 
     #[test]
-    fn old_plain_store_remains_tradeable() {
-        let p: MerchantProfile = json::from_value(json::json!({
-            "owner_uuid":"owner", "owner_name":"name", "merchant_pos":null,
-            "supply_chests":[], "return_chest":null,
-            "listings":{"key":{"item_key":"key", "product":{"item":"minecraft:stone","count":2},
-                "cost":{"item":"minecraft:diamond","count":1}}}
-        }))
-        .unwrap();
-        assert!(ensure_plain_trade(&p).is_ok());
+    fn a_component_item_never_takes_the_plain_items_key() {
+        let sword = r#"{id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":3}}"#;
+        let stored = |snbt: Option<&str>, slot| StoredItem {
+            item: "minecraft:diamond_sword".into(),
+            count: 1,
+            snbt: snbt.map(str::to_string),
+            slot: Some(slot),
+        };
+        let mut p = MerchantProfile::default();
+        p.supply_chests.push(StoredChest {
+            pos: ChestPos::default(),
+            kind: LinkKind::Supply,
+            contents: vec![stored(Some(sword), 0), stored(None, 1)],
+            size: 27,
+            slot_index: 0,
+        });
+        absorb_listings(&mut p);
+        assert_eq!(p.listings.len(), 2);
+        assert!(p.listings["minecraft:diamond_sword"].product.snbt.is_none());
+        assert!(p.listings["minecraft:diamond_sword#2"].product.snbt.is_some());
     }
 }

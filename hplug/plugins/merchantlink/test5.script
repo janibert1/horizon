@@ -1,0 +1,57 @@
+# hp-client script for MerchantLink: two spawns at once, a merchant and a till in the Nether
+wait 1
+cmd tp @s 96.5 146 -20.5
+wait 2
+cmd scoreboard objectives add t dummy
+cmd ml remove
+cmd ml spawn
+cmd ml spawn
+expect You already have a merchant active at
+wait 3
+cmd execute store result score n t run execute if entity @e[type=minecraft:villager,tag=ml_f3d28cb072253cb1baeb2dadd2be89ae]
+cmd execute if score n t matches 1 run say merchants=1.
+expect merchants=1.
+cmd ml remove
+expect Merchant removed.
+wait 2
+cmd execute store result score n t run execute if entity @e[type=minecraft:villager,tag=ml_f3d28cb072253cb1baeb2dadd2be89ae]
+cmd execute if score n t matches 0 run say removed=0.
+expect removed=0.
+
+# The Nether is loaded while the overworld is the level in place
+cmd execute in minecraft:the_nether run forceload add 0 0 15 15
+wait 5
+cmd execute in minecraft:the_nether run summon minecraft:villager 8.5 120 8.5 {UUID:[I\;5,6,7,8],NoAI:1b,NoGravity:1b,Invulnerable:1b,Tags:["paper_nether"]}
+wait 4
+cmd execute in minecraft:the_nether if entity @e[type=minecraft:villager,tag=paper_nether,tag=ml_000000000000000000000000000000cc] run say adopted-nether.
+expect adopted-nether.
+
+# A sale whose return chest is in another loaded dimension pays into it
+cmd execute in minecraft:the_nether run setblock 10 120 10 minecraft:chest
+cmd setblock 91 146 -30 minecraft:chest
+cmd item replace block 91 146 -30 container.0 with minecraft:iron_ingot 4
+cmd clear @s
+cmd give @s minecraft:coal 2
+wait 1
+cmd ml buy NetherTill minecraft:iron_ingot 1
+expect Purchased 1x minecraft:iron_ingot for 1x minecraft:coal.
+cmd execute store result score n t run execute in minecraft:the_nether if items block 10 120 10 container.* minecraft:coal
+cmd execute if score n t matches 1 run say nether-till=1.
+expect nether-till=1.
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 1 run say nether-coal=1.
+expect nether-coal=1.
+
+# and into one that is not loaded, nothing is sold
+cmd ml buy ShutNether minecraft:iron_ingot 1
+expect The return chest is not loaded
+cmd execute store result score n t run clear @s minecraft:coal 0
+cmd execute if score n t matches 1 run say shut-coal=1.
+expect shut-coal=1.
+cmd execute store result score n t run execute if items block 91 146 -30 container.* minecraft:iron_ingot
+cmd execute if score n t matches 3 run say shut-stock=3.
+expect shut-stock=3.
+
+cmd execute in minecraft:the_nether run kill @e[type=minecraft:villager,tag=paper_nether]
+cmd execute in minecraft:the_nether run forceload remove all
+expect-none That command failed
