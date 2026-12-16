@@ -1,0 +1,56 @@
+# hp-client script for MerchantLink: a merchant Paper spawned (imported store, no ml_ tag) is adopted by UUID only
+wait 1
+cmd tp @s 96.5 146 -24.5
+wait 2
+
+# The imported merchant: the UUID the store names, none of our tags
+cmd summon minecraft:villager 96.5 146 -26.5 {UUID:[I\;1,2,3,4],NoAI:1b,NoGravity:1b,Tags:["paper"]}
+wait 3
+clear-chat
+cmd execute if entity @e[type=minecraft:villager,tag=paper,tag=ml_000000000000000000000000000000aa]
+expect commands.execute.conditional.pass
+clear-chat
+cmd damage @e[type=minecraft:villager,tag=paper,limit=1] 100 minecraft:player_attack by Tester
+expect commands.damage.invulnerable
+# right click opens its shop, and a click in it buys
+cmd give @s minecraft:coal 2
+wait 1
+interact-last
+click 0
+expect Purchased 1x minecraft:iron_ingot for 2x minecraft:coal.
+# the items really moved: one ingot in, no coal left
+clear-chat
+cmd clear @s minecraft:iron_ingot 0
+expect commands.clear.test.single
+close
+
+# An unrelated villager right beside the post is not adopted, not protected and not a shop
+cmd summon minecraft:villager 97.5 146 -26.5 {NoAI:1b,NoGravity:1b,Tags:["bystander"]}
+wait 3
+interact-last
+expect-no-window
+clear-chat
+cmd execute if entity @e[type=minecraft:villager,tag=bystander,tag=ml_000000000000000000000000000000aa]
+expect commands.execute.conditional.fail
+clear-chat
+cmd damage @e[type=minecraft:villager,tag=bystander,limit=1] 100 minecraft:player_attack by Tester
+expect commands.damage.success
+
+# A post whose villager is gone takes a new merchant
+cmd ml spawn
+expect Merchant spawned.
+wait 2
+clear-chat
+cmd execute if entity @e[type=minecraft:villager,name="Tester Merchant"]
+expect commands.execute.conditional.pass
+cmd kill @e[type=minecraft:villager,distance=..1]
+wait 2
+clear-chat
+cmd ml spawn
+expect Merchant spawned.
+wait 2
+cmd ml remove
+expect Merchant removed.
+cmd kill @e[type=minecraft:villager,tag=paper]
+
+expect-none That command failed

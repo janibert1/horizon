@@ -7,7 +7,7 @@
 //!   | chat TEXT (unsigned chat message) | expect-none TEXT (no chat line with TEXT within 3 s)
 //!   | clear-chat (discard received chat before a repeated-response assertion)
 //!   | click SLOT [BUTTON [MODE]] | close (operate a real open container)
-//!   | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
+//!   | expect-no-window | interact-last (right click the last added entity) | trade N (in the open merchant window: select offer N, shift-click the result)
 //!   | expect-sign-editor (the server opened a sign editor within 10 s) | sign X Y Z l1|l2|l3|l4 (write the front of the sign being edited)
 //!   | sneak on|off (hold or release shift) | pos (print position) | expect-pos X Y Z TOL (position within TOL blocks of target within 10 s)
 //! `--protocol 26.2`: join as a client of that older release (see `join`).
@@ -555,7 +555,10 @@ fn main() {
     let mut failed = 0;
     // let the join settle: first teleport + chat lines
     let _ = pump(&mut c, &mut st, Duration::from_secs(3), &|_| false);
-    for op in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+    // `\;` is a literal semicolon (SNBT int arrays such as a UUID)
+    let script = script.replace("\\;", "\u{1}");
+    for op in script.split(';').map(|s| s.trim().replace('\u{1}', ";")).filter(|s| !s.is_empty()) {
+        let op = op.as_str();
         let (verb, rest) = op.split_once(' ').unwrap_or((op, ""));
         let res: Result<(), String> = match verb {
             "clear-chat" => {
@@ -744,6 +747,15 @@ fn main() {
                     .map_err(e);
                 st.container = 0;
                 result.and_then(|_| pump(&mut c, &mut st, Duration::from_millis(200), &|_| false))
+            }
+            "expect-no-window" => {
+                if st.container == 0 {
+                    println!("PASS expect-no-window");
+                } else {
+                    println!("FAIL expect-no-window");
+                    failed += 1;
+                }
+                Ok(())
             }
             "pos" => {
                 println!(
