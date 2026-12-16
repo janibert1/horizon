@@ -1,0 +1,12 @@
+# needs: perms
+# `modspec.bypass` lifts the guard for a moderator who is not spectating (the Paper plugin's exemption).
+# partner: Mod bypass.partner
+wait 4
+cmd lp user Mod permission set modspec.use true
+wait 1
+cmd tp Mod 60 150 60
+wait 3
+cmd lp user Mod permission set modspec.bypass true
+wait 1
+cmd tp Mod 80 150 80
+wait 8

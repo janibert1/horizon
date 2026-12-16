@@ -1,0 +1,4 @@
+# without the bypass the teleport is refused; with it the same moderator is moved
+await Moderators can only teleport
+wait 7
+expect-pos 80 150 80 2
