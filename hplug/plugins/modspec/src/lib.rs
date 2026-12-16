@@ -3,7 +3,8 @@
 //! config/hplug/permissions.json). Return points persist (config/hplug/modspec.json).
 //! Teleport guard (06/11, engine hook `player_teleport`): a moderator (`modspec.use`) may only teleport (`/tp`,
 //! the spectator menu) while in spectator mode, as the Paper plugin's PlayerTeleportEvent guard did. Players of op
-//! level `guard_exempt_level` (3) and up are exempt; `teleport_guard: false` in config/hplug/modspec.json turns it off.
+//! level `guard_exempt_level` (3) and up are exempt, as are players below op level 2 granted `modspec.bypass`;
+//! `teleport_guard: false` in config/hplug/modspec.json turns the guard off.
 //! `/norm`'s own return teleport runs before the switch back to survival, so it is allowed.
 use hplug::{Plugin, json};
 
@@ -31,6 +32,11 @@ pub fn plugin() -> Plugin {
             let Some(p) = ctx.try_player().cloned() else { return false };
             let exempt = ctx.get("guard_exempt_level").and_then(|v| v.as_u64()).unwrap_or(3) as u8;
             if p.game_mode == 3 || p.permission >= exempt || !ctx.has_perm(p.uuid, &p.name, "modspec.use") {
+                return false;
+            }
+            // The Paper plugin's `modspec.bypass` (the real data grants it to the moderator group). Only asked below op
+            // level 2: from there `has_perm` passes anything, and `guard_exempt_level` alone decides.
+            if p.permission < 2 && ctx.has_perm(p.uuid, &p.name, "modspec.bypass") {
                 return false;
             }
             ctx.tell(p.uuid, "§cModerators can only teleport in spectator mode: use /spec first.");
