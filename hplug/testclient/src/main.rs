@@ -266,6 +266,14 @@ fn pump(
                 {
                     let t = horizon_protocol::text::plain(&p.message, chat_language());
                     println!("CHAT: {t}");
+                    // Who it is from and to, for tests that read the output.
+                    let plain = |tag| horizon_protocol::text::plain(tag, chat_language());
+                    println!(
+                        "BOUND: {} | {} | {}",
+                        plain(&p.chat_type.name),
+                        p.chat_type.target.as_ref().map(plain).unwrap_or_default(),
+                        t
+                    );
                     st.chat.push(t);
                 }
             }
@@ -276,6 +284,16 @@ fn pump(
                     let t = horizon_protocol::text::plain(&p.content, chat_language());
                     println!("CHAT: {t}");
                     st.chat.push(t);
+                }
+            }
+            cb::SET_TITLE_TEXT | cb::SET_SUBTITLE_TEXT => {
+                let text = match play::Clientbound::decode(id, &body) {
+                    Ok(play::Clientbound::SetTitleText(t)) => Some(("TITLE", t)),
+                    Ok(play::Clientbound::SetSubtitleText(t)) => Some(("SUBTITLE", t)),
+                    _ => None,
+                };
+                if let Some((kind, t)) = text {
+                    println!("{kind}: {}", horizon_protocol::text::plain(&t.text, chat_language()));
                 }
             }
             cb::BLOCK_UPDATE => {

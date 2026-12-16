@@ -16,7 +16,7 @@ use horizon_client::{
         menu::{self, NativeOwner, NativeStore, Slots},
         playerdata,
     },
-    save::{Level, read_dat, write_dat},
+    save::{Level, write_dat},
     text::Text,
 };
 use std::path::Path;
@@ -246,7 +246,7 @@ fn set_level_slots(level: &mut Level, kind: NativeInventoryKind, s: Vec<Option<I
 /// (`player_extra`) so writing it back changes only what was edited.
 fn read_level(world: &Path, uuid: u128) -> Option<Level> {
     let file = playerdata::path(world, uuid);
-    let tag = read_dat(&file)?;
+    let tag = playerdata::read_file(&file).ok().flatten()?;
     let mut level = Level {
         health: 20.0,
         food: 20,
@@ -354,7 +354,9 @@ impl Game<'_> {
         {
             return Err(NativeInventoryError::Online);
         }
-        if playerdata::exists(&self.world_root, uuid) {
+        // A lone `.dat_old` is their data too: a new file's saves would replace it.
+        let old = playerdata::path(&self.world_root, uuid).with_extension("dat_old");
+        if playerdata::exists(&self.world_root, uuid) || old.try_exists().unwrap_or(true) {
             return Err(NativeInventoryError::HasFile);
         }
         let _ = playerdata::directory(&self.world_root);

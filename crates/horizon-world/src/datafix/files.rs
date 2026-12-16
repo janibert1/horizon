@@ -47,6 +47,36 @@ pub fn read_dat(path: &Path) -> io::Result<Option<Tag>> {
     Ok(Some(root.tag))
 }
 
+/// A player file, in every form and size the join takes it (`NbtIo.readCompressed` under
+/// `NbtAccounter.unlimitedHeap`, or plain NBT): the upgrade and the join read it with this, so
+/// neither passes over a file the other loads. `InvalidData`: the file was read and holds no
+/// player compound. Any other error: the file system did not give it up, and what it holds is
+/// unknown.
+pub fn read_player_dat(path: &Path) -> io::Result<Option<Tag>> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let limits = Limits::saved();
+    let raw = Compression::Gzip
+        .decode(&bytes, limits.max_bytes)
+        .unwrap_or(bytes);
+    let (root, _) = nbt::read_named(&raw, limits).map_err(|e| invalid(e.to_string()))?;
+    match root.tag {
+        tag @ Tag::Compound(_) => Ok(Some(tag)),
+        _ => Err(invalid("not a player compound")),
+    }
+}
+
+/// A player compound brought from its own DataVersion to the current one, and stamped so.
+pub fn update_player_data(tag: &mut Tag) {
+    if data_version(tag, -1) < CURRENT {
+        super::update_player(tag);
+        set(tag, "DataVersion", Tag::Int(CURRENT));
+    }
+}
+
 /// `SavedDataStorage.readTagFromDisk`: a file without the gzip header is plain NBT.
 pub fn read_saved_dat(path: &Path) -> io::Result<Option<Tag>> {
     let bytes = match fs::read(path) {
@@ -66,6 +96,10 @@ pub fn read_saved_dat(path: &Path) -> io::Result<Option<Tag>> {
 
 /// `NbtIo.writeCompressed`, creating the parent folders.
 pub fn write_dat(path: &Path, tag: &Tag) -> io::Result<()> {
+    write_dat_within(path, tag, Limits::default())
+}
+
+fn write_dat_within(path: &Path, tag: &Tag, limits: Limits) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -73,7 +107,7 @@ pub fn write_dat(path: &Path, tag: &Tag) -> io::Result<()> {
         name: JavaString::default(),
         tag: tag.clone(),
     };
-    let raw = nbt::write_named(&root, Limits::default()).map_err(|e| invalid(e.to_string()))?;
+    let raw = nbt::write_named(&root, limits).map_err(|e| invalid(e.to_string()))?;
     fs::write(path, Compression::Gzip.encode(&raw)?)
 }
 
@@ -1018,24 +1052,58 @@ pub fn upgrade_world_data_with(
     upgrade_saved_data(&base.join("data"), &run)?;
     for file in players {
         run.check()?;
-        if let Some(mut tag) = read_dat(&file)? {
-            super::update_player(&mut tag);
-            set(&mut tag, "DataVersion", Tag::Int(CURRENT));
-            write_dat(&file, &tag)?;
+        upgrade_player(&file)?;
+        progress.increment_finished_operations();
+    }
+    for (files, ty) in [(advancements, Ty::Advancements), (stats, Ty::Stats)] {
+        for file in files {
+            run.check()?;
+            match upgrade_json(&file, ty) {
+                // Vanilla reads these as each player joins and carries on past a bad one.
+                Err(e) if e.kind() == io::ErrorKind::InvalidData => left_as_it_is(&file, &e),
+                result => result?,
+            }
+            progress.increment_finished_operations();
         }
-        progress.increment_finished_operations();
-    }
-    for file in advancements {
-        run.check()?;
-        upgrade_json(&file, Ty::Advancements)?;
-        progress.increment_finished_operations();
-    }
-    for file in stats {
-        run.check()?;
-        upgrade_json(&file, Ty::Stats)?;
-        progress.increment_finished_operations();
     }
     Ok(())
+}
+
+fn left_as_it_is(file: &Path, why: &io::Error) {
+    log::warn!(
+        "Horizon: {} does not read ({why}): left as it is, not upgraded",
+        file.display()
+    );
+}
+
+/// One player file. One whose contents are broken never stops the world from opening (vanilla
+/// only reads it when its player joins) and is not touched; its `.dat_old`, which the join then
+/// loads (`PlayerDataStorage.load`), is upgraded in its place. One the file system does not give
+/// up stops the upgrade: it may be a good file of an old version.
+fn upgrade_player(file: &Path) -> io::Result<()> {
+    // `None`: nothing there to upgrade.
+    let read = |file: &Path| match read_player_dat(file) {
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            left_as_it_is(file, &e);
+            Ok((None, true))
+        }
+        Err(e) => Err(io::Error::new(e.kind(), format!("{}: {e}", file.display()))),
+        Ok(tag) => Ok((tag, false)),
+    };
+    let (mut file, (mut tag, broken)) = (file.to_path_buf(), read(file)?);
+    if broken {
+        file = file.with_extension("dat_old");
+        tag = read(&file)?.0;
+    }
+    let Some(mut tag) = tag else {
+        return Ok(());
+    };
+    update_player_data(&mut tag);
+    // Whole or not at all: a torn file would now be passed over instead of reported.
+    let mut partial = file.clone().into_os_string();
+    partial.push(".upgrading");
+    write_dat_within(Path::new(&partial), &tag, Limits::saved())?;
+    fs::rename(&partial, &file)
 }
 
 /// A world in the layout of before 1.16 (dimension folders in the world folder,
@@ -1159,6 +1227,102 @@ mod upgrade_tests {
         assert_eq!(progress.total_file_fix_stats().total_operations(), 2);
         assert_eq!(progress.total_file_fix_stats().finished_operations(), 2);
         assert_eq!(progress.total_file_fix_stats().progress(), 1.0);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Empty and cut-short files in `players` (a copied Paper world has them) are left byte for
+    /// byte, the world still upgrades, and a player whose file is one of them has their
+    /// `.dat_old` upgraded instead.
+    #[test]
+    fn unreadable_player_files_do_not_stop_the_upgrade() {
+        let base = std::env::temp_dir().join(format!("horizon-badplayer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let level = Tag::compound([("Data", Tag::compound([("DataVersion", Tag::Int(4899))]))]);
+        write_dat(&base.join("level.dat"), &level).unwrap();
+        let player = Tag::compound([("DataVersion", Tag::Int(4899))]);
+        let data = base.join("players/data");
+        write_dat(&data.join("good.dat"), &player).unwrap();
+        write_dat(&data.join("broken.dat_old"), &player).unwrap();
+        let whole = fs::read(data.join("good.dat")).unwrap();
+        let bad: [(PathBuf, &[u8]); 5] = [
+            (data.join("empty-123.dat"), b""),
+            (data.join("short-456.dat"), &whole[..10]),
+            (data.join("broken.dat"), b"not gzip at all"),
+            (base.join("players/stats/a.json"), b""),
+            (base.join("players/advancements/a.json"), b"{\"cut"),
+        ];
+        for (file, bytes) in &bad {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, bytes).unwrap();
+        }
+
+        upgrade_world(&base).unwrap();
+
+        assert_eq!(level_version(&base), CURRENT);
+        for (file, bytes) in &bad {
+            assert_eq!(&fs::read(file).unwrap(), bytes, "{}", file.display());
+        }
+        for file in ["good.dat", "broken.dat_old"] {
+            let tag = read_dat(&data.join(file)).unwrap().unwrap();
+            assert_eq!(data_version(&tag, -1), CURRENT, "{file}");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A player file the file system does not give up (mode 000) may hold a good player of an
+    /// old version: the upgrade fails and the world keeps its version.
+    #[cfg(unix)]
+    #[test]
+    fn a_player_file_that_cannot_be_read_stops_the_upgrade() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("horizon-noread-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let level = Tag::compound([("Data", Tag::compound([("DataVersion", Tag::Int(4899))]))]);
+        write_dat(&base.join("level.dat"), &level).unwrap();
+        let file = base.join("players/data/a.dat");
+        write_dat(&file, &Tag::compound([("DataVersion", Tag::Int(4899))])).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Root reads it all the same.
+        if fs::read(&file).is_err() {
+            assert!(upgrade_world(&base).is_err());
+            assert_eq!(level_version(&base), 4899);
+        }
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// What the join loads the upgrade converts: plain NBT, and more tags than the default
+    /// node cap.
+    #[test]
+    fn every_player_file_the_join_takes_is_upgraded() {
+        let base = std::env::temp_dir().join(format!("horizon-bigplayer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let level = Tag::compound([("Data", Tag::compound([("DataVersion", Tag::Int(4899))]))]);
+        write_dat(&base.join("level.dat"), &level).unwrap();
+        let data = base.join("players/data");
+        fs::create_dir_all(&data).unwrap();
+        let plain = NamedTag {
+            name: JavaString::default(),
+            tag: Tag::compound([("DataVersion", Tag::Int(4899))]),
+        };
+        fs::write(
+            data.join("plain.dat"),
+            nbt::write_named(&plain, Limits::saved()).unwrap(),
+        )
+        .unwrap();
+        let big = Tag::compound([
+            ("DataVersion", Tag::Int(4899)),
+            ("many", Tag::List(vec![Tag::Byte(1); 1_000_001])),
+        ]);
+        write_dat_within(&data.join("big.dat"), &big, Limits::saved()).unwrap();
+
+        upgrade_world(&base).unwrap();
+
+        for file in ["plain.dat", "big.dat"] {
+            let tag = read_player_dat(&data.join(file)).unwrap().unwrap();
+            assert_eq!(data_version(&tag, -1), CURRENT, "{file}");
+        }
         let _ = fs::remove_dir_all(&base);
     }
 

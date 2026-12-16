@@ -3304,7 +3304,7 @@ pub fn restore_level_data_from_old(dir: &Path) -> bool {
     true
 }
 /// `FileNameDateFormatter`: the time in the names of backed-up unreadable files.
-fn backup_stamp() -> String {
+pub(crate) fn backup_stamp() -> String {
     chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 /// `LevelStorageAccess.getUnfixedDataTagWithFallback`, which the dedicated server's `Main` calls:
@@ -3338,19 +3338,6 @@ fn restore_level_dat(dir: &Path) {
     let old = dir.join("level.dat_old");
     if read_dat(&old).is_some() {
         let _ = fs::rename(old, path);
-    }
-}
-/// `PlayerDataStorage.backup`: a player file that fails to load is copied to
-/// `<uuid>_corrupted_<time>.dat` before it is written over.
-fn back_up_unreadable_player(path: &Path) {
-    if path.is_file()
-        && read_dat(path).is_none()
-        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-    {
-        let _ = fs::copy(
-            path,
-            path.with_file_name(format!("{stem}_corrupted_{}.dat", backup_stamp())),
-        );
     }
 }
 /// Write a gzip NBT file the way vanilla does (`<name>_new`, keep `_old`).
@@ -4214,11 +4201,22 @@ impl Level {
         // PlayerDataStorage.load: the player's file, else its .dat_old.
         let owner = uuid.and_then(|u| {
             let name = uuid_text(u);
-            read_dat(&player_dir.join(format!("{name}.dat")))
-                .or_else(|| read_dat(&player_dir.join(format!("{name}.dat_old"))))
+            let read = |file: String| {
+                crate::lan::playerdata::read_file(&player_dir.join(file))
+                    .ok()
+                    .flatten()
+            };
+            read(format!("{name}.dat")).or_else(|| read(format!("{name}.dat_old")))
         });
         level.singleplayer_file = owner.is_some();
-        let player = owner.or_else(|| data.get("Player").cloned());
+        let player = owner.or_else(|| {
+            let mut player = data.get("Player").cloned()?;
+            // One without a version is an older Horizon's, already in this form.
+            if player.get("DataVersion").is_some() {
+                horizon_world::datafix::files::update_player_data(&mut player);
+            }
+            Some(player)
+        });
         level.player_uuid = uuid_from_tag(player.as_ref().and_then(|p| p.get("UUID"))).or(uuid);
         let spawn = level
             .world_spawn
@@ -4610,7 +4608,8 @@ impl Level {
             .join("players")
             .join("data")
             .join(format!("{}.dat", uuid_text(uuid)));
-        back_up_unreadable_player(&player_file);
+        // Nothing is written over what could not be read or kept.
+        crate::lan::playerdata::read_files(&player_file, "the owner")?;
         write_dat(&player_file, self.player_tag())
     }
 
@@ -4848,7 +4847,15 @@ impl Level {
             write_saved_data(dir, "game_rules", rules)?;
         }
         if write_player {
-            self.write_player(dir)?;
+            let file = dir
+                .join("players")
+                .join("data")
+                .join(format!("{}.dat", uuid_text(self.ensure_player_uuid())));
+            // A player file that does not read is left as it is; level.dat is still saved.
+            match crate::lan::playerdata::read_files(&file, "the owner") {
+                Ok(_) => self.write_player(dir)?,
+                Err(e) => log::warn!("Horizon: the owner's playerdata is not saved: {e}"),
+            }
         }
         write_dat(&dir.join("level.dat"), Tag::compound([("Data", data)]))?;
         Ok(())

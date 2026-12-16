@@ -566,6 +566,26 @@ impl Hub {
         }
     }
 
+    /// One player's share of a message command (`/msg`, `/teammsg`): a disguised chat of
+    /// `chat_type` from `name`, when they show chat.
+    pub fn command_chat_to(
+        &self,
+        conn: u32,
+        chat_type: &str,
+        name: Tag,
+        target: Option<Tag>,
+        message: Tag,
+    ) {
+        let bound = play::ChatTypeBound {
+            chat_type: self.chat_type_id(chat_type),
+            name,
+            target,
+        };
+        if let Some(k) = self.guests.iter().position(|g| g.placed && g.conn == conn) {
+            self.send_disguised(k, message, bound);
+        }
+    }
+
     /// A message command's chat (SayCommand, EmoteCommands): to everyone,
     /// bound to `chat_type` and the sender's name.
     pub fn broadcast_command_chat(

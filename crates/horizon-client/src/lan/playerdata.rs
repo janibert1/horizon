@@ -3,11 +3,12 @@
 use super::guest::{Guest, SavedBody};
 use crate::{
     items::ItemStack,
-    save::{Level, put, read_dat, uuid_from_tag, uuid_tag, write_dat},
+    save::{Level, put, uuid_from_tag, uuid_tag, write_dat},
 };
 use horizon_protocol::crypto::uuid_string;
 use horizon_world::{
     attachments::{ATTACHMENTS_KEY, attachment_compound},
+    datafix::files::{read_player_dat, update_player_data},
     nbt::Tag,
 };
 use std::{
@@ -75,12 +76,12 @@ pub fn with_warden(guest: &mut Guest, tracker: Option<Tag>) -> &mut Guest {
 }
 
 /// `PlayerDataStorage.load`: a guest's saved state, if they have been here
-/// before. The player's file, else its `.dat_old` (what a save cut off
-/// between its two renames leaves, `write_dat`).
-pub fn load(guest: &mut Guest, world: &Path) -> bool {
-    let file = path(world, guest.uuid);
-    let Some(tag) = read_dat(&file).or_else(|| read_dat(&file.with_extension("dat_old"))) else {
-        return false;
+/// before (`Ok(true)`). `Err`: there is data of theirs that could not be read
+/// ([`read_files`]); they must not be let in as a new player, whose saves would
+/// replace it.
+pub fn load(guest: &mut Guest, world: &Path) -> Result<bool, String> {
+    let Some(tag) = read_files(&path(world, guest.uuid), &guest.name)? else {
+        return Ok(false);
     };
     let mut level = Level {
         health: 20.0,
@@ -91,7 +92,55 @@ pub fn load(guest: &mut Guest, world: &Path) -> bool {
     level.read_player(&tag);
     level.player_extra = Some(tag);
     apply(guest, &level);
-    true
+    Ok(true)
+}
+
+/// A player's file, else its `.dat_old` (what a save cut off between its two
+/// renames leaves, `write_dat`), brought to the current version.
+///
+/// `Ok(None)`: nothing a save could lose — no file, or only broken ones, each
+/// copied aside first. `Err`: a file the file system does not give up, or a
+/// broken one that could not be copied.
+pub fn read_files(file: &Path, name: &str) -> Result<Option<Tag>, String> {
+    for file in [file.to_path_buf(), file.with_extension("dat_old")] {
+        match read_file(&file) {
+            Ok(None) => {}
+            Ok(tag) => return Ok(tag),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => keep_unreadable(&file, name)?,
+            Err(e) => return Err(format!("{} does not read: {e}", file.display())),
+        }
+    }
+    Ok(None)
+}
+
+/// One player file, brought to the current version from its own DataVersion.
+pub fn read_file(file: &Path) -> std::io::Result<Option<Tag>> {
+    let mut tag = read_player_dat(file)?;
+    if let Some(tag) = &mut tag {
+        update_player_data(tag);
+    }
+    Ok(tag)
+}
+
+/// `PlayerDataStorage.backup`: a player file that is there but does not read is copied to
+/// `<uuid>_corrupted_<time>.dat` (`.dat_old` for the old one), since the player's next saves
+/// replace it.
+fn keep_unreadable(file: &Path, name: &str) -> Result<(), String> {
+    let extension = file.extension().and_then(|e| e.to_str()).unwrap_or("dat");
+    let mut copy = file.with_extension("").into_os_string();
+    copy.push(format!(
+        "_corrupted_{}.{extension}",
+        crate::save::backup_stamp()
+    ));
+    let copy = PathBuf::from(copy);
+    std::fs::copy(file, &copy)
+        .map_err(|e| format!("{} does not read and cannot be copied: {e}", file.display()))?;
+    log::warn!(
+        "Failed to load player data for {name}: {} is kept as {}",
+        file.display(),
+        copy.display()
+    );
+    Ok(())
 }
 
 /// `PlayerList.loadPlayerData` for the world's single-player owner: the file
@@ -102,18 +151,20 @@ pub fn load(guest: &mut Guest, world: &Path) -> bool {
 /// world opening found instead (the newest player file, the legacy
 /// `Data.Player`, or nothing in a new world). Returns whether the player has
 /// been in this world before.
-pub fn load_owner(guest: &mut Guest, world: &Path, saved: Option<&Level>) -> bool {
+pub fn load_owner(guest: &mut Guest, world: &Path, saved: Option<&Level>) -> Result<bool, String> {
     if let Some(level) = saved.filter(|l| l.singleplayer_file) {
+        // The owner's saves replace their own file too: it must be readable or kept.
+        read_files(&path(world, guest.uuid), &guest.name)?;
         apply(guest, level);
-        return level.position.is_some();
+        return Ok(level.position.is_some());
     }
-    if load(guest, world) {
-        return true;
+    if load(guest, world)? {
+        return Ok(true);
     }
-    saved.is_some_and(|level| {
+    Ok(saved.is_some_and(|level| {
         apply(guest, level);
         level.position.is_some()
-    })
+    }))
 }
 
 /// Save the world's single-player owner: its state into `level` (`store`),
@@ -153,7 +204,16 @@ pub fn migrate_owner(world: &Path, level: &mut Level, old: u128, new: u128) -> b
     let new_file = path(world, new);
     // `PlayerDataStorage.load`: the owner's file, else its `.dat_old` (what a save cut
     // off between its two renames leaves).
-    let old_data = read_dat(&old_file).or_else(|| read_dat(&old_old));
+    let read = |file: &Path| match read_files(file, "the owner") {
+        Ok(data) => Some(data),
+        Err(e) => {
+            log::warn!("Horizon: the owner's playerdata is not moved: {e}");
+            None
+        }
+    };
+    let Some(old_data) = read(&old_file) else {
+        return false;
+    };
     // Only this owner's world: level.dat names the offline profile (its `singleplayer_uuid`
     // or the file's own `UUID`), or a world without an owner yet (a server world, a Realms
     // download) holds the owner's player file by that name. Another account's world names
@@ -163,7 +223,9 @@ pub fn migrate_owner(world: &Path, level: &mut Level, old: u128, new: u128) -> b
     if !owns_named_file && !ownerless {
         return false;
     }
-    let new_data = read_dat(&new_file);
+    let Some(new_data) = read(&new_file) else {
+        return false;
+    };
     // Both files: the one written more recently is the player's data. When their
     // times cannot be compared, the file level.dat names (the old one) wins.
     let prefer_new = match (&old_data, &new_data) {
@@ -648,6 +710,7 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
 mod tests {
     use super::*;
     use crate::lan::{Joined, PlayerSender};
+    use crate::save::read_dat;
     use horizon_protocol::packets::configuration::ClientInformation;
     use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
@@ -763,7 +826,7 @@ mod tests {
         for uuid in 1..=150 {
             let mut loaded = guest();
             loaded.uuid = uuid;
-            assert!(load(&mut loaded, &dir));
+            assert!(load(&mut loaded, &dir).unwrap());
             assert_eq!(first_item(&loaded), Some(("minecraft:diamond", 5)));
         }
         saves.enqueue(&holding(1, "minecraft:gold_ingot", 7), &dir);
@@ -772,7 +835,7 @@ mod tests {
         assert!(saves.writes_finished().unwrap());
         let mut loaded = guest();
         loaded.uuid = 1;
-        assert!(load(&mut loaded, &dir));
+        assert!(load(&mut loaded, &dir).unwrap());
         assert_eq!(first_item(&loaded), Some(("minecraft:emerald", 9)));
         // The barrier protects the synchronous, newer logout snapshot.
         for uuid in 1..=150 {
@@ -780,7 +843,7 @@ mod tests {
         }
         saves.save_after(&holding(1, "minecraft:iron_ingot", 11), &dir);
         drop(saves);
-        assert!(load(&mut loaded, &dir));
+        assert!(load(&mut loaded, &dir).unwrap());
         assert_eq!(first_item(&loaded), Some(("minecraft:iron_ingot", 11)));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -807,12 +870,12 @@ mod tests {
         for uuid in 1..=150 {
             let mut g = guest();
             g.uuid = uuid;
-            assert!(load(&mut g, &dir));
+            assert!(load(&mut g, &dir).unwrap());
             assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         }
         let mut loaded = guest();
         loaded.uuid = 1;
-        assert!(load(&mut loaded, &dir));
+        assert!(load(&mut loaded, &dir).unwrap());
         assert_eq!(first_item(&loaded), Some(("minecraft:diamond", 5)));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -894,7 +957,7 @@ mod tests {
         let saved = Level::read(&dir).unwrap();
         let mut g = guest();
         g.uuid = owner;
-        assert!(load_owner(&mut g, &dir, Some(&saved)));
+        assert!(load_owner(&mut g, &dir, Some(&saved)).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -909,7 +972,7 @@ mod tests {
         let saved = Level::read(&dir).unwrap();
         let mut g = guest();
         g.uuid = owner;
-        assert!(load_owner(&mut g, &dir, Some(&saved)));
+        assert!(load_owner(&mut g, &dir, Some(&saved)).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -937,10 +1000,146 @@ mod tests {
         save(&original, &dir);
         let mut loaded = guest();
         loaded.uuid = original.uuid;
-        assert!(load(&mut loaded, &dir));
+        assert!(load(&mut loaded, &dir).unwrap());
         loaded.attachments = loaded.attachments.copy_on_death().unwrap();
         assert_eq!(loaded.attachments.get(&keep), Ok(31));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_player_file_that_does_not_read_is_kept_before_anything_replaces_it() {
+        let dir = world("corrupted");
+        let mut g = guest();
+        let file = path(&dir, g.uuid);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"cut short").unwrap();
+        // With no `.dat_old` the player starts fresh, and the bytes are still there.
+        assert!(!load(&mut g, &dir).unwrap());
+        let kept: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains("_corrupted_"))
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"cut short");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("horizon-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("players/data")).unwrap();
+        dir
+    }
+
+    /// A player file the file system does not give up (mode 000, or a folder in
+    /// its place) is never taken for a new player, and the owner's level save
+    /// does not write over it.
+    #[cfg(unix)]
+    #[test]
+    fn a_player_file_that_cannot_be_read_is_never_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("player-noread");
+        let file = path(&dir, 2);
+        let old = file.with_extension("dat_old");
+        std::fs::write(&file, b"the player").unwrap();
+        std::fs::write(&old, b"the player before").unwrap();
+        let mode = |m| {
+            for f in [&file, &old] {
+                std::fs::set_permissions(f, std::fs::Permissions::from_mode(m)).unwrap();
+            }
+        };
+        mode(0o000);
+        // Root reads it all the same.
+        if std::fs::read(&file).is_err() {
+            assert!(load(&mut guest(), &dir).is_err());
+            let mut level = Level {
+                player_uuid: Some(uuid_ints(2)),
+                ..Level::default()
+            };
+            assert!(level.write_player(&dir).is_err());
+            level.write(&dir).unwrap();
+            assert!(dir.join("level.dat").is_file());
+        }
+        mode(0o600);
+        assert_eq!(std::fs::read(&file).unwrap(), b"the player");
+        assert_eq!(std::fs::read(&old).unwrap(), b"the player before");
+
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(load(&mut guest(), &dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Both files broken: a new player only once both are copied aside, and not
+    /// at all when they cannot be.
+    #[cfg(unix)]
+    #[test]
+    fn broken_player_files_are_kept_before_a_new_player() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("player-broken");
+        let file = path(&dir, 2);
+        let data = file.parent().unwrap();
+        std::fs::write(&file, b"cut short").unwrap();
+        std::fs::write(file.with_extension("dat_old"), [0_u8; 64]).unwrap();
+        let folder = |m| {
+            std::fs::set_permissions(data, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        folder(0o500);
+        if std::fs::File::create(data.join("probe")).is_err() {
+            assert!(load(&mut guest(), &dir).is_err(), "no copy, no new player");
+        }
+        folder(0o700);
+        let _ = std::fs::remove_file(data.join("probe"));
+        assert!(!load(&mut guest(), &dir).unwrap());
+        let mut kept: Vec<_> = std::fs::read_dir(data)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains("_corrupted_"))
+            .map(|p| std::fs::read(p).unwrap())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, [vec![0_u8; 64], b"cut short".to_vec()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A player file of an older version, in a world already stamped current, is
+    /// upgraded as it loads: its enchantments are not lost to the next save.
+    #[test]
+    fn an_old_player_file_is_upgraded_as_it_loads() {
+        let dir = scratch("player-oldversion");
+        let enchantment = Tag::compound([
+            ("id", Tag::String("minecraft:sharpness".into())),
+            ("lvl", Tag::Short(3)),
+        ]);
+        let item = Tag::compound([
+            ("Slot", Tag::Byte(0)),
+            ("id", Tag::String("minecraft:iron_sword".into())),
+            ("Count", Tag::Byte(1)),
+            (
+                "tag",
+                Tag::compound([("Enchantments", Tag::List(vec![enchantment]))]),
+            ),
+        ]);
+        let old = Tag::compound([
+            ("DataVersion", Tag::Int(3465)),
+            ("Inventory", Tag::List(vec![item])),
+        ]);
+        write_dat(&path(&dir, 2), old).unwrap();
+
+        let mut g = guest();
+        assert!(load(&mut g, &dir).unwrap());
+        save(&g, &dir);
+        let saved = read_dat(&path(&dir, 2)).unwrap();
+        let Some(Tag::List(items)) = saved.get("Inventory") else {
+            panic!("no inventory: {saved:?}");
+        };
+        let level = items[0]
+            .get("components")
+            .and_then(|c| c.get("minecraft:enchantments"))
+            .and_then(|e| e.get("minecraft:sharpness"));
+        assert_eq!(level, Some(&Tag::Int(3)), "{saved:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -965,11 +1164,14 @@ mod tests {
         assert!(saved.singleplayer_file, "the named file's .dat_old counts");
         let mut g = guest();
         g.uuid = owner;
-        assert!(load_owner(&mut g, &dir, Some(&saved)));
+        assert!(load_owner(&mut g, &dir, Some(&saved)).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         let mut g = guest();
         g.uuid = owner;
-        assert!(load(&mut g, &dir), "a guest's own file falls back too");
+        assert!(
+            load(&mut g, &dir).unwrap(),
+            "a guest's own file falls back too"
+        );
         assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -989,11 +1191,11 @@ mod tests {
         let saved = Level::read(&dir).unwrap();
         let mut g = guest();
         g.uuid = owner;
-        assert!(load_owner(&mut g, &dir, Some(&saved)));
+        assert!(load_owner(&mut g, &dir, Some(&saved)).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)));
         let mut g = guest();
         g.uuid = owner;
-        assert!(load(&mut g, &dir));
+        assert!(load(&mut g, &dir).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:gold_ingot", 7)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1036,7 +1238,7 @@ mod tests {
         assert!(saved.singleplayer_file);
         let mut g = guest();
         g.uuid = new;
-        assert!(load_owner(&mut g, &dir, Some(&saved)));
+        assert!(load_owner(&mut g, &dir, Some(&saved)).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1064,7 +1266,7 @@ mod tests {
         assert!(!path(&dir, old).exists());
         let mut g = guest();
         g.uuid = new;
-        assert!(load_owner(&mut g, &dir, Some(&read)));
+        assert!(load_owner(&mut g, &dir, Some(&read)).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:emerald", 9)));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1508,7 +1710,7 @@ mod tests {
         let saved = tag.get("abilities").and_then(|a| a.get("flySpeed"));
         assert_eq!(saved, Some(&Tag::Float(2.5f32.to_bits())));
         let mut back = guest();
-        assert!(load(&mut back, &dir));
+        assert!(load(&mut back, &dir).unwrap());
         assert_eq!(back.flying_speed, 2.5);
         // A vanilla file's own speed is read, and one without is 0.05.
         let mut level = Level::default();
@@ -1547,7 +1749,7 @@ mod tests {
         let read = Level::read(&dir).unwrap();
         let mut g = holding(owner, "minecraft:dirt", 1);
         g.inventory[0] = None;
-        let known = load_owner(&mut g, &dir, Some(&read));
+        let known = load_owner(&mut g, &dir, Some(&read)).unwrap();
         assert!(!known, "the owner has not been here before");
         assert_eq!(first_item(&g), None, "no inventory of the friend's");
         // The owner's save names the owner, and leaves the friend's file alone.
@@ -1578,7 +1780,7 @@ mod tests {
         assert_eq!(read.player_uuid, None);
         let mut g = guest();
         g.uuid = account;
-        assert!(load_owner(&mut g, &dir, Some(&read)));
+        assert!(load_owner(&mut g, &dir, Some(&read)).unwrap());
         assert_eq!(first_item(&g), Some(("minecraft:diamond", 5)));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -339,6 +339,13 @@ thread_local! {
     static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Runs `f` with what it logs kept out of the command's reply.
+pub(super) fn uncaptured(f: impl FnOnce()) {
+    let held = CAPTURE.take();
+    f();
+    CAPTURE.set(held);
+}
+
 /// Runs `f` and returns the lines it logged.
 fn capture_log(f: impl FnOnce()) -> Vec<String> {
     CAPTURE.set(Some(Vec::new()));
@@ -1605,6 +1612,18 @@ impl Game<'_> {
         }
     }
 
+    /// Ends a mod's reply line in an RCON reply. CraftBukkit puts a newline after every message a
+    /// plugin sends RCON, and callers read such replies line by line; vanilla's own commands have none.
+    fn end_plugin_line(&self) {
+        if self.rcon_source {
+            CAPTURE.with_borrow_mut(|lines| {
+                if let Some(lines) = lines {
+                    lines.push("\n".to_owned());
+                }
+            });
+        }
+    }
+
     /// One console line, then the operators' share of its feedback.
     fn console_line(&mut self, state: &mut ServerState, line: &str) {
         self.console_line_telling(state, line, state.broadcast_console);
@@ -1654,6 +1673,7 @@ impl Game<'_> {
         self.native_console_line(source, line, &mut cancel, &mut replies);
         for reply in replies {
             self.console_reply(reply);
+            self.end_plugin_line();
         }
         if cancel {
             return;
@@ -2042,32 +2062,20 @@ impl Game<'_> {
                     ],
                 ));
             }
-            "say" if !rest.is_empty() => {
-                // SayCommand from the console: an unsigned system chat
-                // message of type say_command, logged as not secure.
-                let message = rest.join(" ");
-                // An RCON client's `say` is `[Rcon] message`, and its reply stays empty: the line is
-                // the console's own log, not a message to the source.
-                let name = if self.rcon_source { "Rcon" } else { "Server" };
-                let held = self.rcon_source.then(|| CAPTURE.take());
-                log("INFO", &format!("[Not Secure] [{name}] {message}"));
-                if let Some(held) = held {
-                    CAPTURE.set(held);
-                }
-                if let Some(h) = &self.lan {
-                    h.hub.say(name, &message);
-                }
-            }
             _ => {
                 // The game's dispatcher, captured for the console.
                 self.chat_capture = Some(Vec::new());
                 // A command a native mod registered goes to the mods first,
                 // looked up by the same first word the match above read.
-                if !self.perform_native_console_command(line.trim()) {
+                let by_mod = self.perform_native_console_command(line.trim());
+                if !by_mod {
                     self.as_console_in_overworld(|g| g.run_command(line));
                 }
                 for text in self.chat_capture.take().unwrap_or_default() {
                     self.console_reply(text);
+                    if by_mod {
+                        self.end_plugin_line();
+                    }
                 }
                 // ServerPlayer.onEffectAdded and onEffectUpdated send an effect
                 // the command gave as it was given: vanilla's console runs after

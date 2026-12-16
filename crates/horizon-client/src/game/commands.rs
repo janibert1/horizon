@@ -4430,81 +4430,141 @@ impl Game<'_> {
                                 .map(|cart| cart.command.name())
                         })
                     })
-                    .unwrap_or_else(|| Text::literal("Server")),
+                    .unwrap_or_else(|| self.server_source_name()),
             },
+            None if self.lan_acting.is_none() && self.console_broadcast.is_some() => {
+                self.server_source_name()
+            }
             None => self.player_display_name(),
         };
         // A player's command whose output is captured (a function, `execute …
         // run say`, the command harness) gets the announcement with that
         // output, in order; everyone else gets the broadcast.
         let captured_for = self.chat_capture.as_ref().and(self.lan_acting);
-        let line = match id {
-            "say" => {
-                // SayCommand broadcasts independently of the command source's feedback.
-                if let Some(host) = &self.lan {
-                    use horizon_client::lan::data::component_nbt;
-                    host.hub.broadcast_source_chat(
-                        "say_command",
-                        component_nbt(&name.component()),
-                        component_nbt(&message.component()),
-                        captured_for,
-                    );
-                }
-                Text::translate("chat.type.announcement", &[name, message])
-            }
-            "me" => Text::translate("chat.type.emote", &[name, message]),
-            _ => {
-                let _ = self.entities(ctx, "targets", true)?;
-                // Whispering to yourself: the incoming and outgoing lines.
-                let out = Text::translate(
-                    "commands.message.display.outgoing",
-                    &[self.player_display_name(), message.clone()],
-                )
-                .with_color(text::GRAY)
-                .italic();
-                self.system_message(out);
-                Text::translate(
-                    "commands.message.display.incoming",
-                    &[self.player_display_name(), message],
-                )
-                .with_color(text::GRAY)
-                .italic()
-            }
+        // MsgCommand: each target hears it from the source, who is told what they sent.
+        if id == "msg" {
+            return self.cmd_msg(ctx, name, message);
+        }
+        // SayCommand and EmoteCommands broadcast independently of the command source's feedback.
+        let (chat_type, key) = match id {
+            "say" => ("say_command", "chat.type.announcement"),
+            _ => ("emote_command", "chat.type.emote"),
         };
-        if id == "say" {
-            if self.lan.is_some() && self.options.dedicated.is_some() {
-                self.lan_log_event(horizon_client::lan::hub::HostEvent::Chat {
-                    line: line.plain(),
-                    secure: false,
-                });
+        if let Some(host) = &self.lan {
+            use horizon_client::lan::data::component_nbt;
+            host.hub.broadcast_source_chat(
+                chat_type,
+                component_nbt(&name.component()),
+                component_nbt(&message.component()),
+                captured_for,
+            );
+        }
+        let line = Text::translate(key, &[name, message]);
+        if self.lan.is_some() && self.options.dedicated.is_some() {
+            let event = horizon_client::lan::hub::HostEvent::Chat {
+                line: line.plain(),
+                secure: false,
+            };
+            // The server's own log, not a message to an RCON client: its reply stays empty.
+            if self.rcon_source {
+                super::dedicated::uncaptured(|| self.lan_log_event(event));
+            } else {
+                self.lan_log_event(event);
             }
-            if self.lan.is_some() && self.chat_capture.is_some() {
-                // The broadcast skipped the acting player: their copy goes with
-                // the captured output. Without one (the console), the broadcast
-                // reached everyone and the console logged it above.
-                if captured_for.is_some()
-                    && let Some(capture) = self.chat_capture.as_mut()
-                {
-                    capture.push(line);
-                }
-                return Ok(1);
+        }
+        if self.lan.is_some() && self.chat_capture.is_some() {
+            // The broadcast skipped the acting player: their copy goes with
+            // the captured output. Without one (the console), the broadcast
+            // reached everyone and the console logged it above.
+            if captured_for.is_some()
+                && let Some(capture) = self.chat_capture.as_mut()
+            {
+                capture.push(line);
             }
-            self.player_message(line);
             return Ok(1);
         }
-        if let Some(capture) = self.chat_capture.as_mut() {
-            capture.push(line.clone());
-        }
-        let focused = self.screen == Screen::Chat;
-        self.ui.chat.add(
-            &self.gui.atlas,
-            line,
-            None,
-            horizon_client::chat::ChatSource::Player,
-            self.visual_ticks(),
-            focused,
-        );
+        self.player_message(line);
         Ok(1)
+    }
+
+    /// `CommandSourceStack.getDisplayName` of the server itself.
+    fn server_source_name(&self) -> Text {
+        Text::literal(if self.rcon_source { "Rcon" } else { "Server" })
+    }
+
+    /// The guest a message command's source is; None for the console, a
+    /// command block or another entity.
+    pub(super) fn message_sender(&self) -> Option<u32> {
+        match self.command_source {
+            Some(source) => match source.entity {
+                Some(Target::Guest(conn)) => Some(conn),
+                Some(Target::Player) => self.lan_acting,
+                _ => None,
+            },
+            None => self.lan_acting,
+        }
+    }
+
+    /// `MsgCommand.sendMessage`.
+    fn cmd_msg(&mut self, ctx: &Context, name: Text, message: Text) -> R<i32> {
+        use horizon_client::lan::data::component_nbt;
+        let targets = self.entities(ctx, "targets", true)?;
+        let sender = self.message_sender();
+        let silent = self.command_source.is_some_and(|s| s.silent);
+        for &target in &targets {
+            let shown = self.target_name(target);
+            // The connection the line goes to: none for the window's own player.
+            let to = match target {
+                Target::Guest(conn) => Some(conn),
+                Target::Player => self.lan_acting,
+                _ => continue,
+            };
+            let outgoing = Text::translate(
+                "commands.message.display.outgoing",
+                &[shown.clone(), message.clone()],
+            )
+            .with_color(text::GRAY)
+            .italic();
+            match (&self.lan, sender) {
+                (Some(host), Some(conn)) if !silent => host.hub.command_chat_to(
+                    conn,
+                    "msg_command_outgoing",
+                    component_nbt(&name.component()),
+                    Some(component_nbt(&shown.component())),
+                    component_nbt(&message.component()),
+                ),
+                // A source that is no player is told in its own words: the console's reply.
+                _ if !silent => self.system_message(outgoing),
+                _ => {}
+            }
+            match (&self.lan, to) {
+                (Some(host), Some(conn)) => host.hub.command_chat_to(
+                    conn,
+                    "msg_command_incoming",
+                    component_nbt(&name.component()),
+                    None,
+                    component_nbt(&message.component()),
+                ),
+                _ => {
+                    let incoming = Text::translate(
+                        "commands.message.display.incoming",
+                        &[name.clone(), message.clone()],
+                    )
+                    .with_color(text::GRAY)
+                    .italic();
+                    let focused = self.screen == Screen::Chat;
+                    self.ui.chat.add(
+                        &self.gui.atlas,
+                        incoming,
+                        None,
+                        horizon_client::chat::ChatSource::Player,
+                        self.visual_ticks(),
+                        focused,
+                    );
+                }
+            }
+        }
+        Ok(targets.len() as i32)
     }
     /// MessageArgument: `@p`-style selectors in a message become names.
     pub(super) fn expand_selectors(&mut self, raw: &str) -> Text {
