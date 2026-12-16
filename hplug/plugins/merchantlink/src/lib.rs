@@ -230,13 +230,14 @@ fn absorb_listings(profile: &mut MerchantProfile) {
         if listing_like(profile, &stack) {
             continue;
         }
+        // the bare item id stays the plain item's: `/ml price <item>` must never reach an enchanted one by accident
+        let product = StoredItem::of(&stack, None);
         let mut key = item.item.clone();
         let mut n = 1;
-        while profile.listings.contains_key(&key) {
+        while product.snbt.is_some() && n == 1 || profile.listings.contains_key(&key) {
             n += 1;
             key = format!("{}#{n}", item.item);
         }
-        let product = StoredItem::of(&stack, None);
         profile.listings.insert(key.clone(), StoredListing { item_key: key, product, cost: None });
     }
 }
@@ -266,16 +267,6 @@ fn refresh_profile(ctx: &mut Ctx, owner_uuid: &str) {
         with_state(ctx, |s| s.profiles.insert(owner_uuid.to_string(), new));
         save_state(ctx);
     }
-}
-
-fn count_stock(profile: &MerchantProfile, product: &ItemStack) -> u64 {
-    profile
-        .supply_chests
-        .iter()
-        .flat_map(|c| &c.contents)
-        .filter(|s| s.stack().is_some_and(|s| trade::similar(&s, product)))
-        .map(|s| u64::from(s.count))
-        .sum()
 }
 
 /// The listing a `/ml buy` names: its key, else the only priced listing of that item.
@@ -868,6 +859,8 @@ pub fn plugin() -> Plugin {
                         return Err(format!("Unknown item '{cost}'."));
                     }
                     let known = ctx.host.max_stack_size(product).is_some();
+                    // list what the chests hold first, so that the item name means what is really there
+                    refresh_profile(ctx, &uuid_key(player.uuid));
 
                     with_state(ctx, |s| {
                         let prof = get_profile(s, player.uuid, &player.name);
@@ -1202,5 +1195,28 @@ mod migration_tests {
             encoded["profiles"]["owner"]["supply_chests"][0]["contents"][0]["snbt"],
             value["state"]["profiles"]["owner"]["supply_chests"][0]["contents"][0]["snbt"]
         );
+    }
+
+    #[test]
+    fn a_component_item_never_takes_the_plain_items_key() {
+        let sword = r#"{id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":3}}"#;
+        let stored = |snbt: Option<&str>, slot| StoredItem {
+            item: "minecraft:diamond_sword".into(),
+            count: 1,
+            snbt: snbt.map(str::to_string),
+            slot: Some(slot),
+        };
+        let mut p = MerchantProfile::default();
+        p.supply_chests.push(StoredChest {
+            pos: ChestPos::default(),
+            kind: LinkKind::Supply,
+            contents: vec![stored(Some(sword), 0), stored(None, 1)],
+            size: 27,
+            slot_index: 0,
+        });
+        absorb_listings(&mut p);
+        assert_eq!(p.listings.len(), 2);
+        assert!(p.listings["minecraft:diamond_sword"].product.snbt.is_none());
+        assert!(p.listings["minecraft:diamond_sword#2"].product.snbt.is_some());
     }
 }

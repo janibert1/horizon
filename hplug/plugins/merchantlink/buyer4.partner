@@ -4,11 +4,11 @@ chat mint-ready
 await go-mint
 cmd ml link supply
 expect Left-click the chest to link as your Supply chest.
-break 96 144 -40
+break 96 146 -40
 expect Supply chest linked.
 cmd ml link return
 expect Left-click the chest to link as your Return chest.
-break 96 144 -42
+break 96 146 -42
 expect Return chest linked.
 cmd ml stock add supply1 minecraft:diamond 64
 expect Stock is what is in your supply chests

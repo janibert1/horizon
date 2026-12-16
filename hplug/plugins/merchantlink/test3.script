@@ -3,6 +3,7 @@
 # partner: Buyer buyer3.partner
 wait 1
 cmd tp @s 96.5 146 -27.5
+cmd clear @s
 wait 2
 cmd scoreboard objectives add t dummy
 cmd setblock 94 146 -30 minecraft:chest[facing=north,type=left]
@@ -138,6 +139,7 @@ cmd clear @s
 
 # A second buyer pays from their own inventory and gets the goods
 await buyer-ready
+cmd clear Buyer
 cmd give Buyer minecraft:coal 7
 cmd give @s minecraft:coal 9
 wait 1
