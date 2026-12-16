@@ -80,6 +80,23 @@ fn pet_team<'a>(board: &'a Scoreboard, own: &str, owner: Option<&str>) -> Option
         .players_team(own)
         .or_else(|| board.players_team(owner?))
 }
+/// The team members that are entity UUIDs, by their four ints, so a mob is matched
+/// without writing its UUID out. Only the exact text `getScoreboardName` gives counts.
+fn uuid_members(board: &Scoreboard) -> HashMap<[i32; 4], &sb::Team> {
+    let mut members = HashMap::new();
+    for player in board.teams.iter().flat_map(|t| t.players.iter()) {
+        if player.len() != 36 {
+            continue;
+        }
+        let Some(uuid) = uuid_from_text(player).filter(|u| uuid_text(*u) == *player) else {
+            continue;
+        };
+        if let Some(team) = board.players_team(player) {
+            members.insert(uuid, team);
+        }
+    }
+    members
+}
 /// A tamed pet's owner (`TamableAnimal.getOwnerReference` while `isTame`).
 fn tame_owner(m: &horizon_client::mobs::Mob) -> Option<[i32; 4]> {
     m.extra.tame.then_some(m.extra.owner).flatten()
@@ -624,23 +641,38 @@ impl Game<'_> {
         if self.score.board.teams.is_empty() {
             return Default::default();
         }
-        // One pass over the mobs, not one per mob.
-        let tame_owners: HashMap<u32, [i32; 4]> = self
-            .mobs
-            .iter()
-            .filter_map(|m| Some((m.id, tame_owner(m)?)))
-            .collect();
+        // The spawner and every boat ask this many times a tick, so only mobs that can
+        // be on a team are looked at: tamed pets (their owner's), then UUID members.
+        let mut mobs = HashMap::new();
+        let mut owner_teams: HashMap<[i32; 4], Option<&sb::Team>> = HashMap::new();
+        for m in self.mobs.iter() {
+            let Some(owner) = tame_owner(m) else {
+                continue;
+            };
+            let team = *owner_teams.entry(owner).or_insert_with(|| {
+                let name = self.root_owner_name(owner)?;
+                self.score.board.players_team(&name)
+            });
+            if let Some(team) = team.filter(|_| self.persist.uuids.contains_key(&m.id)) {
+                mobs.insert(m.id, team);
+            }
+        }
+        // A mob's own team goes before its owner's.
+        let members = uuid_members(&self.score.board);
+        if !members.is_empty() || self.remote.is_some() {
+            for (&id, uuid) in self.persist.uuids.iter() {
+                let own = match self.remote_player_name(id) {
+                    Some(name) => self.score.board.players_team(name),
+                    None => members.get(uuid).copied(),
+                };
+                if let Some(team) = own {
+                    mobs.insert(id, team);
+                }
+            }
+        }
         horizon_client::mobs::Teams {
             player: self.player_team(),
-            mobs: self
-                .persist
-                .uuids
-                .keys()
-                .filter_map(|id| {
-                    let owner = || tame_owners.get(id).copied();
-                    Some((*id, self.team_with_owner(*id, owner)?))
-                })
-                .collect(),
+            mobs: mobs.into_iter().collect(),
         }
     }
     /// The carts (indices into `carts`, as `near` holds them) that cart `i`
@@ -1146,6 +1178,18 @@ mod tab_list_tests {
 #[cfg(test)]
 mod team_tests {
     use super::*;
+    #[test]
+    fn only_exact_uuid_members_are_matched_by_ints() {
+        let mut board = Scoreboard::default();
+        board.add_team("red");
+        let uuid = [1, 2, 3, -4];
+        board.add_to_team(&uuid_text(uuid), "red");
+        board.add_to_team(&uuid_text([10, 11, 12, 13]).to_uppercase(), "red");
+        board.add_to_team("Steve", "red");
+        let members = uuid_members(&board);
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[&uuid].name, "red");
+    }
     /// #14279: `ScoreHolder.getFeedbackDisplayName` keeps the display name and
     /// its insertion, and shows the scoreboard name (an entity's UUID) on hover.
     #[test]
