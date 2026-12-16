@@ -750,7 +750,7 @@ fn merchant_nbt(tag: &str, name: &str) -> NbtCompound {
         nbt.insert(flag.into(), Nbt::Byte(1));
     }
     nbt.insert("Tags".into(), Nbt::List(vec![Nbt::String(tag.into())]));
-    nbt.insert("CustomName".into(), Nbt::String(format!("{name} Merchant").into()));
+    nbt.insert("CustomName".into(), Nbt::String(format!("{name} Merchant").as_str().into()));
     nbt
 }
 
