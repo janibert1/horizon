@@ -138,7 +138,6 @@ close
 cmd clear @s
 
 # A second buyer pays from their own inventory and gets the goods
-await buyer-ready
 cmd clear Buyer
 cmd give Buyer minecraft:coal 7
 cmd give @s minecraft:coal 9
