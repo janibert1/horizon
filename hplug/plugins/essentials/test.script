@@ -22,6 +22,9 @@ cmd spawn
 expect Teleporting to spawn
 cmd back
 expect Teleporting to your previous location
+# vanilla has /return too: the alias of /back must still be Essentials'
+cmd return
+expect Teleporting to your previous location
 cmd afk
 expect Tester is now AFK.
 cmd afk

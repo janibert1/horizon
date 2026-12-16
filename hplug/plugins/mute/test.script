@@ -1,3 +1,4 @@
+# The server keeps its default [chat_filter] (on), which has a /mute of its own.
 # chat works, mute self, chat is refused with the explanation, unmute, chat works again
 chat before mute
 expect before mute
@@ -13,3 +14,12 @@ chat after unmute
 expect after unmute
 cmd unmute Tester
 expect Tester is not muted.
+# the plugin's /unmute also lifts a mute the chat filter (on by default) holds
+clear-chat
+cmd tempmute Tester 1h
+expect horizon.moderation
+clear-chat
+cmd unmute Tester
+expect horizon.moderation.unmuted
+chat free again
+expect free again

@@ -266,6 +266,7 @@ struct Command {
     names: Vec<String>,
     usages: Vec<String>,
     level: u8,
+    over_vanilla: bool,
     run: CmdFn,
 }
 
@@ -397,6 +398,7 @@ impl Plugin {
             names: vec![name],
             usages: vec![usage.into()],
             level,
+            over_vanilla: false,
             run: Box::new(run),
         });
         self
@@ -406,6 +408,14 @@ impl Plugin {
     pub fn usage(mut self, usage: &str) -> Self {
         if let Some(c) = self.commands.last_mut() {
             c.usages.push(usage.into());
+        }
+        self
+    }
+    /// The last command replaces vanilla's of the same name (as every Paper plugin command does);
+    /// without this the engine leaves such a name to vanilla and says so in the log.
+    pub fn over_vanilla(mut self) -> Self {
+        if let Some(c) = self.commands.last_mut() {
+            c.over_vanilla = true;
         }
         self
     }
@@ -778,10 +788,18 @@ impl Plugin {
             None => self.run_command(host, None, line.trim_start_matches('/')),
         }
     }
+    /// A command by its name; `//name` (registered as `/name`) also answers a bare `name`.
     fn find(&self, name: &str) -> Option<&Command> {
+        let exact = |c: &&Command| c.names.iter().any(|n| n.eq_ignore_ascii_case(name));
+        let slashed = |c: &&Command| {
+            c.names
+                .iter()
+                .any(|n| n.strip_prefix('/').is_some_and(|n| n.eq_ignore_ascii_case(name)))
+        };
         self.commands
             .iter()
-            .find(|c| c.names.iter().any(|n| n.eq_ignore_ascii_case(name)))
+            .find(exact)
+            .or_else(|| self.commands.iter().find(slashed))
     }
     fn run_command(
         &self,
@@ -2461,13 +2479,31 @@ impl Hooks for Plugin {
 
     fn register_commands(&self, _host: &mut dyn Host, event: &mut RegisterCommandsEvent<'_>) {
         guard(&self.id, "register_commands", (), || {
+            // The plugin registered first takes every line of a name: say so for the others.
+            let taken: Vec<String> = event
+                .commands
+                .iter()
+                .filter_map(|c| c.usage.split_whitespace().next())
+                .map(str::to_ascii_lowercase)
+                .collect();
+            let mut own = std::collections::HashSet::new();
             for c in &self.commands {
+                for name in &c.names {
+                    let name = name.to_ascii_lowercase();
+                    if taken.contains(&name) || !own.insert(name.clone()) {
+                        eprintln!(
+                            "Horizon: a native mod's command was left out: `{name}` of plugin {}: registered twice",
+                            self.id
+                        );
+                    }
+                }
                 for u in &c.usages {
-                    event.commands.push(if c.level == 0 {
+                    let command = if c.level == 0 {
                         NativeCommand::new(u)
                     } else {
                         NativeCommand::op(u, c.level)
-                    });
+                    };
+                    event.commands.push(command.replace_vanilla(c.over_vanilla));
                 }
             }
         })
