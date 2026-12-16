@@ -67,7 +67,7 @@ static MOD_API_LEVEL: [u8; horizon_mods::api_level::MARK.len()] = horizon_mods::
 
 fn main() {{
     std::hint::black_box(&MOD_API_LEVEL);
-    let plugins = vec![{items}];
+    let plugins: Vec<hplug::Plugin> = vec![{items}];
     let ids: Vec<&'static str> = plugins.iter().map(|p| &*Box::leak(p.id().to_owned().into_boxed_str())).collect();
     horizon_client::mod_api::name_mods(Box::leak(ids.into_boxed_slice()));
     let mods: horizon_client::mod_api::Mods = plugins.into_iter().map(|p| Box::new(p) as Box<dyn horizon_client::mod_api::Hooks>).collect::<Vec<_>>().into();
