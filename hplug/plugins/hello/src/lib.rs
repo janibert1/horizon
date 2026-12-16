@@ -1,4 +1,7 @@
 //! Demo plugin: /hello, /demosethome + /demohome (persisted; not /sethome or /home, which are Essentials), /spawn-ish teleport, join greeting, block-break guard.
+//! It is linked into every build, so it does nothing unless the server folder asks for it: its commands are free
+//! teleports for everyone and it talks on every join and block break. `{"enabled": true}` in
+//! `config/hplug/hello.json` turns it on (its tests do, through their fixture).
 use hplug::{json, Plugin};
 
 static BLOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -6,7 +9,19 @@ static ADV_ECHO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// The window `/menutest` opened: every plugin hears every menu's clicks.
 static MENU: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MIN);
 
+/// Read once at start, relative to the server folder (the game's working directory): commands and hooks are
+/// registered then, so a disabled demo leaves no trace.
+fn enabled() -> bool {
+    std::fs::read_to_string("config/hplug/hello.json")
+        .ok()
+        .and_then(|t| json::from_str::<json::Value>(&t).ok())
+        .is_some_and(|v| v["enabled"] == true)
+}
+
 pub fn plugin() -> Plugin {
+    if !enabled() {
+        return Plugin::new("hello");
+    }
     Plugin::new("hello")
         .on_advancement(|ctx, id| {
             // off by default: other plugins' scripts earn advancements and would see this chat line
