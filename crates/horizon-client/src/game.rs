@@ -111,6 +111,8 @@ mod consume;
 mod control;
 mod copper_golems;
 #[cfg(test)]
+mod column_unload_tests;
+#[cfg(test)]
 mod core_tests;
 mod cosmetics;
 mod creaking;
