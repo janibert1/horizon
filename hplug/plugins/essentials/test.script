@@ -23,6 +23,7 @@ expect Teleporting to spawn
 cmd back
 expect Teleporting to your previous location
 # vanilla has /return too: the alias of /back must still be Essentials'
+clear-chat
 cmd return
 expect Teleporting to your previous location
 cmd afk
