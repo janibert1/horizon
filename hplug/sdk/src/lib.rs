@@ -1522,7 +1522,18 @@ impl Ctx<'_> {
     }
     /// Command feedback (inside a command handler). `§a` colour codes work. Paper: `sender.sendMessage`.
     pub fn reply(&mut self, msg: impl AsRef<str>) {
-        self.host.feedback(legacy(msg.as_ref()));
+        match self.not_acting() {
+            Some(uuid) => {
+                self.tell(uuid, msg);
+            }
+            None => self.host.feedback(legacy(msg.as_ref())),
+        }
+    }
+    /// This hook's player when they are not the one acting (a menu click): the game would send
+    /// [`Host::feedback`] to the server chat then, so their answers have to be told to them.
+    fn not_acting(&self) -> Option<u128> {
+        self.uuid
+            .filter(|&u| self.host.acting_player().is_none_or(|p| p.uuid != u))
     }
     /// Kick a player with a reason (queued console `kick`, runs at the next tick start). Paper: `player.kick(..)`.
     pub fn kick(&mut self, name: &str, reason: &str) {
@@ -1544,6 +1555,12 @@ impl Ctx<'_> {
     }
     /// Command feedback with a ready-made [`Message`] (see [`link`], [`legacy`]).
     pub fn reply_text(&mut self, msg: Message) {
+        // Outside their turn a tell may be refused too: feedback is all there is then.
+        if let Some(uuid) = self.not_acting()
+            && self.host.tell(uuid, msg.clone())
+        {
+            return;
+        }
         self.host.feedback(msg);
     }
     /// Text over the player's hotbar. Paper: `player.sendActionBar`.
