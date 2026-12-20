@@ -12,7 +12,7 @@
 //!    `PlayerAuthenticatedEvent` (other plugins call `horizonsauth::is_authenticated(uuid)`).
 //!
 //! Files: `config/hplug/horizonsauth/{auth.json,ip_sessions.json}` (or the dir in config key `shared_data_path`).
-use hplug::{is_floodgate, is_premium, json, now_ms, Action, ChatVerdict, Ctx, Plugin};
+use hplug::{Action, ChatVerdict, Ctx, Plugin, is_floodgate, is_premium, json, now_ms};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -36,11 +36,24 @@ pub fn is_authenticated(uuid: u128) -> bool {
     !needs_auth(uuid)
 }
 fn needs_auth(uuid: u128) -> bool {
-    PENDING.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(&uuid))
+    PENDING
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|m| m.contains_key(&uuid))
 }
 fn prompt(uuid: u128) -> String {
-    let registered = PENDING.lock().unwrap().as_ref().and_then(|m| m.get(&uuid)).is_some_and(|p| p.registered);
-    if registered { "/login <password>".into() } else { "/register <password> <password>".into() }
+    let registered = PENDING
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| m.get(&uuid))
+        .is_some_and(|p| p.registered);
+    if registered {
+        "/login <password>".into()
+    } else {
+        "/register <password> <password>".into()
+    }
 }
 
 // ---- password hashing ----
@@ -60,7 +73,9 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
+    (0..s.len() / 2)
+        .filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok())
+        .collect()
 }
 fn random_salt() -> [u8; 16] {
     use std::hash::{BuildHasher, Hasher};
@@ -76,12 +91,18 @@ fn make_hash(password: &str) -> String {
     hash(password, &random_salt())
 }
 fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
 }
 /// Some(true) = correct. Legacy plaintext entries compare directly.
 fn verify(stored: &str, password: &str) -> bool {
     if let Some(rest) = stored.strip_prefix("$h1$") {
-        let Some((salt, _)) = rest.split_once('$') else { return false };
+        let Some((salt, _)) = rest.split_once('$') else {
+            return false;
+        };
         same(&hash(password, &unhex(salt)), stored)
     } else {
         same(stored, password)
@@ -90,7 +111,11 @@ fn verify(stored: &str, password: &str) -> bool {
 
 // ---- storage ----
 fn dir(ctx: &Ctx) -> Result<PathBuf, String> {
-    let d = match ctx.get("shared_data_path").and_then(|v| v.as_str().map(PathBuf::from)).filter(|p| !p.as_os_str().is_empty()) {
+    let d = match ctx
+        .get("shared_data_path")
+        .and_then(|v| v.as_str().map(PathBuf::from))
+        .filter(|p| !p.as_os_str().is_empty())
+    {
         Some(p) => p,
         None => ctx.host.config_dir()?.join("hplug/horizonsauth"),
     };
@@ -98,8 +123,13 @@ fn dir(ctx: &Ctx) -> Result<PathBuf, String> {
     Ok(d)
 }
 fn read_map(ctx: &Ctx, file: &str) -> BTreeMap<String, json::Value> {
-    let Ok(d) = dir(ctx) else { return BTreeMap::new() };
-    std::fs::read_to_string(d.join(file)).ok().and_then(|t| json::from_str(&t).ok()).unwrap_or_default()
+    let Ok(d) = dir(ctx) else {
+        return BTreeMap::new();
+    };
+    std::fs::read_to_string(d.join(file))
+        .ok()
+        .and_then(|t| json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 fn write_map(ctx: &Ctx, file: &str, m: &BTreeMap<String, json::Value>) {
     let Ok(d) = dir(ctx) else { return };
@@ -109,7 +139,9 @@ fn write_map(ctx: &Ctx, file: &str, m: &BTreeMap<String, json::Value>) {
     }
 }
 fn stored(ctx: &Ctx, name: &str) -> Option<String> {
-    read_map(ctx, "auth.json").get(&name.to_lowercase()).and_then(|v| v.as_str().map(str::to_owned))
+    read_map(ctx, "auth.json")
+        .get(&name.to_lowercase())
+        .and_then(|v| v.as_str().map(str::to_owned))
 }
 fn set_stored(ctx: &Ctx, name: &str, value: Option<String>) -> bool {
     let mut m = read_map(ctx, "auth.json");
@@ -121,9 +153,14 @@ fn set_stored(ctx: &Ctx, name: &str, value: Option<String>) -> bool {
     existed
 }
 fn record_ip(ctx: &Ctx, uuid: u128, ip: &str) {
-    if ip.is_empty() { return; }
+    if ip.is_empty() {
+        return;
+    }
     let mut m = read_map(ctx, "ip_sessions.json");
-    m.insert(format!("{uuid:032x}"), json::json!({"ip": ip, "ts": now_ms()}));
+    m.insert(
+        format!("{uuid:032x}"),
+        json::json!({"ip": ip, "ts": now_ms()}),
+    );
     write_map(ctx, "ip_sessions.json", &m);
 }
 fn clear_ip(ctx: &Ctx, uuid: u128) {
@@ -134,13 +171,22 @@ fn clear_ip(ctx: &Ctx, uuid: u128) {
 }
 fn valid_ip_session(ctx: &Ctx, uuid: u128, ip: &str) -> bool {
     let m = read_map(ctx, "ip_sessions.json");
-    let Some(s) = m.get(&format!("{uuid:032x}")) else { return false };
-    s["ts"].as_u64().is_some_and(|t| now_ms().saturating_sub(t) <= IP_SESSION_MS) && s["ip"].as_str() == Some(ip)
+    let Some(s) = m.get(&format!("{uuid:032x}")) else {
+        return false;
+    };
+    s["ts"]
+        .as_u64()
+        .is_some_and(|t| now_ms().saturating_sub(t) <= IP_SESSION_MS)
+        && s["ip"].as_str() == Some(ip)
 }
 
 fn freeze(ctx: &mut Ctx, name: &str) {
-    ctx.console(format!("effect give {name} minecraft:slowness 120 255 true"));
-    ctx.console(format!("effect give {name} minecraft:jump_boost 120 128 true"));
+    ctx.console(format!(
+        "effect give {name} minecraft:slowness 120 255 true"
+    ));
+    ctx.console(format!(
+        "effect give {name} minecraft:jump_boost 120 128 true"
+    ));
 }
 fn unfreeze(ctx: &mut Ctx, name: &str) {
     ctx.console(format!("effect clear {name} minecraft:slowness"));
@@ -148,12 +194,27 @@ fn unfreeze(ctx: &mut Ctx, name: &str) {
     ctx.console(format!("title {name} clear"));
 }
 fn title(ctx: &mut Ctx, name: &str, registered: bool) {
-    let (t, s) = if registered { ("Authentication Required", "Type  /login <password>") } else { ("Welcome to Horizons SMP!", "Type  /register <password> <password>") };
+    let (t, s) = if registered {
+        ("Authentication Required", "Type  /login <password>")
+    } else {
+        (
+            "Welcome to Horizons SMP!",
+            "Type  /register <password> <password>",
+        )
+    };
     ctx.title(name, t, s, 100);
 }
 fn finish(ctx: &mut Ctx, uuid: u128, name: &str, welcome: &str) {
-    PENDING.lock().unwrap().get_or_insert_with(Default::default).remove(&uuid);
-    AUTHED.lock().unwrap().get_or_insert_with(Default::default).insert(uuid);
+    PENDING
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .remove(&uuid);
+    AUTHED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .insert(uuid);
     if let Some(ip) = ctx.try_player().map(|p| p.address.clone()) {
         record_ip(ctx, uuid, &ip);
     }
@@ -164,13 +225,27 @@ fn bad_password(ctx: &mut Ctx, uuid: u128, name: &str) {
     let attempts = {
         let mut g = PENDING.lock().unwrap();
         let p = g.get_or_insert_with(Default::default).get_mut(&uuid);
-        p.map(|p| { p.attempts += 1; p.attempts }).unwrap_or(1)
+        p.map(|p| {
+            p.attempts += 1;
+            p.attempts
+        })
+        .unwrap_or(1)
     };
     if attempts >= MAX_ATTEMPTS {
-        PENDING.lock().unwrap().get_or_insert_with(Default::default).remove(&uuid);
-        ctx.kick(name, "Too many failed login attempts. Reconnect to try again.");
+        PENDING
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Default::default)
+            .remove(&uuid);
+        ctx.kick(
+            name,
+            "Too many failed login attempts. Reconnect to try again.",
+        );
     } else {
-        ctx.reply(format!("§c✗ Incorrect password. {} attempt(s) left.", MAX_ATTEMPTS - attempts));
+        ctx.reply(format!(
+            "§c✗ Incorrect password. {} attempt(s) left.",
+            MAX_ATTEMPTS - attempts
+        ));
     }
 }
 
