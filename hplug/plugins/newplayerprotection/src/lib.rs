@@ -16,19 +16,40 @@ static ACTIVE: Mutex<Option<HashMap<u128, u64>>> = Mutex::new(None);
 static STRIKES: Mutex<Option<HashMap<u128, VecDeque<u64>>>> = Mutex::new(None);
 
 pub fn is_protected(uuid: u128) -> bool {
-    ACTIVE.lock().unwrap().as_ref().and_then(|m| m.get(&uuid)).is_some_and(|&e| e > now_ms())
+    ACTIVE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|m| m.get(&uuid))
+        .is_some_and(|&e| e > now_ms())
 }
 fn set_active(uuid: u128, expires: u64) {
-    ACTIVE.lock().unwrap().get_or_insert_with(Default::default).insert(uuid, expires);
+    ACTIVE
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .insert(uuid, expires);
 }
 fn end(uuid: u128) -> bool {
-    STRIKES.lock().unwrap().get_or_insert_with(Default::default).remove(&uuid);
-    ACTIVE.lock().unwrap().get_or_insert_with(Default::default).remove(&uuid).is_some()
+    STRIKES
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .remove(&uuid);
+    ACTIVE
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .remove(&uuid)
+        .is_some()
 }
 /// Records a blocked attack; true once more than STRIKE_LIMIT happened within the window.
 fn strike(uuid: u128, now: u64) -> bool {
     let mut g = STRIKES.lock().unwrap();
-    let q = g.get_or_insert_with(Default::default).entry(uuid).or_default();
+    let q = g
+        .get_or_insert_with(Default::default)
+        .entry(uuid)
+        .or_default();
     q.push_back(now);
     while q.front().is_some_and(|t| now - t > STRIKE_WINDOW_MS) {
         q.pop_front();
