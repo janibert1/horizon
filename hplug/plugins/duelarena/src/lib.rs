@@ -20,8 +20,8 @@
 #![allow(clippy::too_many_arguments)] // plugin-local helpers with many parts
 
 use hplug::{
-    Args, CmdResult, Ctx, Direction, ItemStack, NativeBlockEdit, NativeBlockRun, NativeInventoryKind,
-    Plugin, json, now_ms,
+    Args, CmdResult, Ctx, Direction, ItemStack, NativeBlockEdit, NativeBlockRun,
+    NativeInventoryKind, Plugin, json, now_ms,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -715,7 +715,10 @@ fn place_chest(ctx: &mut Ctx, end: &ItemEnd) -> Option<[i32; 3]> {
         }],
     };
     let _ = ctx.host.edit_blocks(&end.winner_dim, &edit);
-    ctx.host.block(pos).starts_with("minecraft:chest").then_some(pos)
+    ctx.host
+        .block(pos)
+        .starts_with("minecraft:chest")
+        .then_some(pos)
 }
 
 fn execute_duel_end(
@@ -1508,7 +1511,8 @@ fn cmd_admin(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 ctx.reply("§cTarget player offline.");
                 return Ok(());
             };
-            let Some(stacks) = with_state(|s| s.saved_snapshots.get(&k(target.uuid)).cloned()) else {
+            let Some(stacks) = with_state(|s| s.saved_snapshots.get(&k(target.uuid)).cloned())
+            else {
                 ctx.reply(format!("§cNo snapshot found for {}.", target.name));
                 return Ok(());
             };
@@ -1517,7 +1521,10 @@ fn cmd_admin(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 let restored = stacks.iter().filter(|s| s.is_some()).count();
                 match write_inventory(c, uuid, stacks.clone()) {
                     Ok(()) => c.tell(admin, format!("§aRestored {restored} stack(s) for {name}.")),
-                    Err(e) => c.tell(admin, format!("§cCould not restore {name}'s inventory: {e}")),
+                    Err(e) => c.tell(
+                        admin,
+                        format!("§cCould not restore {name}'s inventory: {e}"),
+                    ),
                 };
             });
         }
