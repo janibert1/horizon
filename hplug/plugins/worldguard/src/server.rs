@@ -85,12 +85,20 @@ fn save(ctx: &Ctx) -> Result<(), String> {
 }
 fn settings(ctx: &Ctx) -> serde_yaml::Value {
     // called per player per tick: re-parse only when config.yml's (mtime, len) changed
-    static CACHE: std::sync::Mutex<Option<(std::path::PathBuf, std::time::SystemTime, u64, serde_yaml::Value)>> =
-        std::sync::Mutex::new(None);
+    static CACHE: std::sync::Mutex<
+        Option<(
+            std::path::PathBuf,
+            std::time::SystemTime,
+            u64,
+            serde_yaml::Value,
+        )>,
+    > = std::sync::Mutex::new(None);
     let Some(path) = base(ctx).ok().map(|p| p.join("config.yml")) else {
         return Default::default();
     };
-    let key = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let key = std::fs::metadata(&path)
+        .ok()
+        .and_then(|m| Some((m.modified().ok()?, m.len())));
     if let Some((m, l)) = key
         && let Some((p, cm, cl, v)) = &*CACHE.lock().unwrap_or_else(|e| e.into_inner())
         && *p == path
@@ -115,13 +123,25 @@ fn subject(ctx: &Ctx, uuid: u128, name: &str, dim: &str) -> Subject {
         .try_player()
         .filter(|p| p.uuid == uuid)
         .map(|p| p.permission)
-        .or_else(|| ctx.online().into_iter().find(|p| p.uuid == uuid).map(|p| p.permission));
+        .or_else(|| {
+            ctx.online()
+                .into_iter()
+                .find(|p| p.uuid == uuid)
+                .map(|p| p.permission)
+        });
     subject_with(ctx, uuid, name, dim, permission)
 }
 /// `permission` = the player's op level when known. The per-tick loop already holds the player list and passes it,
 /// instead of cloning the whole list from the host once per player (O(players^2)).
 fn subject_with(ctx: &Ctx, uuid: u128, name: &str, dim: &str, permission: Option<u8>) -> Subject {
-    subject_from(&settings(ctx), &hplug::read_permissions(ctx.host), uuid, name, dim, permission)
+    subject_from(
+        &settings(ctx),
+        &hplug::read_permissions(ctx.host),
+        uuid,
+        name,
+        dim,
+        permission,
+    )
 }
 /// [`subject_with`] from config and permissions already read: each read is several filesystem calls, too many to
 /// make per player per tick.
@@ -133,8 +153,8 @@ fn subject_from(
     dim: &str,
     permission: Option<u8>,
 ) -> Subject {
-    let op_bypass = config["op-permissions"].as_bool().unwrap_or(true)
-        && permission.is_some_and(|p| p >= 2);
+    let op_bypass =
+        config["op-permissions"].as_bool().unwrap_or(true) && permission.is_some_and(|p| p >= 2);
     let world_name = match dim {
         "minecraft:overworld" => "world",
         "minecraft:the_nether" => "world_nether",
@@ -890,7 +910,14 @@ fn tick(ctx: &mut Ctx) {
     };
     for p in &all {
         let at = p.position.map(|v| v.floor() as i32);
-        let s = subject_from(&config, &perms, p.uuid, &p.name, &p.dimension, Some(p.permission));
+        let s = subject_from(
+            &config,
+            &perms,
+            p.uuid,
+            &p.name,
+            &p.dimension,
+            Some(p.permission),
+        );
         let previous = players().get(&p.uuid).cloned();
         let world = world_of(ctx, &p.dimension);
         if let Some(old) = &previous {
