@@ -216,6 +216,14 @@ fn find_profile_by_name_or_uuid<'a>(
         .find(|p| p.owner_uuid == clean_uuid || p.owner_name.eq_ignore_ascii_case(&lower))
 }
 
+/// The order of both menus: by item, then by listing key, so that the listings of one item (ten bows with ten
+/// prices) keep their slots from one opening to the next.
+fn menu_order(profile: &MerchantProfile) -> Vec<&StoredListing> {
+    let mut listings: Vec<&StoredListing> = profile.listings.values().collect();
+    listings.sort_by(|a, b| (&a.product.item, &a.item_key).cmp(&(&b.product.item, &b.item_key)));
+    listings
+}
+
 /// The listing of exactly this stack's item and components.
 fn listing_like(profile: &MerchantProfile, stack: &ItemStack) -> bool {
     profile.listings.values().any(|l| l.product.stack().is_some_and(|p| trade::similar(&p, stack)))
@@ -431,10 +439,7 @@ fn open_shop_gui(ctx: &mut Ctx, customer_uuid: u128, owner_uuid: &str) -> Option
         let mut display_items: Vec<Option<ItemStack>> = Vec::with_capacity(54);
         let mut keys: Vec<String> = Vec::new();
 
-        let mut sorted_listings: Vec<&StoredListing> = prof.listings.values().collect();
-        sorted_listings.sort_by(|a, b| a.product.item.cmp(&b.product.item));
-
-        for listing in sorted_listings {
+        for listing in menu_order(prof) {
             if listing.cost.is_some() {
                 keys.push(listing.item_key.clone());
                 display_items.push(listing.product.stack());
@@ -491,10 +496,8 @@ fn open_manage_gui(ctx: &mut Ctx, owner_uuid: u128) -> Option<i32> {
             display_items[16] = Some(ItemStack::new("minecraft:villager_spawn_egg", 1));
         }
 
-        let mut sorted_listings: Vec<&StoredListing> = prof.listings.values().collect();
-        sorted_listings.sort_by(|a, b| a.product.item.cmp(&b.product.item));
         let mut keys = Vec::new();
-        for (i, listing) in sorted_listings.into_iter().enumerate().take(27) {
+        for (i, listing) in menu_order(prof).into_iter().enumerate().take(27) {
             keys.push(listing.item_key.clone());
             display_items[27 + i] = listing.product.stack();
         }
@@ -1237,5 +1240,16 @@ mod migration_tests {
         assert_eq!(p.listings.len(), 2);
         assert!(p.listings["minecraft:diamond_sword"].product.snbt.is_none());
         assert!(p.listings["minecraft:diamond_sword#2"].product.snbt.is_some());
+    }
+
+    #[test]
+    fn listings_of_one_item_keep_their_menu_slots() {
+        let mut p = MerchantProfile::default();
+        for key in ["h", "c", "a", "f", "b", "g", "e", "d"] {
+            let product = StoredItem { item: "minecraft:bow".into(), count: 1, snbt: None, slot: None };
+            p.listings.insert(key.into(), StoredListing { item_key: key.into(), product, cost: None });
+        }
+        let keys: Vec<&str> = menu_order(&p).iter().map(|l| l.item_key.as_str()).collect();
+        assert_eq!(keys, ["a", "b", "c", "d", "e", "f", "g", "h"]);
     }
 }
