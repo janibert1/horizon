@@ -61,24 +61,24 @@ def main():
 
         reply = run("mute Tester")
         check("console /mute is the plugin's", "Muted Tester." in reply, reply)
-        check("the plugin's mute holds the player", client_says("PASS expect You are muted"), seen[-6:])
+        check("the plugin's mute holds the player", client_says('PASS expect "You are muted'), seen[-6:])
         reply = run("unmute Tester")
         check("console /unmute is the plugin's", "Unmuted Tester." in reply and "not muted" not in reply, reply)
-        check("the player talks again", client_says("PASS expect free-one"), seen[-6:])
+        check("the player talks again", client_says('PASS expect "free-one"'), seen[-6:])
         reply = run("unmute Tester")
         check("/unmute with nothing to lift says so", "Tester is not muted." in reply, reply)
 
         reply = run("tempmute Tester 1h")
         check("/tempmute stays Horizon's", "Muted Tester for" in reply, reply)
         run("say go-two")
-        check("the filter's mute holds the player", client_says("PASS expect-none two while tempmuted"), seen[-6:])
+        check("the filter's mute holds the player", client_says('PASS expect-none "two while tempmuted"'), seen[-6:])
         reply = run("unmute Tester")
         check("/unmute lifts the filter's mute and answers once",
               reply.count("Unmuted Tester") == 1 and "not muted" not in reply, reply)
         reply = run("mutelist")
         check("the filter holds no mute", "Tester" not in reply, reply)
         run("say go-three")
-        check("the player talks after the filter mute is lifted", client_says("PASS expect free-three"), seen[-6:])
+        check("the player talks after the filter mute is lifted", client_says('PASS expect "free-three"'), seen[-6:])
 
         reply = run("tempban Victim 1h griefing")
         check("/tempban stays Horizon's", "Victim" in reply and "Unknown" not in reply, reply)
