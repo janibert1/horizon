@@ -5,6 +5,7 @@
 //!   refetches; staff: `/skin set <player> <name>`, `/skin clear <player>` (`skins.others`).
 //!   Textures come from Mojang (api.mojang.com + sessionserver, signed) through `curl` in a background thread
 //!   (needs curl and outbound HTTPS on the host), cached 24 h in config/hplug/skins.json. Applied with
+//!   A failed lookup at join is only logged; after `/skin` the player is told.
 //!   `Host::set_player_skin` (engine patch): others see it at once, the player after a respawn/dimension change.
 //!   Permissions: `skins.set` (open by default: config `open`), `skins.others`.
 //!   NOT: skin URLs (mineskin.org upload), per-world skins, the SkinsRestorer GUI. Migration: tools/migrate_skinsrestorer.py.
@@ -13,10 +14,14 @@ use std::sync::Mutex;
 
 const DAY_MS: u64 = 24 * 3600 * 1000;
 
-/// Finished fetches: (skin name lowercase, Ok((value, signature)) | Err(reason), players to apply it to)
-type Done = (String, Result<(String, String), String>, Vec<u128>);
+/// A player waiting for a skin, and whether they hear that it could not be got: after `/skin` yes; at join
+/// no, as SkinsRestorer says nothing there (offline, or no account of their name, is not their business).
+type Waiting = (u128, bool);
+/// Finished fetches: (skin name lowercase, Ok((value, signature)) | Err(reason), who waits for it)
+type Done = (String, Result<(String, String), String>, Vec<Waiting>);
 static DONE: Mutex<Vec<Done>> = Mutex::new(Vec::new());
-static INFLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static INFLIGHT: Mutex<Vec<(String, Vec<Waiting>)>> = Mutex::new(Vec::new());
+const MOJANG: [&str; 2] = ["https://api.mojang.com", "https://sessionserver.mojang.com"];
 
 fn curl_json(url: &str) -> Result<json::Value, String> {
     let out = std::process::Command::new("curl")
@@ -42,26 +47,33 @@ fn curl_json(url: &str) -> Result<json::Value, String> {
     }
 }
 
-fn fetch(skin: String, apply_to: Vec<u128>) {
+/// Mojang's two hosts, or both replaced by config `mojang_url` (a mirror; the tests point it at nothing).
+fn mojang(ctx: &Ctx) -> [String; 2] {
+    match ctx.get("mojang_url").and_then(|v| v.as_str().map(str::to_owned)) {
+        Some(url) => [url.clone(), url],
+        None => MOJANG.map(str::to_owned),
+    }
+}
+fn fetch(ctx: &Ctx, skin: String, waiting: Waiting) {
     {
         let mut f = INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-        if f.contains(&skin) {
+        if let Some((_, others)) = f.iter_mut().find(|(s, _)| *s == skin) {
+            others.push(waiting);
             return;
         }
-        f.push(skin.clone());
+        f.push((skin.clone(), vec![waiting]));
     }
+    let [api, session] = mojang(ctx);
     std::thread::spawn(move || {
         let r = (|| {
-            let id = curl_json(&format!(
-                "https://api.mojang.com/users/profiles/minecraft/{skin}"
-            ))?;
+            let id = curl_json(&format!("{api}/users/profiles/minecraft/{skin}"))?;
             let id = id
                 .get("id")
                 .and_then(|i| i.as_str())
                 .ok_or("no id")?
                 .to_owned();
             let prof = curl_json(&format!(
-                "https://sessionserver.mojang.com/session/minecraft/profile/{id}?unsigned=false"
+                "{session}/session/minecraft/profile/{id}?unsigned=false"
             ))?;
             let tex = prof
                 .get("properties")
@@ -81,13 +93,16 @@ fn fetch(skin: String, apply_to: Vec<u128>) {
                     .to_owned(),
             ))
         })();
-        INFLIGHT
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|s| *s != skin);
+        let waiting = {
+            let mut f = INFLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+            f.iter()
+                .position(|(s, _)| *s == skin)
+                .map(|i| f.remove(i).1)
+                .unwrap_or_default()
+        };
         DONE.lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push((skin, r, apply_to));
+            .push((skin, r, waiting));
     });
 }
 
@@ -127,7 +142,7 @@ fn set_choice(ctx: &mut Ctx, uuid: u128, skin: Option<&str>) -> Result<(), Strin
     ctx.set("players", json::Value::Object(m))
 }
 /// Apply `skin` (lowercase name, "" = default) to `uuid` now if cached, else fetch then apply.
-fn apply(ctx: &mut Ctx, uuid: u128, skin: &str) {
+fn apply(ctx: &mut Ctx, uuid: u128, skin: &str, tell: bool) {
     if skin.is_empty() {
         ctx.run_later(1, move |c| {
             c.set_player_skin(uuid, "", None);
@@ -140,7 +155,7 @@ fn apply(ctx: &mut Ctx, uuid: u128, skin: &str) {
                 c.set_player_skin(uuid, &v, Some(&s));
             });
         }
-        None => fetch(skin.to_owned(), vec![uuid]),
+        None => fetch(ctx, skin.to_owned(), (uuid, tell)),
     }
 }
 
@@ -185,7 +200,7 @@ fn cmd(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 t.uuid,
                 if skin.is_empty() { None } else { Some(&skin) },
             )?;
-            apply(ctx, t.uuid, &skin);
+            apply(ctx, t.uuid, &skin, true);
             ctx.reply(format!(
                 "§aSkin of {} {}.",
                 t.name,
@@ -199,7 +214,7 @@ fn cmd(ctx: &mut Ctx, args: &Args) -> CmdResult {
         "clear" => {
             let p = me.clone().ok_or("§cUsage: skin clear <player>")?;
             set_choice(ctx, p.uuid, None)?;
-            apply(ctx, p.uuid, "");
+            apply(ctx, p.uuid, "", true);
             ctx.reply("§aYour skin was cleared.");
         }
         "update" => {
@@ -214,7 +229,7 @@ fn cmd(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 .unwrap_or_default();
             c.remove(&skin);
             ctx.set("cache", json::Value::Object(c))?;
-            fetch(skin, vec![p.uuid]);
+            fetch(ctx, skin, (p.uuid, true));
             ctx.reply("§aRefreshing your skin...");
         }
         name => {
@@ -226,7 +241,7 @@ fn cmd(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 return Err("§cThat is not a valid skin name.".into());
             }
             set_choice(ctx, p.uuid, Some(name))?;
-            apply(ctx, p.uuid, name);
+            apply(ctx, p.uuid, name, true);
             ctx.reply(format!("§aSetting your skin to {name}... others see it at once, you after a respawn or dimension change."));
         }
     }
@@ -253,7 +268,7 @@ pub fn plugin() -> Plugin {
                     (None, false) if auto && valid_name(&p.name) => p.name.to_lowercase(),
                     _ => return,
                 };
-                apply(c, uuid, &skin);
+                apply(c, uuid, &skin, false);
             });
         })
         .every(10, |ctx| {
@@ -271,13 +286,16 @@ pub fn plugin() -> Plugin {
                             json::json!({"value": v, "signature": s, "fetched": hplug::now_ms()}),
                         );
                         let _ = ctx.set("cache", json::Value::Object(c));
-                        for u in to {
+                        for (u, _) in to {
                             ctx.set_player_skin(u, &v, if s.is_empty() { None } else { Some(&s) });
                         }
                     }
                     Err(e) => {
-                        for u in to {
-                            ctx.tell(u, format!("§cCould not get the skin '{skin}': {e}"));
+                        ctx.log(format!("could not get the skin '{skin}': {e}"));
+                        for (u, tell) in to {
+                            if tell {
+                                ctx.tell(u, format!("§cCould not get the skin '{skin}': {e}"));
+                            }
                         }
                     }
                 }
