@@ -7,7 +7,11 @@ pub fn translate_hex(s: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < cs.len() {
-        if cs[i] == '&' && cs.get(i + 1) == Some(&'#') && cs.len() >= i + 8 && cs[i + 2..i + 8].iter().all(|c| c.is_ascii_hexdigit()) {
+        if cs[i] == '&'
+            && cs.get(i + 1) == Some(&'#')
+            && cs.len() >= i + 8
+            && cs[i + 2..i + 8].iter().all(|c| c.is_ascii_hexdigit())
+        {
             out.push_str("§x");
             for c in &cs[i + 2..i + 8] {
                 out.push('§');
@@ -16,7 +20,11 @@ pub fn translate_hex(s: &str) -> String {
             i += 8;
             continue;
         }
-        if cs[i] == '&' && cs.get(i + 1) == Some(&'x') && cs.len() >= i + 14 && (0..6).all(|k| cs[i + 2 + 2 * k] == '&' && cs[i + 3 + 2 * k].is_ascii_hexdigit()) {
+        if cs[i] == '&'
+            && cs.get(i + 1) == Some(&'x')
+            && cs.len() >= i + 14
+            && (0..6).all(|k| cs[i + 2 + 2 * k] == '&' && cs[i + 3 + 2 * k].is_ascii_hexdigit())
+        {
             out.push_str("§x");
             for k in 0..6 {
                 out.push('§');
@@ -35,7 +43,11 @@ pub fn colorize(s: &str) -> String {
     let cs: Vec<char> = s.chars().collect();
     let mut out = String::new();
     for (i, c) in cs.iter().enumerate() {
-        if *c == '&' && cs.get(i + 1).is_some_and(|n| "0123456789AaBbCcDdEeFfKkLlMmNnOoRrXx".contains(*n)) {
+        if *c == '&'
+            && cs
+                .get(i + 1)
+                .is_some_and(|n| "0123456789AaBbCcDdEeFfKkLlMmNnOoRrXx".contains(*n))
+        {
             out.push('§');
         } else {
             out.push(*c);
@@ -49,7 +61,11 @@ pub fn strip_colors(s: &str) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < cs.len() {
-        if cs[i] == '&' && cs.get(i + 1).is_some_and(|n| "0123456789abcdefklmnorABCDEFKLMNOR".contains(*n)) {
+        if cs[i] == '&'
+            && cs
+                .get(i + 1)
+                .is_some_and(|n| "0123456789abcdefklmnorABCDEFKLMNOR".contains(*n))
+        {
             i += 2;
         } else {
             out.push(cs[i]);
@@ -114,7 +130,12 @@ pub fn build_format(format: &str, w: &Who) -> String {
 }
 /// The format: `group-formats.<group>` if set, else `chat-format`, else the built-in fallback.
 pub fn pick_format(cfg: &Value, group: &str) -> String {
-    cfg.get("group-formats").and_then(|g| g.get(group)).and_then(|v| v.as_str()).or_else(|| cfg.get("chat-format").and_then(|v| v.as_str())).unwrap_or("{prefix}{name}&r: {message}").to_owned()
+    cfg.get("group-formats")
+        .and_then(|g| g.get(group))
+        .and_then(|v| v.as_str())
+        .or_else(|| cfg.get("chat-format").and_then(|v| v.as_str()))
+        .unwrap_or("{prefix}{name}&r: {message}")
+        .to_owned()
 }
 /// The configured format rendered for a player (`{message}` left in).
 pub fn pick_format_render(cfg: &Value, group: &str, w: &Who) -> String {
@@ -122,7 +143,10 @@ pub fn pick_format_render(cfg: &Value, group: &str, w: &Who) -> String {
 }
 /// `§x§r§r§g§g§b§b` and `§c` codes of `s` as `(text, 0xRRGGBB colour or None)` runs.
 pub fn runs(s: &str) -> Vec<(String, Option<u32>)> {
-    const COLORS: [u32; 16] = [0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA, 0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF];
+    const COLORS: [u32; 16] = [
+        0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA, 0x555555,
+        0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
+    ];
     let cs: Vec<char> = s.chars().collect();
     let mut out: Vec<(String, Option<u32>)> = Vec::new();
     let (mut run, mut color) = (String::new(), None);
@@ -175,24 +199,49 @@ mod tests {
     fn colour_codes_and_perm_matrix() {
         assert_eq!(colorize("&aHi &lthere &z"), "§aHi §lthere &z");
         assert_eq!(strip_colors("&aHi &#fff &kx"), "Hi &#fff x");
-        assert_eq!(process_message("&aA &#00ff00B", true, true), "§aA §x§0§0§f§f§0§0B");
+        assert_eq!(
+            process_message("&aA &#00ff00B", true, true),
+            "§aA §x§0§0§f§f§0§0B"
+        );
         assert_eq!(process_message("&aA &#00ff00B", true, false), "§aA B");
-        assert_eq!(process_message("&aA &#00ff00B", false, true), "A §x§0§0§f§f§0§0B");
+        assert_eq!(
+            process_message("&aA &#00ff00B", false, true),
+            "A §x§0§0§f§f§0§0B"
+        );
         assert_eq!(process_message("&aA &#00ff00B", false, false), "A B");
     }
     #[test]
     fn format_placeholders_and_picking() {
-        let w = Who { prefix: "&6[Owner] ".into(), name: "Jan".into(), world: "world".into(), ..Default::default() };
-        assert_eq!(build_format("{prefix}{name}&r: {message}", &w), "§6[Owner] Jan§r: {message}");
+        let w = Who {
+            prefix: "&6[Owner] ".into(),
+            name: "Jan".into(),
+            world: "world".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            build_format("{prefix}{name}&r: {message}", &w),
+            "§6[Owner] Jan§r: {message}"
+        );
         assert_eq!(build_format("[{world}] {name}", &w), "[world] Jan");
-        let cfg = json!({"chat-format": "{name}: {message}", "group-formats": {"admin": "A {name}"}});
+        let cfg =
+            json!({"chat-format": "{name}: {message}", "group-formats": {"admin": "A {name}"}});
         assert_eq!(pick_format(&cfg, "admin"), "A {name}");
         assert_eq!(pick_format(&cfg, "default"), "{name}: {message}");
         assert_eq!(pick_format(&json!({}), "x"), "{prefix}{name}&r: {message}");
     }
     #[test]
     fn runs_split_on_colours() {
-        assert_eq!(runs("a§cb§rc"), vec![("a".to_string(), None), ("b".to_string(), Some(0xFF5555)), ("c".to_string(), None)]);
-        assert_eq!(runs("§x§1§2§3§4§5§6z"), vec![("z".to_string(), Some(0x123456))]);
+        assert_eq!(
+            runs("a§cb§rc"),
+            vec![
+                ("a".to_string(), None),
+                ("b".to_string(), Some(0xFF5555)),
+                ("c".to_string(), None)
+            ]
+        );
+        assert_eq!(
+            runs("§x§1§2§3§4§5§6z"),
+            vec![("z".to_string(), Some(0x123456))]
+        );
     }
 }

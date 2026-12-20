@@ -41,7 +41,14 @@ fn import(ctx: &mut Ctx) -> bool {
 fn ensure(ctx: &mut Ctx) {
     if ctx.get("imported").is_none() {
         let found = import(ctx);
-        ctx.log(format!("first start: configuration {}", if found { "imported from plugins/LPC/config.yml" } else { "created from the jar defaults" }));
+        ctx.log(format!(
+            "first start: configuration {}",
+            if found {
+                "imported from plugins/LPC/config.yml"
+            } else {
+                "created from the jar defaults"
+            }
+        ));
     }
 }
 /// `player.hasPermission(node)` for a node whose Bukkit default is false: only an explicit grant counts (ops too).
@@ -56,13 +63,21 @@ fn prefix_of(ctx: &Ctx, perms: &Value, uuid: u128, name: &str) -> Option<String>
 }
 fn refresh(ctx: &mut Ctx) {
     let cfg = config(ctx);
-    let uses = cfg["chat-format"].as_str().is_some_and(|f| f.contains("{message-color}")) || cfg["group-formats"].as_object().is_some_and(|g| g.values().any(|v| v.as_str().is_some_and(|f| f.contains("{message-color}"))));
+    let uses = cfg["chat-format"]
+        .as_str()
+        .is_some_and(|f| f.contains("{message-color}"))
+        || cfg["group-formats"].as_object().is_some_and(|g| {
+            g.values()
+                .any(|v| v.as_str().is_some_and(|f| f.contains("{message-color}")))
+        });
     WANTS_COLOR.store(uses, std::sync::atomic::Ordering::Relaxed);
     let mut m = HashMap::new();
     for p in ctx.online() {
         let color = explicit(ctx, p.uuid, &p.name, "lpc.colorcodes");
         let rgb = explicit(ctx, p.uuid, &p.name, "lpc.rgbcodes");
-        let mc = ctx.perm_meta(p.uuid, &p.name, "message-color").unwrap_or_default();
+        let mc = ctx
+            .perm_meta(p.uuid, &p.name, "message-color")
+            .unwrap_or_default();
         m.insert(p.uuid, (color, rgb, mc));
     }
     *FLAGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(m);
@@ -79,7 +94,12 @@ fn text(s: &str) -> Message {
 }
 /// `chat_decorate`: the message text of a line, processed by the sender's colour permissions.
 fn decorate(player: u128, message: &str, cfg_wants_color: bool) -> Option<Message> {
-    let (color, rgb, mc) = FLAGS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&player).cloned()).unwrap_or_default();
+    let (color, rgb, mc) = FLAGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&player).cloned())
+        .unwrap_or_default();
     let mut processed = logic::process_message(message, color, rgb);
     if cfg_wants_color && !mc.is_empty() {
         processed = format!("{}{processed}", logic::colorize(&logic::translate_hex(&mc)));
@@ -115,12 +135,19 @@ fn group_chain(perms: &Value, uuid: u128, name: &str) -> Vec<String> {
     }
     out
 }
-fn by_weight(perms: &Value, groups: &[String], key: &str) -> BTreeMap<std::cmp::Reverse<i64>, String> {
+fn by_weight(
+    perms: &Value,
+    groups: &[String],
+    key: &str,
+) -> BTreeMap<std::cmp::Reverse<i64>, String> {
     let mut m = BTreeMap::new();
     for g in groups {
         let gv = &perms["groups"][g];
         if let Some(p) = gv[key].as_str() {
-            m.insert(std::cmp::Reverse(gv["weight"].as_i64().unwrap_or(0)), p.to_owned());
+            m.insert(
+                std::cmp::Reverse(gv["weight"].as_i64().unwrap_or(0)),
+                p.to_owned(),
+            );
         }
     }
     m
@@ -135,7 +162,10 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             say(ctx, "&aLPC has been reloaded.");
         }
         (Some("clear"), 1) if can(ctx, "lpc.clearchat") => {
-            let msg = config(ctx)["clear-chat-message"].as_str().unwrap_or("&7Chat has been cleared by a staff member.").to_owned();
+            let msg = config(ctx)["clear-chat-message"]
+                .as_str()
+                .unwrap_or("&7Chat has been cleared by a staff member.")
+                .to_owned();
             for p in ctx.online() {
                 for _ in 0..100 {
                     ctx.tell(p.uuid, " ");
@@ -150,7 +180,10 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             };
             let perms = hplug::read_permissions(&*ctx.host);
             let groups = group_chain(&perms, t.uuid, &t.name);
-            let primary = hplug::player_groups(&perms, t.uuid, &t.name).first().cloned().unwrap_or_else(|| "default".into());
+            let primary = hplug::player_groups(&perms, t.uuid, &t.name)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "default".into());
             let prefixes = by_weight(&perms, &groups, "prefix");
             let suffixes = by_weight(&perms, &groups, "suffix");
             let own_prefix = ctx.perm_meta(t.uuid, &t.name, "prefix");
@@ -161,8 +194,14 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             let none = "&cnone".to_owned();
             say(ctx, &format!("&6&lLPC Debug: &f{}", t.name));
             say(ctx, &format!("&7Primary Group: &f{primary}"));
-            say(ctx, &format!("&7Prefix: &f{}", prefix.unwrap_or_else(|| none.clone())));
-            say(ctx, &format!("&7Suffix: &f{}", suffix.unwrap_or_else(|| none.clone())));
+            say(
+                ctx,
+                &format!("&7Prefix: &f{}", prefix.unwrap_or_else(|| none.clone())),
+            );
+            say(
+                ctx,
+                &format!("&7Suffix: &f{}", suffix.unwrap_or_else(|| none.clone())),
+            );
             say(ctx, "&7All Prefixes (by weight):");
             for (w, p) in &prefixes {
                 say(ctx, &format!("  &7[{}] &f{p}", w.0));
@@ -171,15 +210,41 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             for (w, p) in &suffixes {
                 say(ctx, &format!("  &7[{}] &f{p}", w.0));
             }
-            say(ctx, &format!("&7Username-color: &f{}", uc.unwrap_or_else(|| none.clone())));
+            say(
+                ctx,
+                &format!("&7Username-color: &f{}", uc.unwrap_or_else(|| none.clone())),
+            );
             say(ctx, &format!("&7Message-color: &f{}", mc.unwrap_or(none)));
             let cfg = config(ctx);
             let gf = cfg["group-formats"][&primary].is_string();
-            say(ctx, &format!("&7Group format: &f{}", if gf { format!("group-formats.{primary}") } else { "chat-format (default)".into() }));
-            let who = Who { prefix: prefix_of(ctx, &perms, t.uuid, &t.name).unwrap_or_default(), suffix: ctx.perm_meta(t.uuid, &t.name, "suffix").unwrap_or_default(), name: t.name.clone(), displayname: t.name.clone(), world: t.dimension.clone(), ..Default::default() };
-            ctx.reply(format!("§7Paper format would show: §f{}", logic::pick_format_render(&cfg, &primary, &who)));
+            say(
+                ctx,
+                &format!(
+                    "&7Group format: &f{}",
+                    if gf {
+                        format!("group-formats.{primary}")
+                    } else {
+                        "chat-format (default)".into()
+                    }
+                ),
+            );
+            let who = Who {
+                prefix: prefix_of(ctx, &perms, t.uuid, &t.name).unwrap_or_default(),
+                suffix: ctx.perm_meta(t.uuid, &t.name, "suffix").unwrap_or_default(),
+                name: t.name.clone(),
+                displayname: t.name.clone(),
+                world: t.dimension.clone(),
+                ..Default::default()
+            };
+            ctx.reply(format!(
+                "§7Paper format would show: §f{}",
+                logic::pick_format_render(&cfg, &primary, &who)
+            ));
             say(ctx, "&7PAPI: &cnot found");
-            let (c1, c2) = (explicit(ctx, t.uuid, &t.name, "lpc.colorcodes"), explicit(ctx, t.uuid, &t.name, "lpc.rgbcodes"));
+            let (c1, c2) = (
+                explicit(ctx, t.uuid, &t.name, "lpc.colorcodes"),
+                explicit(ctx, t.uuid, &t.name, "lpc.rgbcodes"),
+            );
             say(ctx, &format!("&7Has lpc.colorcodes: &f{c1}"));
             say(ctx, &format!("&7Has lpc.rgbcodes: &f{c2}"));
         }
@@ -197,7 +262,11 @@ pub fn plugin() -> Plugin {
         .every(20, refresh)
         .on_chat_decorate(|c| {
             // `{message-color}` only matters when the configured format uses it; the cache cannot read the config (no Host)
-            decorate(c.player, c.message, WANTS_COLOR.load(std::sync::atomic::Ordering::Relaxed))
+            decorate(
+                c.player,
+                c.message,
+                WANTS_COLOR.load(std::sync::atomic::Ordering::Relaxed),
+            )
         })
 }
 static WANTS_COLOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
