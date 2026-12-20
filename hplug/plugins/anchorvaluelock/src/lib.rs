@@ -5,15 +5,64 @@
 //! DIFFERENCE: Horizon has no way to list or clear block-entity inventories, so `wipecontainers` REMOVES the containers
 //! (chest, trapped chest, barrel, shulker boxes, hopper, dropper, dispenser, furnaces) with their contents via `fill ... replace`
 //! (no drops) instead of emptying them. Config: `no_drop_blocks` (list of ids), `discord_bot_token`, `discord_channel_id`.
-use hplug::{discord_post, Plugin};
+use hplug::{Plugin, discord_post};
 
-const DEFAULT: &[&str] = &["diamond_block", "netherite_block", "emerald_block", "gold_block", "iron_block", "coal_block", "redstone_block", "lapis_block", "copper_block", "raw_iron_block", "raw_gold_block", "raw_copper_block", "ancient_debris"];
-const CONTAINERS: &[&str] = &["chest", "trapped_chest", "barrel", "hopper", "dropper", "dispenser", "furnace", "blast_furnace", "smoker", "white_shulker_box", "shulker_box", "black_shulker_box", "blue_shulker_box", "brown_shulker_box", "cyan_shulker_box", "gray_shulker_box", "green_shulker_box", "light_blue_shulker_box", "light_gray_shulker_box", "lime_shulker_box", "magenta_shulker_box", "orange_shulker_box", "pink_shulker_box", "purple_shulker_box", "red_shulker_box", "yellow_shulker_box"];
+const DEFAULT: &[&str] = &[
+    "diamond_block",
+    "netherite_block",
+    "emerald_block",
+    "gold_block",
+    "iron_block",
+    "coal_block",
+    "redstone_block",
+    "lapis_block",
+    "copper_block",
+    "raw_iron_block",
+    "raw_gold_block",
+    "raw_copper_block",
+    "ancient_debris",
+];
+const CONTAINERS: &[&str] = &[
+    "chest",
+    "trapped_chest",
+    "barrel",
+    "hopper",
+    "dropper",
+    "dispenser",
+    "furnace",
+    "blast_furnace",
+    "smoker",
+    "white_shulker_box",
+    "shulker_box",
+    "black_shulker_box",
+    "blue_shulker_box",
+    "brown_shulker_box",
+    "cyan_shulker_box",
+    "gray_shulker_box",
+    "green_shulker_box",
+    "light_blue_shulker_box",
+    "light_gray_shulker_box",
+    "lime_shulker_box",
+    "magenta_shulker_box",
+    "orange_shulker_box",
+    "pink_shulker_box",
+    "purple_shulker_box",
+    "red_shulker_box",
+    "yellow_shulker_box",
+];
 
 fn no_drop(ctx: &hplug::Ctx, block: &str) -> bool {
     let id = block.trim_start_matches("minecraft:");
-    match ctx.get("no_drop_blocks").and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_lowercase())).collect::<Vec<_>>())) {
-        Some(list) => list.iter().any(|b| b.trim_start_matches("minecraft:") == id),
+    match ctx.get("no_drop_blocks").and_then(|v| {
+        v.as_array().map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(|s| s.to_lowercase()))
+                .collect::<Vec<_>>()
+        })
+    }) {
+        Some(list) => list
+            .iter()
+            .any(|b| b.trim_start_matches("minecraft:") == id),
         None => DEFAULT.contains(&id),
     }
 }
