@@ -1,0 +1,12 @@
+{
+  "hooks": [],
+  "helpers": [
+    {
+      "name": "lift_chat_mute",
+      "target": "horizon_client::game::native_server::Game<'_>::native_lift_chat_mute"
+    }
+  ],
+  "rust_summary": "lifting a chat filter's mute for a mod whose own `/unmute` replaced Horizon's (`native_lift_chat_mute`).",
+  "doc_summary": "`native_lift_chat_mute(name)` (server, `host.lift_chat_mute`) lifts the mute the chat filter holds on `name`, saying nothing, and returns their name; None when the filter had not muted them. For a mod whose own `/unmute` replaced Horizon's, which decides who may and answers. Bundles need \"hooks\": @API:lift_chat_mute@.",
+  "comments": ["crates/horizon-client/src/game/native_server.rs"]
+}
