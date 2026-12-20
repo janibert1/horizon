@@ -25,13 +25,21 @@ struct State {
 
 fn chest_state(ctx: &mut Ctx, dim: &str, pos: [i32; 3]) -> Result<State, ChestError> {
     let level = ctx.host.level(dim).ok_or(ChestError::Unavailable)?;
-    let text = ctx.host.level_block_state(level, pos).ok_or(ChestError::Unavailable)?;
+    let text = ctx
+        .host
+        .level_block_state(level, pos)
+        .ok_or(ChestError::Unavailable)?;
     let (name, props) = text.split_once('[').unwrap_or((&text, ""));
     if name != "minecraft:chest" && name != "minecraft:trapped_chest" {
         return Err(ChestError::Gone);
     }
     let prop = |key: &str| {
-        props.trim_end_matches(']').split(',').filter_map(|p| p.split_once('=')).find(|p| p.0 == key).map(|p| p.1)
+        props
+            .trim_end_matches(']')
+            .split(',')
+            .filter_map(|p| p.split_once('='))
+            .find(|p| p.0 == key)
+            .map(|p| p.1)
     };
     let facing = match prop("facing") {
         Some("north") => [0, -1],
@@ -39,7 +47,11 @@ fn chest_state(ctx: &mut Ctx, dim: &str, pos: [i32; 3]) -> Result<State, ChestEr
         Some("west") => [-1, 0],
         _ => [1, 0],
     };
-    Ok(State { name: name.to_string(), facing, half: prop("type").unwrap_or("single").to_string() })
+    Ok(State {
+        name: name.to_string(),
+        facing,
+        half: prop("type").unwrap_or("single").to_string(),
+    })
 }
 
 /// The blocks that make up the chest at `pos`: itself, or both halves of a double chest, the right half first (the
@@ -56,7 +68,11 @@ pub fn chest_blocks(ctx: &mut Ctx, dim: &str, pos: [i32; 3]) -> Result<Vec<[i32;
     let at = [pos[0] + step[0], pos[1], pos[2] + step[1]];
     match chest_state(ctx, dim, at) {
         Ok(o) if o.name == own.name && o.facing == own.facing && o.half == other_half => {
-            Ok(if own.half == "right" { vec![pos, at] } else { vec![at, pos] })
+            Ok(if own.half == "right" {
+                vec![pos, at]
+            } else {
+                vec![at, pos]
+            })
         }
         Err(ChestError::Unavailable) => Err(ChestError::Unavailable),
         _ => Ok(vec![pos]),
@@ -82,36 +98,67 @@ impl Books {
     pub fn open(&mut self, ctx: &mut Ctx, chest: &ChestPos) -> Result<Vec<usize>, ChestError> {
         let mut out = Vec::new();
         for pos in chest_blocks(ctx, &chest.dim, [chest.x, chest.y, chest.z])? {
-            if let Some(i) = self.blocks.iter().position(|b| b.dim == chest.dim && b.pos == pos) {
+            if let Some(i) = self
+                .blocks
+                .iter()
+                .position(|b| b.dim == chest.dim && b.pos == pos)
+            {
                 out.push(i);
                 continue;
             }
-            let slots = ctx.host.audit_container(&chest.dim, pos).ok_or(ChestError::Unavailable)?;
+            let slots = ctx
+                .host
+                .audit_container(&chest.dim, pos)
+                .ok_or(ChestError::Unavailable)?;
             out.push(self.blocks.len());
-            self.blocks.push(Block { dim: chest.dim.clone(), pos, before: slots.clone(), after: slots });
+            self.blocks.push(Block {
+                dim: chest.dim.clone(),
+                pos,
+                before: slots.clone(),
+                after: slots,
+            });
         }
         Ok(out)
     }
 
     /// Writes every changed chest and then the buyer's inventory, each only if it still holds what was read. One
     /// that doesn't puts back what was already written, so a trade happens whole or not at all.
-    pub fn commit(&self, ctx: &mut Ctx, buyer: u128, before: &[Option<ItemStack>], after: &[Option<ItemStack>]) -> bool {
+    pub fn commit(
+        &self,
+        ctx: &mut Ctx,
+        buyer: u128,
+        before: &[Option<ItemStack>],
+        after: &[Option<ItemStack>],
+    ) -> bool {
         let changed: Vec<&Block> = self.blocks.iter().filter(|b| b.before != b.after).collect();
         let mut written = 0;
         for b in &changed {
-            if !ctx.host.audit_replace_container(&b.dim, b.pos, &b.before, &b.after) {
+            if !ctx
+                .host
+                .audit_replace_container(&b.dim, b.pos, &b.before, &b.after)
+            {
                 break;
             }
             written += 1;
         }
         if written == changed.len()
-            && matches!(ctx.host.audit_replace_player_inventory(buyer, false, before, after), Ok(true))
+            && matches!(
+                ctx.host
+                    .audit_replace_player_inventory(buyer, false, before, after),
+                Ok(true)
+            )
         {
             return true;
         }
         for b in &changed[..written] {
-            if !ctx.host.audit_replace_container(&b.dim, b.pos, &b.after, &b.before) {
-                ctx.log(format!("could not put back the chest at {:?} in {} after a failed trade", b.pos, b.dim));
+            if !ctx
+                .host
+                .audit_replace_container(&b.dim, b.pos, &b.after, &b.before)
+            {
+                ctx.log(format!(
+                    "could not put back the chest at {:?} in {} after a failed trade",
+                    b.pos, b.dim
+                ));
             }
         }
         false
@@ -129,12 +176,25 @@ pub fn similar(a: &ItemStack, b: &ItemStack) -> bool {
 pub fn stack_limit(ctx: &mut Ctx, stack: &ItemStack) -> u32 {
     let own = hplug::item_to_snbt(stack)
         .split_once("max_stack_size\":")
-        .and_then(|(_, rest)| rest.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
-    own.or_else(|| ctx.host.max_stack_size(&stack.item)).unwrap_or(1).max(1)
+        .and_then(|(_, rest)| {
+            rest.trim_start()
+                .split(|c: char| !c.is_ascii_digit())
+                .next()?
+                .parse()
+                .ok()
+        });
+    own.or_else(|| ctx.host.max_stack_size(&stack.item))
+        .unwrap_or(1)
+        .max(1)
 }
 
 pub fn count(slots: &[Option<ItemStack>], like: &ItemStack) -> u64 {
-    slots.iter().flatten().filter(|s| similar(s, like)).map(|s| u64::from(s.count)).sum()
+    slots
+        .iter()
+        .flatten()
+        .filter(|s| similar(s, like))
+        .map(|s| u64::from(s.count))
+        .sum()
 }
 
 /// Takes up to `amount` items like `like`, in slot order; what is still wanted.
