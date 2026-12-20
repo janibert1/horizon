@@ -49,7 +49,10 @@ fn curl_json(url: &str) -> Result<json::Value, String> {
 
 /// Mojang's two hosts, or both replaced by config `mojang_url` (a mirror; the tests point it at nothing).
 fn mojang(ctx: &Ctx) -> [String; 2] {
-    match ctx.get("mojang_url").and_then(|v| v.as_str().map(str::to_owned)) {
+    match ctx
+        .get("mojang_url")
+        .and_then(|v| v.as_str().map(str::to_owned))
+    {
         Some(url) => [url.clone(), url],
         None => MOJANG.map(str::to_owned),
     }
