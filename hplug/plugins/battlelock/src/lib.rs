@@ -14,8 +14,10 @@
 //!
 //! Additions (not in the jar): `/battlelock status|tag|untag|clearnpcs` (op level 2, console too) for admins and for
 //! the one-client test harness, and the `test-kill-npc-after-ticks` config key (default off).
-use hplug::{Ctx, Damage, EquipmentSlot, ItemStack, MobDeath, Plugin, TaskId, item_to_snbt, json, now_ms};
 use horizon_world::nbt::{Compound, JavaString, Tag};
+use hplug::{
+    Ctx, Damage, EquipmentSlot, ItemStack, MobDeath, Plugin, TaskId, item_to_snbt, json, now_ms,
+};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -61,7 +63,9 @@ struct State {
 }
 static ST: Mutex<Option<State>> = Mutex::new(None);
 fn st<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    f(ST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(State::default))
+    f(ST.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(State::default))
 }
 
 // ---- config (config/hplug/battlelock.json mirrors config.yml's keys) ----
@@ -75,14 +79,26 @@ fn allowed_commands(ctx: &Ctx) -> Vec<String> {
     let list: Vec<String> = ctx
         .get("allowed-commands")
         .and_then(|v| v.as_array().cloned())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_default();
-    if list.is_empty() { DEFAULT_ALLOWED.iter().map(|s| s.to_string()).collect() } else { list }
+    if list.is_empty() {
+        DEFAULT_ALLOWED.iter().map(|s| s.to_string()).collect()
+    } else {
+        list
+    }
 }
 
 // ---- the jar's CombatManager, over `State` ----
 /// `isPlayerTagged`: true while the tag lives; an expired tag is dropped and the "no longer" line is returned.
-pub fn is_tagged_at(tagged: &mut HashMap<u128, u64>, p: u128, now: u64) -> (bool, Option<&'static str>) {
+pub fn is_tagged_at(
+    tagged: &mut HashMap<u128, u64>,
+    p: u128,
+    now: u64,
+) -> (bool, Option<&'static str>) {
     match tagged.get(&p).copied() {
         None => (false, None),
         Some(exp) if now > exp => {
@@ -104,7 +120,12 @@ pub fn time_left_at(tagged: &mut HashMap<u128, u64>, p: u128, now: u64) -> u64 {
     }
 }
 /// `tagPlayer`: (re)starts the clock; the message is for a player who was not tagged.
-pub fn tag_at(tagged: &mut HashMap<u128, u64>, p: u128, now: u64, dur_ms: u64) -> Vec<&'static str> {
+pub fn tag_at(
+    tagged: &mut HashMap<u128, u64>,
+    p: u128,
+    now: u64,
+    dur_ms: u64,
+) -> Vec<&'static str> {
     let mut out = vec![];
     let (was, lazy) = is_tagged_at(tagged, p, now);
     if let Some(m) = lazy {
@@ -118,12 +139,21 @@ pub fn tag_at(tagged: &mut HashMap<u128, u64>, p: u128, now: u64, dur_ms: u64) -
 }
 /// Whether `command` (a typed line, with or without the slash) may run for a tagged player.
 pub fn command_allowed(line: &str, allowed: &[String]) -> bool {
-    let c = line.trim_start_matches('/').split(' ').next().unwrap_or("").to_lowercase();
+    let c = line
+        .trim_start_matches('/')
+        .split(' ')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
     allowed.iter().any(|a| *a == c)
 }
 
 fn colour(m: &str) -> String {
-    if m == MSG_UNTAGGED { format!("{GREEN}{m}") } else { format!("{RED}{m}") }
+    if m == MSG_UNTAGGED {
+        format!("{GREEN}{m}")
+    } else {
+        format!("{RED}{m}")
+    }
 }
 fn s(v: &str) -> Tag {
     Tag::String(JavaString::from(v))
@@ -153,7 +183,11 @@ fn npc_nbt(name: &str, health: f32, uuid: u128, session: u64) -> Compound {
     put(
         &mut c,
         "Tags",
-        Tag::List(vec![s(TAG), s(&format!("battlelock_p{uuid:032x}")), s(&format!("battlelock_s{session}"))]),
+        Tag::List(vec![
+            s(TAG),
+            s(&format!("battlelock_p{uuid:032x}")),
+            s(&format!("battlelock_s{session}")),
+        ]),
     );
     c
 }
@@ -163,8 +197,20 @@ fn say(ctx: &mut Ctx, uuid: u128, msg: &str) {
 }
 /// Everything a player holds, as the jar's `getContents()`: 36 slots, boots..helmet, off hand.
 fn collect_stacks(ctx: &Ctx, uuid: u128) -> Vec<ItemStack> {
-    let mut v: Vec<ItemStack> = ctx.host.player_stacks(uuid).unwrap_or_default().into_iter().flatten().collect();
-    for slot in [EquipmentSlot::Feet, EquipmentSlot::Legs, EquipmentSlot::Chest, EquipmentSlot::Head, EquipmentSlot::OffHand] {
+    let mut v: Vec<ItemStack> = ctx
+        .host
+        .player_stacks(uuid)
+        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .collect();
+    for slot in [
+        EquipmentSlot::Feet,
+        EquipmentSlot::Legs,
+        EquipmentSlot::Chest,
+        EquipmentSlot::Head,
+        EquipmentSlot::OffHand,
+    ] {
         if let Some(i) = ctx.equipment_of(uuid, slot) {
             v.push(i);
         }
@@ -187,7 +233,14 @@ fn snapshot(ctx: &mut Ctx) {
             s.names.insert(p.uuid, p.name.clone());
             s.snaps.insert(
                 p.uuid,
-                Snap { name: p.name.clone(), dim: p.dimension.clone(), pos: p.position, yaw: p.yaw, health: p.health, stacks },
+                Snap {
+                    name: p.name.clone(),
+                    dim: p.dimension.clone(),
+                    pos: p.position,
+                    yaw: p.yaw,
+                    health: p.health,
+                    stacks,
+                },
             );
         });
     }
@@ -210,12 +263,17 @@ fn create_npc(ctx: &mut Ctx, uuid: u128) -> bool {
         return true;
     }
     let Some(snap) = st(|s| s.snaps.get(&uuid).cloned()) else {
-        ctx.log(format!("{uuid:032x} logged out in combat but no snapshot was taken; no NPC"));
+        ctx.log(format!(
+            "{uuid:032x} logged out in combat but no snapshot was taken; no NPC"
+        ));
         return true;
     };
     let session = st(|s| s.session);
     let nbt = npc_nbt(&snap.name, snap.health, uuid, session);
-    let Some(e) = ctx.host.summon(&snap.dim, "minecraft:villager", snap.pos, nbt) else {
+    let Some(e) = ctx
+        .host
+        .summon(&snap.dim, "minecraft:villager", snap.pos, nbt)
+    else {
         return false;
     };
     let ticks = (cfg_int(ctx, "combat-log-despawn-time", 30).max(0) as u64) * 20;
@@ -224,12 +282,22 @@ fn create_npc(ctx: &mut Ctx, uuid: u128) -> bool {
         s.by_entity.insert(e, uuid);
         s.npcs.insert(
             uuid,
-            Npc { entity: e, dim: snap.dim.clone(), pos: snap.pos, stacks: snap.stacks.clone(), despawn: Some(despawn), dying: false },
+            Npc {
+                entity: e,
+                dim: snap.dim.clone(),
+                pos: snap.pos,
+                stacks: snap.stacks.clone(),
+                despawn: Some(despawn),
+                dying: false,
+            },
         );
     });
     ctx.log(format!(
         "{} logged out during combat! Created NPC at {}, {}, {}",
-        snap.name, snap.pos[0].floor() as i64, snap.pos[1].floor() as i64, snap.pos[2].floor() as i64
+        snap.name,
+        snap.pos[0].floor() as i64,
+        snap.pos[1].floor() as i64,
+        snap.pos[2].floor() as i64
     ));
     let test_kill = cfg_int(ctx, "test-kill-npc-after-ticks", 0);
     if test_kill > 0 {
@@ -253,12 +321,16 @@ fn remove_body(ctx: &mut Ctx, dim: String, entity: u32, tries: u32) {
     if tries < 40 {
         ctx.run_later(5, move |c| remove_body(c, dim.clone(), entity, tries + 1));
     } else {
-        ctx.log(format!("combat log NPC {entity} in {dim} could not be removed"));
+        ctx.log(format!(
+            "combat log NPC {entity} in {dim} could not be removed"
+        ));
     }
 }
 
 fn remove_npc(ctx: &mut Ctx, uuid: u128, died: bool, killer: Option<String>) {
-    let Some(npc) = st(|s| s.npcs.remove(&uuid)) else { return };
+    let Some(npc) = st(|s| s.npcs.remove(&uuid)) else {
+        return;
+    };
     st(|s| s.by_entity.remove(&npc.entity));
     if let Some(t) = npc.despawn {
         ctx.cancel(t);
@@ -280,11 +352,16 @@ fn remove_npc(ctx: &mut Ctx, uuid: u128, died: bool, killer: Option<String>) {
         // the despawn path removes the villager; a kill leaves the dying body to the engine
         remove_body(ctx, npc.dim.clone(), npc.entity, 0);
     }
-    ctx.log(format!("{name}'s combat log NPC has been {}", if died { "killed" } else { "despawned" }));
+    ctx.log(format!(
+        "{name}'s combat log NPC has been {}",
+        if died { "killed" } else { "despawned" }
+    ));
 }
 
 fn killed(ctx: &Ctx) -> json::Map<String, json::Value> {
-    ctx.get("killed").and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    ctx.get("killed")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 fn mark_killed(ctx: &mut Ctx, uuid: u128) {
     let mut m = killed(ctx);
@@ -294,7 +371,9 @@ fn mark_killed(ctx: &mut Ctx, uuid: u128) {
 
 /// `handlePlayerReturn`.
 fn player_return(ctx: &mut Ctx) {
-    let Some(uuid) = ctx.player_uuid() else { return };
+    let Some(uuid) = ctx.player_uuid() else {
+        return;
+    };
     let name = ctx.try_player().map(|p| p.name.clone()).unwrap_or_default();
     st(|s| s.names.insert(uuid, name.clone()));
     if st(|s| s.npcs.contains_key(&uuid)) {
@@ -321,7 +400,9 @@ fn player_return(ctx: &mut Ctx) {
         ctx.tell(uuid, format!("{RED}{MSG_LOST_OFFLINE}"));
         k.remove(&key);
         let _ = ctx.set("killed", json::Value::Object(k));
-        ctx.log(format!("{name} lost items due to a killed combat log NPC (previous session)."));
+        ctx.log(format!(
+            "{name} lost items due to a killed combat log NPC (previous session)."
+        ));
     }
 }
 /// `untagPlayer`: the line is sent only when the player was tagged.
@@ -332,10 +413,17 @@ fn untag(ctx: &mut Ctx, uuid: u128) {
 }
 
 fn admin(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
-    let sub = args.get(0).map(|s| s.to_lowercase()).unwrap_or_else(|| "status".into());
+    let sub = args
+        .get(0)
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(|| "status".into());
     let target = |ctx: &Ctx| -> Result<(u128, String), String> {
-        let n = args.get(1).ok_or("Usage: /battlelock <tag|untag|status> <player>")?;
-        ctx.find_online(n).map(|p| (p.uuid, p.name)).ok_or_else(|| format!("{n} is not online"))
+        let n = args
+            .get(1)
+            .ok_or("Usage: /battlelock <tag|untag|status> <player>")?;
+        ctx.find_online(n)
+            .map(|p| (p.uuid, p.name))
+            .ok_or_else(|| format!("{n} is not online"))
     };
     match sub.as_str() {
         "tag" => {
@@ -356,13 +444,22 @@ fn admin(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
             let now = now_ms();
             let (t, _) = st(|s| is_tagged_at(&mut s.tagged, u, now));
             let left = st(|s| time_left_at(&mut s.tagged, u, now));
-            ctx.reply(format!("{n}: {} ({left}s left), NPCs standing: {}", if t { "IN COMBAT" } else { "free" }, st(|s| s.npcs.len())));
+            ctx.reply(format!(
+                "{n}: {} ({left}s left), NPCs standing: {}",
+                if t { "IN COMBAT" } else { "free" },
+                st(|s| s.npcs.len())
+            ));
         }
         "killafter" => {
             // test hook: NPCs made from now on are killed (`/kill`) after N ticks; 0 = off
-            let n = args.get(1).and_then(|v| v.parse::<i64>().ok()).ok_or("Usage: /battlelock killafter <ticks>")?;
+            let n = args
+                .get(1)
+                .and_then(|v| v.parse::<i64>().ok())
+                .ok_or("Usage: /battlelock killafter <ticks>")?;
             ctx.set("test-kill-npc-after-ticks", json::json!(n))?;
-            ctx.reply(format!("combat log NPCs are killed after {n} ticks (0 = never)"));
+            ctx.reply(format!(
+                "combat log NPCs are killed after {n} ticks (0 = never)"
+            ));
         }
         "clearnpcs" => {
             let ids: Vec<u128> = st(|s| s.npcs.keys().copied().collect());
@@ -371,7 +468,11 @@ fn admin(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
             }
             ctx.reply(format!("removed {} NPCs", ids.len()));
         }
-        _ => return Err("Usage: /battlelock <tag|untag|status|clearnpcs|killafter> [player|ticks]".into()),
+        _ => {
+            return Err(
+                "Usage: /battlelock <tag|untag|status|clearnpcs|killafter> [player|ticks]".into(),
+            );
+        }
     }
     Ok(())
 }
@@ -408,7 +509,9 @@ pub fn plugin() -> Plugin {
                 return None;
             }
             let left = st(|s| time_left_at(&mut s.tagged, uuid, now));
-            Some(format!("{RED}You cannot use commands while in combat. Time remaining: {left}s"))
+            Some(format!(
+                "{RED}You cannot use commands while in combat. Time remaining: {left}s"
+            ))
         })
         // CombatListener.onEntityDeath: the player dies -> untag; the NPC dies -> drop the items, mark killed
         .on_death(|ctx, _cause| {
@@ -420,18 +523,29 @@ pub fn plugin() -> Plugin {
             if d.kind != "minecraft:villager" {
                 return false;
             }
-            let Some(uuid) = st(|s| s.by_entity.get(&d.entity).copied()) else { return false };
+            let Some(uuid) = st(|s| s.by_entity.get(&d.entity).copied()) else {
+                return false;
+            };
             // processingNPCDeath: only the first death counts
-            if st(|s| s.npcs.get_mut(&uuid).map(|n| std::mem::replace(&mut n.dying, true)).unwrap_or(true)) {
+            if st(|s| {
+                s.npcs
+                    .get_mut(&uuid)
+                    .map(|n| std::mem::replace(&mut n.dying, true))
+                    .unwrap_or(true)
+            }) {
                 return false;
             }
-            let killer = d.attacker_player.and_then(|k| st(|s| s.names.get(&k).cloned()));
+            let killer = d
+                .attacker_player
+                .and_then(|k| st(|s| s.names.get(&k).cloned()));
             remove_npc(ctx, uuid, true, killer);
             false
         })
         // PlayerListener.onPlayerQuit (MONITOR) / onPlayerJoin (MONITOR)
         .on_quit(|ctx| {
-            let Some(uuid) = ctx.player_uuid() else { return };
+            let Some(uuid) = ctx.player_uuid() else {
+                return;
+            };
             if st(|s| s.stopping) {
                 return;
             }
@@ -449,7 +563,9 @@ pub fn plugin() -> Plugin {
             } else {
                 ctx.run_later(1, move |c| {
                     if !create_npc(c, uuid) {
-                        c.log(format!("could not summon the combat log NPC of {uuid:032x}"));
+                        c.log(format!(
+                            "could not summon the combat log NPC of {uuid:032x}"
+                        ));
                     }
                     st(|s| s.snaps.remove(&uuid));
                 });
@@ -473,7 +589,9 @@ pub fn plugin() -> Plugin {
             }
         })
         .every(2, snapshot)
-        .every(100, |ctx| DUR_MS.store(tag_ms(ctx), std::sync::atomic::Ordering::Relaxed))
+        .every(100, |ctx| {
+            DUR_MS.store(tag_ms(ctx), std::sync::atomic::Ordering::Relaxed)
+        })
 }
 static DUR_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(15_000);
 
