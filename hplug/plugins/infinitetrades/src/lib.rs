@@ -19,7 +19,10 @@ pub fn plugin() -> Plugin {
                     ctx.set("enabled", json::json!(a == "on"))?;
                     ctx.reply(format!("infinite trades: {a}"));
                 }
-                _ => ctx.reply(format!("infinite trades are {}", if enabled(ctx) { "on" } else { "off" })),
+                _ => ctx.reply(format!(
+                    "infinite trades are {}",
+                    if enabled(ctx) { "on" } else { "off" }
+                )),
             }
             Ok(())
         })
