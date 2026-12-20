@@ -47,12 +47,16 @@ pub fn dimension_of(world: &str) -> Option<&'static str> {
 /// `VillagerRestoreCommand.parseTime`: `^(\d+)([smhd])$`, lowercased; milliseconds or -1.
 pub fn parse_time(input: &str) -> i64 {
     let t = input.to_lowercase();
-    let Some(unit) = t.chars().last() else { return -1 };
+    let Some(unit) = t.chars().last() else {
+        return -1;
+    };
     let digits = &t[..t.len() - unit.len_utf8()];
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return -1;
     }
-    let Ok(n) = digits.parse::<i64>() else { return -1 };
+    let Ok(n) = digits.parse::<i64>() else {
+        return -1;
+    };
     let mul = match unit {
         's' => 1000,
         'm' => 60_000,
@@ -68,7 +72,9 @@ pub fn select(records: &[Value], killer: &str, since: i64) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, r)| {
-            r["killerName"].as_str().is_some_and(|k| k.eq_ignore_ascii_case(killer))
+            r["killerName"]
+                .as_str()
+                .is_some_and(|k| k.eq_ignore_ascii_case(killer))
                 && r["timestamp"].as_i64().unwrap_or(0) >= since
                 && !r["restored"].as_bool().unwrap_or(false)
         })
@@ -77,8 +83,17 @@ pub fn select(records: &[Value], killer: &str, since: i64) -> Vec<usize> {
 }
 
 fn paths(ctx: &Ctx) -> Option<(PathBuf, PathBuf)> {
-    let dir = ctx.host.config_dir().ok()?.join("hplug").join("villagerlogger");
-    let legacy = ctx.server_dir()?.join("plugins").join("VillagerLogger").join("deaths.json");
+    let dir = ctx
+        .host
+        .config_dir()
+        .ok()?
+        .join("hplug")
+        .join("villagerlogger");
+    let legacy = ctx
+        .server_dir()?
+        .join("plugins")
+        .join("VillagerLogger")
+        .join("deaths.json");
     Some((dir.join("deaths.json"), legacy))
 }
 static RECORDS: Mutex<Option<Vec<Value>>> = Mutex::new(None);
@@ -90,12 +105,18 @@ fn with_records<R>(ctx: &Ctx, f: impl FnOnce(&mut Vec<Value>) -> R) -> R {
     f(g.as_mut().unwrap())
 }
 fn load(ctx: &Ctx) -> Vec<Value> {
-    let Some((file, legacy)) = paths(ctx) else { return vec![] };
+    let Some((file, legacy)) = paths(ctx) else {
+        return vec![];
+    };
     for p in [&file, &legacy] {
         if let Ok(t) = std::fs::read_to_string(p)
             && let Ok(Value::Array(a)) = hplug::json::from_str::<Value>(&t)
         {
-            ctx.log(format!("VillagerLogger enabled - {} records loaded ({}).", a.len(), p.display()));
+            ctx.log(format!(
+                "VillagerLogger enabled - {} records loaded ({}).",
+                a.len(),
+                p.display()
+            ));
             return a;
         }
     }
@@ -109,7 +130,10 @@ fn save(ctx: &Ctx, records: &[Value]) {
         Ok(t) => {
             // write-then-rename: a crash never leaves half a 1.7 MB file
             let tmp = file.with_extension("json.tmp");
-            if std::fs::write(&tmp, t).and_then(|_| std::fs::rename(&tmp, &file)).is_err() {
+            if std::fs::write(&tmp, t)
+                .and_then(|_| std::fs::rename(&tmp, &file))
+                .is_err()
+            {
                 ctx.log("Failed to save villager records");
             }
         }
@@ -173,8 +197,14 @@ pub fn record_from_nbt(
         Some(Tag::Compound(c)) => Some(c),
         _ => None,
     };
-    let prof = vd.and_then(|c| string(get(c, "profession"))).map(|p| short_name(&p)).unwrap_or_else(|| "NONE".into());
-    let ty = vd.and_then(|c| string(get(c, "type"))).map(|p| short_name(&p)).unwrap_or_else(|| "PLAINS".into());
+    let prof = vd
+        .and_then(|c| string(get(c, "profession")))
+        .map(|p| short_name(&p))
+        .unwrap_or_else(|| "NONE".into());
+    let ty = vd
+        .and_then(|c| string(get(c, "type")))
+        .map(|p| short_name(&p))
+        .unwrap_or_else(|| "PLAINS".into());
     let level = vd.map(|c| num(get(c, "level")) as i64).unwrap_or(1);
     let mut recipes = vec![];
     if let Some(Tag::Compound(o)) = get(nbt, "Offers")
@@ -190,7 +220,9 @@ pub fn record_from_nbt(
                     ingredients.push(item_text(b));
                 }
             }
-            let Some(Tag::Compound(sell)) = get(r, "sell") else { continue };
+            let Some(Tag::Compound(sell)) = get(r, "sell") else {
+                continue;
+            };
             recipes.push(j!({
                 "ingredients": ingredients,
                 "result": item_text(sell),
@@ -237,7 +269,9 @@ fn new_id(ctx: &Ctx) -> String {
     // Java: UUID.randomUUID(); version-4 shaped id from the clock and a counter (no rand dependency)
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut x = now_ms() as u128 * 0x9e37_79b9_7f4a_7c15 + n as u128 * 0x1234_5678_9abc_def1 + ctx.tick() as u128;
+    let mut x = now_ms() as u128 * 0x9e37_79b9_7f4a_7c15
+        + n as u128 * 0x1234_5678_9abc_def1
+        + ctx.tick() as u128;
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51_afd7_ed55_8ccd_u128 | 1);
     x ^= x >> 29;
@@ -272,9 +306,17 @@ pub fn villager_snbt(r: &Value, log: &mut Vec<String>) -> String {
         }
     };
     let ty = match r["villagerType"].as_str().unwrap_or("PLAINS") {
-        t if ["desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"].contains(&t.to_lowercase().as_str()) => t.to_lowercase(),
+        t if [
+            "desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga",
+        ]
+        .contains(&t.to_lowercase().as_str()) =>
+        {
+            t.to_lowercase()
+        }
         t => {
-            log.push(format!("Unknown villager type '{t}', defaulting to PLAINS."));
+            log.push(format!(
+                "Unknown villager type '{t}', defaulting to PLAINS."
+            ));
             "plains".into()
         }
     };
@@ -282,7 +324,11 @@ pub fn villager_snbt(r: &Value, log: &mut Vec<String>) -> String {
     let mut s = format!(
         "{{VillagerData:{{profession:\"minecraft:{prof}\",type:\"minecraft:{ty}\",level:{level}}},Xp:{},Age:{},Rotation:[{}f,{}f]",
         r["villagerExperience"].as_i64().unwrap_or(0),
-        if r["adult"].as_bool().unwrap_or(true) { 0 } else { -24000 },
+        if r["adult"].as_bool().unwrap_or(true) {
+            0
+        } else {
+            -24000
+        },
         r["yaw"].as_f64().unwrap_or(0.0),
         r["pitch"].as_f64().unwrap_or(0.0),
     );
@@ -293,9 +339,17 @@ pub fn villager_snbt(r: &Value, log: &mut Vec<String>) -> String {
     }
     let mut recipes = vec![];
     for rec in r["recipes"].as_array().into_iter().flatten() {
-        let ing: Vec<String> = rec["ingredients"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter_map(item_of).collect();
+        let ing: Vec<String> = rec["ingredients"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str())
+            .filter_map(item_of)
+            .collect();
         let Some(res) = rec["result"].as_str().and_then(item_of) else {
-            log.push(format!("Skipping recipe for villager {rid}: unreadable result"));
+            log.push(format!(
+                "Skipping recipe for villager {rid}: unreadable result"
+            ));
             continue;
         };
         if ing.is_empty() {
@@ -326,17 +380,45 @@ pub fn villager_snbt(r: &Value, log: &mut Vec<String>) -> String {
 }
 fn hplug_profession(p: &str) -> bool {
     [
-        "NONE", "ARMORER", "BUTCHER", "CARTOGRAPHER", "CLERIC", "FARMER", "FISHERMAN", "FLETCHER", "LEATHERWORKER",
-        "LIBRARIAN", "MASON", "NITWIT", "SHEPHERD", "TOOLSMITH", "WEAPONSMITH",
+        "NONE",
+        "ARMORER",
+        "BUTCHER",
+        "CARTOGRAPHER",
+        "CLERIC",
+        "FARMER",
+        "FISHERMAN",
+        "FLETCHER",
+        "LEATHERWORKER",
+        "LIBRARIAN",
+        "MASON",
+        "NITWIT",
+        "SHEPHERD",
+        "TOOLSMITH",
+        "WEAPONSMITH",
     ]
     .contains(&p.to_uppercase().as_str())
 }
 /// Compound for `Host::summon`: the villager's data without identity/position keys, with the spawn position and a
 /// tag so a re-run can tell restored villagers.
 pub fn summon_compound(snbt: &str) -> Option<Compound> {
-    let (Tag::Compound(mut c), _) = parse_snbt(snbt).ok()? else { return None };
+    let (Tag::Compound(mut c), _) = parse_snbt(snbt).ok()? else {
+        return None;
+    };
     // identity and the state of dying: a villager saved at its death is brought back alive
-    for k in ["UUID", "Pos", "Motion", "id", "Brain", "DeathTime", "HurtTime", "HurtByTimestamp", "Fire", "FallDistance", "active_effects", "AbsorptionAmount"] {
+    for k in [
+        "UUID",
+        "Pos",
+        "Motion",
+        "id",
+        "Brain",
+        "DeathTime",
+        "HurtTime",
+        "HurtByTimestamp",
+        "Fire",
+        "FallDistance",
+        "active_effects",
+        "AbsorptionAmount",
+    ] {
         c.remove(&JavaString::from(k));
     }
     c.insert(JavaString::from("Health"), Tag::Float(20.0f32.to_bits()));
@@ -347,26 +429,46 @@ fn restore(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
     let sender = ctx.player_uuid();
     let say = |ctx: &mut Ctx, m: String| ctx.reply(m);
     if args.len() < 2 {
-        say(ctx, format!("{RED}Usage: /vill <player> <time>  (e.g. /vill Azer001 1h)"));
+        say(
+            ctx,
+            format!("{RED}Usage: /vill <player> <time>  (e.g. /vill Azer001 1h)"),
+        );
         return Ok(());
     }
     let (player, time) = (args.get(0).unwrap().clone(), args.get(1).unwrap().clone());
     let millis = parse_time(&time);
     if millis < 0 {
-        say(ctx, format!("{RED}Invalid time format. Use: 30s, 5m, 2h, 1d"));
+        say(
+            ctx,
+            format!("{RED}Invalid time format. Use: 30s, 5m, 2h, 1d"),
+        );
         return Ok(());
     }
     let since = now_ms() as i64 - millis;
-    let picked: Vec<(String, Value)> = with_records(ctx, |rs| select(rs, &player, since).into_iter().map(|i| (rs[i]["id"].as_str().unwrap_or("").to_owned(), rs[i].clone())).collect());
+    let picked: Vec<(String, Value)> = with_records(ctx, |rs| {
+        select(rs, &player, since)
+            .into_iter()
+            .map(|i| (rs[i]["id"].as_str().unwrap_or("").to_owned(), rs[i].clone()))
+            .collect()
+    });
     if picked.is_empty() {
-        say(ctx, format!("{YELLOW}No unrestored villager kills found for {player} in the last {time}."));
+        say(
+            ctx,
+            format!("{YELLOW}No unrestored villager kills found for {player} in the last {time}."),
+        );
         return Ok(());
     }
-    say(ctx, format!("{AQUA}Restoring {} villager(s)...", picked.len()));
+    say(
+        ctx,
+        format!("{AQUA}Restoring {} villager(s)...", picked.len()),
+    );
     let (mut restored, mut failed, mut queued) = (0, 0, 0);
     for (id, rec) in picked {
         let Some(dim) = dimension_of(rec["world"].as_str().unwrap_or("")) else {
-            ctx.log(format!("Cannot restore villager {id}: world '{}' not loaded.", rec["world"].as_str().unwrap_or("")));
+            ctx.log(format!(
+                "Cannot restore villager {id}: world '{}' not loaded.",
+                rec["world"].as_str().unwrap_or("")
+            ));
             failed += 1;
             continue;
         };
@@ -380,31 +482,63 @@ fn restore(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
             failed += 1;
             continue;
         };
-        let (x, y, z) = (rec["x"].as_f64().unwrap_or(0.0), rec["y"].as_f64().unwrap_or(0.0), rec["z"].as_f64().unwrap_or(0.0));
-        let rot = Tag::List(vec![Tag::Float((rec["yaw"].as_f64().unwrap_or(0.0) as f32).to_bits()), Tag::Float((rec["pitch"].as_f64().unwrap_or(0.0) as f32).to_bits())]);
+        let (x, y, z) = (
+            rec["x"].as_f64().unwrap_or(0.0),
+            rec["y"].as_f64().unwrap_or(0.0),
+            rec["z"].as_f64().unwrap_or(0.0),
+        );
+        let rot = Tag::List(vec![
+            Tag::Float((rec["yaw"].as_f64().unwrap_or(0.0) as f32).to_bits()),
+            Tag::Float((rec["pitch"].as_f64().unwrap_or(0.0) as f32).to_bits()),
+        ]);
         nbt.insert(JavaString::from("Rotation"), rot);
-        if ctx.host.summon(dim, "minecraft:villager", [x, y, z], nbt.clone()).is_some() {
+        if ctx
+            .host
+            .summon(dim, "minecraft:villager", [x, y, z], nbt.clone())
+            .is_some()
+        {
             mark_restored(ctx, &id);
             restored += 1;
             continue;
         }
         // the chunk is not loaded: Paper's `loc.getChunk().load(true)`. Force-load it, summon a few ticks later.
         let (cx, cz) = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
-        ctx.console(format!("execute in {dim} run forceload add {} {}", cx * 16, cz * 16));
+        ctx.console(format!(
+            "execute in {dim} run forceload add {} {}",
+            cx * 16,
+            cz * 16
+        ));
         queued += 1;
         let (id2, dim2) = (id.clone(), dim.to_owned());
         ctx.run_later(10, move |c| {
-            let ok = c.host.summon(&dim2, "minecraft:villager", [x, y, z], nbt.clone()).is_some();
+            let ok = c
+                .host
+                .summon(&dim2, "minecraft:villager", [x, y, z], nbt.clone())
+                .is_some();
             if ok {
                 mark_restored(c, &id2);
                 c.log(format!("restored villager {id2} (chunk was force-loaded)"));
             } else {
-                c.log(format!("Failed to spawn villager {id2}: chunk {cx},{cz} would not load"));
+                c.log(format!(
+                    "Failed to spawn villager {id2}: chunk {cx},{cz} would not load"
+                ));
             }
             if let Some(s) = sender {
-                c.tell(s, format!("{}{} villager {id2} {}", if ok { GREEN } else { RED }, if ok { "Restored" } else { "Failed:" }, if ok { "(late)" } else { "- check console" }));
+                c.tell(
+                    s,
+                    format!(
+                        "{}{} villager {id2} {}",
+                        if ok { GREEN } else { RED },
+                        if ok { "Restored" } else { "Failed:" },
+                        if ok { "(late)" } else { "- check console" }
+                    ),
+                );
             }
-            c.console(format!("execute in {dim2} run forceload remove {} {}", cx * 16, cz * 16));
+            c.console(format!(
+                "execute in {dim2} run forceload remove {} {}",
+                cx * 16,
+                cz * 16
+            ));
         });
     }
     let mut msg = format!("Restored {restored} villager(s) killed by {player} in the last {time}.");
@@ -414,7 +548,17 @@ fn restore(ctx: &mut Ctx, args: &hplug::Args) -> hplug::CmdResult {
     if failed > 0 {
         msg.push_str(&format!(" ({failed} failed \u{2014} check console)"));
     }
-    say(ctx, format!("{}{msg}", if restored > 0 || queued > 0 { GREEN } else { RED }));
+    say(
+        ctx,
+        format!(
+            "{}{msg}",
+            if restored > 0 || queued > 0 {
+                GREEN
+            } else {
+                RED
+            }
+        ),
+    );
     Ok(())
 }
 fn mark_restored(ctx: &mut Ctx, id: &str) {
@@ -441,22 +585,41 @@ pub fn plugin() -> Plugin {
             if d.kind != "minecraft:villager" {
                 return false;
             }
-            let Some(e) = ctx.host.entity(d.entity) else { return false };
-            let Some(nbt) = e.nbt(ctx.host) else { return false };
+            let Some(e) = ctx.host.entity(d.entity) else {
+                return false;
+            };
+            let Some(nbt) = e.nbt(ctx.host) else {
+                return false;
+            };
             let full = horizon_world::snbt_text::to_snbt(&Tag::Compound(nbt.clone()));
-            if let Some(k) = d.attacker_player.and_then(|k| ctx.online().into_iter().find(|p| p.uuid == k)) {
+            if let Some(k) = d
+                .attacker_player
+                .and_then(|k| ctx.online().into_iter().find(|p| p.uuid == k))
+            {
                 finish(ctx, &nbt, &k.name, &k.dimension, full);
             } else {
                 let mut g = PENDING.lock().unwrap_or_else(|x| x.into_inner());
-                g.get_or_insert_with(HashMap::new).insert(d.entity, (nbt, full));
+                g.get_or_insert_with(HashMap::new)
+                    .insert(d.entity, (nbt, full));
             }
             false
         })
         .on_loot(|ctx, l, _drops| {
-            let Some((id, "minecraft:villager")) = l.entity.as_ref().map(|(i, k)| (*i, k.as_str())) else { return };
-            let parked = PENDING.lock().unwrap_or_else(|x| x.into_inner()).as_mut().and_then(|m| m.remove(&id));
-            let (Some((nbt, full)), Some(p)) = (parked, l.player) else { return };
-            let Some(k) = ctx.online().into_iter().find(|o| o.uuid == p) else { return };
+            let Some((id, "minecraft:villager")) = l.entity.as_ref().map(|(i, k)| (*i, k.as_str()))
+            else {
+                return;
+            };
+            let parked = PENDING
+                .lock()
+                .unwrap_or_else(|x| x.into_inner())
+                .as_mut()
+                .and_then(|m| m.remove(&id));
+            let (Some((nbt, full)), Some(p)) = (parked, l.player) else {
+                return;
+            };
+            let Some(k) = ctx.online().into_iter().find(|o| o.uuid == p) else {
+                return;
+            };
             finish(ctx, &nbt, &k.name, &l.dimension, full);
         })
         .every(200, |_| {
@@ -508,7 +671,10 @@ mod tests {
         let mut notes = vec![];
         let s = villager_snbt(&rec, &mut notes);
         assert!(notes.is_empty());
-        assert!(s.contains(r#"profession:"minecraft:cartographer",type:"minecraft:desert",level:5"#), "{s}"); // level clamped 1..5
+        assert!(
+            s.contains(r#"profession:"minecraft:cartographer",type:"minecraft:desert",level:5"#),
+            "{s}"
+        ); // level clamped 1..5
         assert!(s.contains("Age:-24000"));
         assert!(s.contains(r#"buy:{id:"minecraft:paper",count:24}"#));
         assert!(s.contains("uses:2,maxUses:12,rewardExp:1b,specialPrice:0,demand:1"));
@@ -518,7 +684,10 @@ mod tests {
     #[test]
     fn unknown_profession_falls_back_to_none() {
         let mut notes = vec![];
-        let s = villager_snbt(&j!({"profession":"WIZARD","villagerType":"MARS","recipes":[]}), &mut notes);
+        let s = villager_snbt(
+            &j!({"profession":"WIZARD","villagerType":"MARS","recipes":[]}),
+            &mut notes,
+        );
         assert!(s.contains(r#"profession:"minecraft:none",type:"minecraft:plains""#));
         assert_eq!(notes.len(), 2);
     }
@@ -540,7 +709,12 @@ mod tests {
         assert_eq!(r["recipes"][0]["maxUses"], 12);
         assert_eq!(r["recipes"][0]["villagerExperience"], 5);
         assert_eq!(r["recipes"][0]["experienceReward"], true);
-        assert!(r["recipes"][0]["ingredients"][0].as_str().unwrap().contains("minecraft:emerald"));
+        assert!(
+            r["recipes"][0]["ingredients"][0]
+                .as_str()
+                .unwrap()
+                .contains("minecraft:emerald")
+        );
         assert_eq!(r["killerName"], "Steve");
         assert!(r.get("nbt").is_none());
     }
@@ -549,8 +723,11 @@ mod tests {
     #[test]
     #[ignore]
     fn live_file_items_all_decode() {
-        let Ok(path) = std::env::var("VL_LIVE_DEATHS") else { return };
-        let records: Vec<Value> = hplug::json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let Ok(path) = std::env::var("VL_LIVE_DEATHS") else {
+            return;
+        };
+        let records: Vec<Value> =
+            hplug::json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let (mut n, mut bad) = (0, 0);
         for r in &records {
             let mut notes = vec![];

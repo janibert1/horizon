@@ -97,7 +97,12 @@ impl R<'_> {
                     self.content()?;
                 }
                 let sup = self.class_desc()?;
-                let d = Rc::new(Desc { name, flags, fields, sup });
+                let d = Rc::new(Desc {
+                    name,
+                    flags,
+                    fields,
+                    sup,
+                });
                 self.handles[slot] = H::Desc(d.clone());
                 Ok(Some(d))
             }
@@ -174,7 +179,11 @@ impl R<'_> {
                     chain.push(c);
                 }
                 chain.reverse();
-                let mut obj = Obj { class: d.name.clone(), fields: vec![], extra: vec![] };
+                let mut obj = Obj {
+                    class: d.name.clone(),
+                    fields: vec![],
+                    extra: vec![],
+                };
                 for c in &chain {
                     if c.flags & 0x02 != 0 {
                         for (t, name) in &c.fields {
@@ -227,7 +236,11 @@ impl R<'_> {
                 }
                 // java.lang.Integer & friends hold their number in `value`
                 let v = if obj.class == "java.lang.Integer" {
-                    obj.fields.iter().find(|(n, _)| n == "value").map(|(_, v)| v.clone()).unwrap_or(V::Other)
+                    obj.fields
+                        .iter()
+                        .find(|(n, _)| n == "value")
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or(V::Other)
                 } else {
                     V::Obj(Box::new(obj))
                 };
@@ -245,7 +258,12 @@ pub fn read(bytes: &[u8]) -> Result<V, String> {
     if bytes.len() < 4 || bytes[0] != 0xac || bytes[1] != 0xed {
         return Err("not a Java serialization stream".into());
     }
-    let mut r = R { b: bytes, i: 4, handles: vec![], depth: 0 };
+    let mut r = R {
+        b: bytes,
+        i: 4,
+        handles: vec![],
+        depth: 0,
+    };
     r.content()
 }
 
@@ -254,9 +272,18 @@ pub fn read(bytes: &[u8]) -> Result<V, String> {
 pub fn item_snbt(b64: &str) -> Result<String, String> {
     let bytes = base64_decode(b64)?;
     let root = read(&bytes)?;
-    let V::Obj(w) = root else { return Err("not a wrapper".into()) };
-    let map = w.fields.iter().find(|(n, _)| n == "map").map(|(_, v)| v).ok_or("no map")?;
-    let V::Obj(m) = map else { return Err("no serialized map".into()) };
+    let V::Obj(w) = root else {
+        return Err("not a wrapper".into());
+    };
+    let map = w
+        .fields
+        .iter()
+        .find(|(n, _)| n == "map")
+        .map(|(_, v)| v)
+        .ok_or("no map")?;
+    let V::Obj(m) = map else {
+        return Err("no serialized map".into());
+    };
     let key = |n: &str| m.fields.iter().find(|(f, _)| f == n).map(|(_, v)| v);
     let (Some(V::Arr(keys)), Some(V::Arr(values))) = (key("keys"), key("values")) else {
         return Err("map without keys".into());
@@ -283,7 +310,13 @@ pub fn item_snbt(b64: &str) -> Result<String, String> {
     let mut out = format!("{{id:{},count:{count}", quote(&id));
     if !comps.is_empty() {
         out.push_str(",components:{");
-        out.push_str(&comps.iter().map(|(k, v)| format!("{}:{v}", quote(k))).collect::<Vec<_>>().join(","));
+        out.push_str(
+            &comps
+                .iter()
+                .map(|(k, v)| format!("{}:{v}", quote(k)))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
         out.push('}');
     }
     out.push('}');
@@ -325,7 +358,10 @@ mod tests {
     const BOW: &str = "rO0ABXNyABpvcmcuYnVra2l0LnV0aWwuaW8uV3JhcHBlcvJQR+zxEm8FAgABTAADbWFwdAAPTGphdmEvdXRpbC9NYXA7eHBzcgA1Y29tLmdvb2dsZS5jb21tb24uY29sbGVjdC5JbW11dGFibGVNYXAkU2VyaWFsaXplZEZvcm0AAAAAAAAAAAIAAkwABGtleXN0ABJMamF2YS9sYW5nL09iamVjdDtMAAZ2YWx1ZXNxAH4ABHhwdXIAE1tMamF2YS5sYW5nLk9iamVjdDuQzlifEHMpbAIAAHhwAAAABnQAAj09dAALRGF0YVZlcnNpb250AAJpZHQABWNvdW50dAAKY29tcG9uZW50c3QADnNjaGVtYV92ZXJzaW9udXEAfgAGAAAABnQAHm9yZy5idWtraXQuaW52ZW50b3J5Lkl0ZW1TdGFja3NyABFqYXZhLmxhbmcuSW50ZWdlchLioKT3gYc4AgABSQAFdmFsdWV4cgAQamF2YS5sYW5nLk51bWJlcoaslR0LlOCLAgAAeHAAABK2dAANbWluZWNyYWZ0OmJvd3NxAH4AEAAAAAFzcgAXamF2YS51dGlsLkxpbmtlZEhhc2hNYXA0wE5cEGzA+wIAAVoAC2FjY2Vzc09yZGVyeHIAEWphdmEudXRpbC5IYXNoTWFwBQfawcMWYNEDAAJGAApsb2FkRmFjdG9ySQAJdGhyZXNob2xkeHA/QAAAAAAADHcIAAAAEAAAAAF0ABZtaW5lY3JhZnQ6ZW5jaGFudG1lbnRzdAAVeyJtaW5lY3JhZnQ6cG93ZXIiOjF9eABxAH4AFA==";
     #[test]
     fn reads_a_plain_stack() {
-        assert_eq!(item_snbt(PAPER24).unwrap(), r#"{id:"minecraft:paper",count:24}"#);
+        assert_eq!(
+            item_snbt(PAPER24).unwrap(),
+            r#"{id:"minecraft:paper",count:24}"#
+        );
     }
     #[test]
     fn reads_components_of_a_bow() {
