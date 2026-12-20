@@ -55,7 +55,9 @@ fn defaults(text: &str) -> Value {
     serde_yaml::from_str(text).unwrap_or(Value::Null)
 }
 fn config(ctx: &Ctx) -> Value {
-    let mut c = defaults(DEFAULT_CONFIG);
+    // parsed once: this is asked for every entity that joins, and parsing the YAML took ~0.4 ms
+    static DEFAULTS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| defaults(DEFAULT_CONFIG));
+    let mut c = DEFAULTS.clone();
     if let Some(s) = ctx.get("config") {
         merge(&mut c, &s);
     }
@@ -96,7 +98,8 @@ fn set_config_path(ctx: &mut Ctx, p: &str, v: Value) -> CmdResult {
     ctx.set("config", c)
 }
 fn messages(ctx: &Ctx) -> Value {
-    let mut m = defaults(DEFAULT_MESSAGES);
+    static DEFAULTS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| defaults(DEFAULT_MESSAGES));
+    let mut m = DEFAULTS.clone();
     if let Some(s) = ctx.get("messages") {
         merge(&mut m, &s);
     }

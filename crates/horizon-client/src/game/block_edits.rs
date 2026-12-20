@@ -401,6 +401,8 @@ fn column_blocks(
             i as u16
         })
     };
+    // (most neighbours in a column are the same state: ask the map only when it changes)
+    let mut last: Option<(BlockStateId, u16)> = None;
     for (&(x, z), base) in columns.iter().zip(bases) {
         let chunk = world.chunks.get(&(x >> 4, z >> 4));
         match (base, chunk) {
@@ -412,7 +414,12 @@ fn column_blocks(
                         Ok(y) if (bottom..top).contains(&y) => chunk.block(x & 15, y, z & 15),
                         _ => world.air,
                     };
-                    blocks.push(index(s));
+                    let i = match last {
+                        Some((state, i)) if state.0 == s.0 => i,
+                        _ => index(s),
+                    };
+                    last = Some((s, i));
+                    blocks.push(i);
                 }
             }
             _ => {

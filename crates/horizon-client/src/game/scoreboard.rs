@@ -82,13 +82,10 @@ fn pet_team<'a>(board: &'a Scoreboard, own: &str, owner: Option<&str>) -> Option
 }
 /// The team members that are entity UUIDs, by their four ints, so a mob is matched
 /// without writing its UUID out. Only the exact text `getScoreboardName` gives counts.
-fn uuid_members(board: &Scoreboard) -> HashMap<[i32; 4], &sb::Team> {
-    let mut members = HashMap::new();
+fn uuid_members(board: &Scoreboard) -> rustc_hash::FxHashMap<[i32; 4], &sb::Team> {
+    let mut members = rustc_hash::FxHashMap::default();
     for player in board.teams.iter().flat_map(|t| t.players.iter()) {
-        if player.len() != 36 {
-            continue;
-        }
-        let Some(uuid) = uuid_from_text(player).filter(|u| uuid_text(*u) == *player) else {
+        let Some(uuid) = member_uuid(player) else {
             continue;
         };
         if let Some(team) = board.players_team(player) {
@@ -96,6 +93,13 @@ fn uuid_members(board: &Scoreboard) -> HashMap<[i32; 4], &sb::Team> {
         }
     }
     members
+}
+/// The UUID a team member name stands for: only the exact text a UUID's scoreboard name has.
+fn member_uuid(player: &str) -> Option<[i32; 4]> {
+    if player.len() != 36 {
+        return None;
+    }
+    uuid_from_text(player).filter(|u| uuid_text(*u) == *player)
 }
 /// A tamed pet's owner (`TamableAnimal.getOwnerReference` while `isTame`).
 fn tame_owner(m: &horizon_client::mobs::Mob) -> Option<[i32; 4]> {
@@ -705,10 +709,23 @@ impl Game<'_> {
         let Some(team) = self.player_team() else {
             return HashSet::new();
         };
+        // Asked for every player view, many times a tick: the member names are read as UUIDs
+        // once, not every entity's UUID written out as text.
+        let members: rustc_hash::FxHashSet<[i32; 4]> = team
+            .players
+            .iter()
+            .filter_map(|p| member_uuid(p))
+            .collect();
+        if members.is_empty() && self.remote.is_none() {
+            return HashSet::new();
+        }
         self.persist
             .uuids
             .iter()
-            .filter(|(id, uuid)| team.players.contains(&self.scoreboard_name(**id, **uuid)))
+            .filter(|(id, uuid)| match self.remote_player_name(**id) {
+                Some(name) => team.players.iter().any(|p| p == name),
+                None => members.contains(*uuid),
+            })
             .map(|(id, _)| *id)
             .collect()
     }
@@ -1177,6 +1194,16 @@ mod tab_list_tests {
 
 #[cfg(test)]
 mod team_tests {
+    #[test]
+    fn only_a_uuids_own_text_is_a_uuid_member() {
+        let uuid = [0x0123_4567, -1, 7, 0x7fff_ffff];
+        let text = super::uuid_text(uuid);
+        assert_eq!(super::member_uuid(&text), Some(uuid));
+        for other in [text.to_uppercase(), text.replace('-', "0"), "Steve".into(), format!("{text} ")] {
+            assert_eq!(super::member_uuid(&other), None, "{other}");
+        }
+    }
+
     use super::*;
     #[test]
     fn only_exact_uuid_members_are_matched_by_ints() {
