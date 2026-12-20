@@ -24,7 +24,8 @@ pub struct ChatDecorate<'a> {
     pub name: &'a str,
     pub message: &'a str,
 }
-pub(crate) type DecorateFn = Box<dyn Fn(&ChatDecorate) -> Option<horizon_client::mod_api::Text> + Send + Sync>;
+pub(crate) type DecorateFn =
+    Box<dyn Fn(&ChatDecorate) -> Option<horizon_client::mod_api::Text> + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct Handlers {
@@ -79,7 +80,10 @@ pub struct EntityInfo {
 /// Read an entity's data (`Host::entity_nbt_in`): None when it is gone or is not in an open level.
 pub fn entity_info(ctx: &mut Ctx, dimension: &str, id: u32) -> Option<EntityInfo> {
     let c = ctx.host.entity_nbt_in(dimension, id)?;
-    let mut i = EntityInfo { named: nbt_get(&c, "CustomName").is_some(), ..Default::default() };
+    let mut i = EntityInfo {
+        named: nbt_get(&c, "CustomName").is_some(),
+        ..Default::default()
+    };
     let age = nbt_i64(&c, "Age").unwrap_or(0);
     i.age = age;
     i.breedable = nbt_get(&c, "InLove").is_some() && nbt_get(&c, "Age").is_some();
@@ -91,12 +95,21 @@ pub fn entity_info(ctx: &mut Ctx, dimension: &str, id: u32) -> Option<EntityInfo
     if let Some(Nbt::List(t)) = nbt_get(&c, "Tags") {
         i.tags = t
             .iter()
-            .filter_map(|t| if let Nbt::String(s) = t { Some(s.to_string_lossy()) } else { None })
+            .filter_map(|t| {
+                if let Nbt::String(s) = t {
+                    Some(s.to_string_lossy())
+                } else {
+                    None
+                }
+            })
             .collect();
     }
     if let Some(Nbt::Compound(it)) = nbt_get(&c, "Item") {
         let id = nbt_str(it, "id").unwrap_or_default();
-        let n = nbt_i64(it, "count").or_else(|| nbt_i64(it, "Count")).unwrap_or(1).max(0) as u32;
+        let n = nbt_i64(it, "count")
+            .or_else(|| nbt_i64(it, "Count"))
+            .unwrap_or(1)
+            .max(0) as u32;
         i.item = Some((id, n));
     }
     Some(i)

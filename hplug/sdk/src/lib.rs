@@ -13,6 +13,9 @@
 //! Everything here is a thin layer over `horizon_client::mod_api::{Hooks, Host}`; the raw API stays
 //! reachable through [`Ctx::host`]. Mapping from Paper: see PAPER_MAPPING.md.
 use horizon_client::mod_api::{
+    AnticheatFlagEvent, ChunkLoadEvent, LivingDeathEvent, ServerStoppingEvent,
+};
+use horizon_client::mod_api::{
     AttackEntityEvent, BlockBurnEvent, BlockIgniteEvent, ContainerOpenedEvent,
     CustomPayloadFromClientEvent, DestroyBlockEvent, EntityTameEvent, ExperienceOrbPickupEvent,
     ExplosionDetonateEvent, FillBucketEvent, Flow, Hooks, Host, InteractEntityEvent,
@@ -25,9 +28,6 @@ use horizon_client::mod_api::{
     ServerTickEvent, ServerTickPhase, SignChangedEvent, Text, UseItemEvent, UseItemOnEvent,
     serde_json::{self, Map, Value},
 };
-use horizon_client::mod_api::{
-    AnticheatFlagEvent, ChunkLoadEvent, LivingDeathEvent, ServerStoppingEvent,
-};
 pub mod audit;
 use horizon_client::mod_api::ChunkGenerateEvent;
 pub use horizon_world::worldgen::native_generate::{NativeGenerate, NativeProtoChunk};
@@ -36,9 +36,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub mod region_rules;
 pub mod entities;
-pub use entities::{ChatDecorate, entity_info, nbt_get, nbt_i64, nbt_str, EntityInfo, EntityJoin, Nbt, NbtCompound};
+pub mod region_rules;
+pub use entities::{
+    ChatDecorate, EntityInfo, EntityJoin, Nbt, NbtCompound, entity_info, nbt_get, nbt_i64, nbt_str,
+};
 pub use region_rules::RegionRule;
 
 /// Handle of a scheduled task, for [`Ctx::cancel`]. Paper: `BukkitTask#getTaskId`.
@@ -53,10 +55,9 @@ struct Task {
 }
 
 pub use horizon_client::mod_api::{
-    NativeBlockNbt,
-    Direction, EquipmentSlot, ItemStack, MerchantOffer, NativeBlockEdit, NativeBlockRun,
-    NativeHeightmap as Heightmap, NativeInventoryKind, NativeServerPlayer as Player, Text as Message,
-    serde_json as json,
+    Direction, EquipmentSlot, ItemStack, MerchantOffer, NativeBlockEdit, NativeBlockNbt,
+    NativeBlockRun, NativeHeightmap as Heightmap, NativeInventoryKind,
+    NativeServerPlayer as Player, Text as Message, serde_json as json,
 };
 
 /// Result of a command handler. `Err(msg)` is shown to the sender in red.
@@ -479,8 +480,15 @@ impl Plugin {
     /// `Some(text)` to cancel it and tell the player `text` (empty: silently). Paper:
     /// `PlayerCommandPreprocessEvent`. The raw line (with arguments) is yours: do not log it.
     /// Explosion block protection retaining the native source entity kind.
-    pub fn on_explosion_source(mut self, f: impl Fn(&mut Ctx, &str, [f64;3], Option<(u32,&str)>, &mut Vec<[i32;3]>) + Send + Sync + 'static) -> Self {
-        self.explosion_source.push(Box::new(f)); self
+    pub fn on_explosion_source(
+        mut self,
+        f: impl Fn(&mut Ctx, &str, [f64; 3], Option<(u32, &str)>, &mut Vec<[i32; 3]>)
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.explosion_source.push(Box::new(f));
+        self
     }
     pub fn on_command_line(
         mut self,
@@ -690,26 +698,38 @@ impl Plugin {
     /// Paper: `EntitySpawnEvent` / `CreatureSpawnEvent` / `ItemSpawnEvent` (hook `entity_join_level`): an entity joins a
     /// level (also when it comes back with its chunk: `loaded_from_disk`). Return true to keep it out (cancel).
     /// Told for every kind (items, orbs, mobs, vehicles, projectiles, ...).
-    pub fn on_entity_join(mut self, f: impl Fn(&mut Ctx, &EntityJoin) -> bool + Send + Sync + 'static) -> Self {
+    pub fn on_entity_join(
+        mut self,
+        f: impl Fn(&mut Ctx, &EntityJoin) -> bool + Send + Sync + 'static,
+    ) -> Self {
         self.ent.join.push(Box::new(f));
         self
     }
     /// Paper: `EntityRemoveEvent`: `(ctx, dimension, entity id, kind)` once an entity left a level for any reason
     /// (death, pickup, despawn, chunk unload). It is no longer in the level.
-    pub fn on_entity_leave(mut self, f: impl Fn(&mut Ctx, &str, u32, &str) + Send + Sync + 'static) -> Self {
+    pub fn on_entity_leave(
+        mut self,
+        f: impl Fn(&mut Ctx, &str, u32, &str) + Send + Sync + 'static,
+    ) -> Self {
         self.ent.leave.push(Box::new(f));
         self
     }
     /// Paper: `EntityBreedEvent`: `(ctx, parent, partner, child)` entity ids; the child is already in the level
     /// (remove it with `Host::remove_mob` to cancel the breeding; the parents keep their cooldown).
-    pub fn on_entity_breed(mut self, f: impl Fn(&mut Ctx, u32, u32, Option<u32>) + Send + Sync + 'static) -> Self {
+    pub fn on_entity_breed(
+        mut self,
+        f: impl Fn(&mut Ctx, u32, u32, Option<u32>) + Send + Sync + 'static,
+    ) -> Self {
         self.ent.breed.push(Box::new(f));
         self
     }
     /// Paper: `AsyncChatEvent#message(..)` / a chat renderer for the MESSAGE part only (hook `chat_decorate`): return the
     /// text that replaces the player's message in the line `<name> message` (the signed body stays the original). The first
     /// plugin to answer wins. Host-less: keep your own state in a `static Mutex`. The name part cannot be changed here.
-    pub fn on_chat_decorate(mut self, f: impl Fn(&ChatDecorate) -> Option<Message> + Send + Sync + 'static) -> Self {
+    pub fn on_chat_decorate(
+        mut self,
+        f: impl Fn(&ChatDecorate) -> Option<Message> + Send + Sync + 'static,
+    ) -> Self {
         self.ent.decorate.push(Box::new(f));
         self
     }
@@ -738,8 +758,12 @@ impl Plugin {
     }
     /// Refuse an existing native protection rule before the engine applies it.
     /// This callback has no Host; keep a server-tick snapshot of region policy.
-    pub fn on_region_rule(mut self, f: impl Fn(&RegionRule) -> bool + Send + Sync + 'static) -> Self {
-        self.region_rules.push(Box::new(f)); self
+    pub fn on_region_rule(
+        mut self,
+        f: impl Fn(&RegionRule) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.region_rules.push(Box::new(f));
+        self
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -792,9 +816,10 @@ impl Plugin {
     fn find(&self, name: &str) -> Option<&Command> {
         let exact = |c: &&Command| c.names.iter().any(|n| n.eq_ignore_ascii_case(name));
         let slashed = |c: &&Command| {
-            c.names
-                .iter()
-                .any(|n| n.strip_prefix('/').is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            c.names.iter().any(|n| {
+                n.strip_prefix('/')
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
         };
         self.commands
             .iter()
@@ -1344,7 +1369,11 @@ pub fn read_permissions(host: &dyn Host) -> Value {
     // changed; one `metadata` syscall otherwise. `write_permissions` renames a new file in, so mtime/len change.
     static CACHE: Mutex<Option<(PathBuf, std::time::SystemTime, u64, Value)>> = Mutex::new(None);
     let empty = || Value::Object(Map::new());
-    let Some(path) = host.config_dir().ok().map(|d| d.join("hplug").join("permissions.json")) else {
+    let Some(path) = host
+        .config_dir()
+        .ok()
+        .map(|d| d.join("hplug").join("permissions.json"))
+    else {
         return empty();
     };
     let Ok(meta) = std::fs::metadata(&path) else {
@@ -1467,7 +1496,9 @@ pub fn set_hashed_seed_provider(f: impl Fn(u128) -> Option<i64> + Send + Sync + 
 /// Choose where a player's thrown eye of ender flies: `f(uuid, [x, y, z] of the real stronghold target)` returns the
 /// block position to fly to instead, or `None` for the real one. Paper: AntiSeedCracker's `ProjectileLaunchEvent`
 /// (`EnderSignal.setTargetLocation`). Call it once, from `plugin()`.
-pub fn set_eye_target_provider(f: impl Fn(u128, [f64; 3]) -> Option<[f64; 3]> + Send + Sync + 'static) -> bool {
+pub fn set_eye_target_provider(
+    f: impl Fn(u128, [f64; 3]) -> Option<[f64; 3]> + Send + Sync + 'static,
+) -> bool {
     horizon_client::lan::hashed_seed::install_eye_target(Box::new(f))
 }
 
@@ -2081,7 +2112,11 @@ fn players_in_sight(
 
 /// `uuid`'s record, also inside a player's turn: the acting player's live one, else the engine's list, else (that
 /// list out of reach, so empty) the one kept from the start of the tick.
-fn player_record(host: &dyn Host, shared: &Mutex<Shared>, uuid: u128) -> Option<NativeServerPlayer> {
+fn player_record(
+    host: &dyn Host,
+    shared: &Mutex<Shared>,
+    uuid: u128,
+) -> Option<NativeServerPlayer> {
     if let Some(p) = host.acting_player().filter(|p| p.uuid == uuid) {
         return Some(p);
     }
@@ -2090,7 +2125,11 @@ fn player_record(host: &dyn Host, shared: &Mutex<Shared>, uuid: u128) -> Option<
     if !all.is_empty() {
         return live.into_iter().find(|p| p.uuid == uuid);
     }
-    let kept = shared.lock().unwrap_or_else(|e| e.into_inner()).cache.clone();
+    let kept = shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .cache
+        .clone();
     kept.iter().find(|p| p.uuid == uuid).cloned()
 }
 
@@ -2242,10 +2281,7 @@ const SNAPSHOT_MAX_AGE: std::time::Duration = std::time::Duration::from_millis(3
 /// a snapshot captured under an older generation is never reused.
 static MUTATION_GEN: AtomicU64 = AtomicU64::new(0);
 
-fn snapshot_lookup(
-    now: std::time::Instant,
-    tick_key: u64,
-) -> Option<Arc<Vec<NativeServerPlayer>>> {
+fn snapshot_lookup(now: std::time::Instant, tick_key: u64) -> Option<Arc<Vec<NativeServerPlayer>>> {
     let g = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner());
     match &*g {
         Some((at, key, generation, all))
@@ -2294,72 +2330,288 @@ fn execute_as(line: &str) -> Option<(&str, &str)> {
 }
 
 impl Hooks for Plugin {
-    fn can_build(&self, _host: &dyn Host, e: &mut horizon_client::mod_api::CanBuildEvent<'_>) -> Flow {
-        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:if e.action=="break"{"block-break"}else{"block-place"},player:Some(e.player),detail:e.action})
+    fn can_build(
+        &self,
+        _host: &dyn Host,
+        e: &mut horizon_client::mod_api::CanBuildEvent<'_>,
+    ) -> Flow {
+        self.region_rule(RegionRule {
+            dimension: e.dimension,
+            pos: e.pos,
+            flag: if e.action == "break" {
+                "block-break"
+            } else {
+                "block-place"
+            },
+            player: Some(e.player),
+            detail: e.action,
+        })
     }
-    fn fluid_level_change(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::FluidLevelChangeEvent<'_>) -> Flow {
-        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag:if e.fluid.contains("lava"){"lava-flow"}else{"water-flow"},player:None,detail:e.fluid})
+    fn fluid_level_change(
+        &self,
+        _level: &dyn LevelHost,
+        e: &mut horizon_client::mod_api::FluidLevelChangeEvent<'_>,
+    ) -> Flow {
+        self.region_rule(RegionRule {
+            dimension: dim_id(e.dimension),
+            pos: [e.pos.x, e.pos.y, e.pos.z],
+            flag: if e.fluid.contains("lava") {
+                "lava-flow"
+            } else {
+                "water-flow"
+            },
+            player: None,
+            detail: e.fluid,
+        })
     }
-    fn block_spread(&self, level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockSpreadEvent<'_>) -> Flow {
-        let flag=match e.kind {
-            "fluid"=>if level.block_name(level.block_state([e.from.x,e.from.y,e.from.z])).is_some_and(|n|n.contains("lava")){"lava-flow"}else{"water-flow"},
-            "fire"=>"fire-spread",_=>return Flow::Continue,
+    fn block_spread(
+        &self,
+        level: &dyn LevelHost,
+        e: &mut horizon_client::mod_api::BlockSpreadEvent<'_>,
+    ) -> Flow {
+        let flag = match e.kind {
+            "fluid" => {
+                if level
+                    .block_name(level.block_state([e.from.x, e.from.y, e.from.z]))
+                    .is_some_and(|n| n.contains("lava"))
+                {
+                    "lava-flow"
+                } else {
+                    "water-flow"
+                }
+            }
+            "fire" => "fire-spread",
+            _ => return Flow::Continue,
         };
-        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.to.x,e.to.y,e.to.z],flag,player:None,detail:e.kind})
+        self.region_rule(RegionRule {
+            dimension: dim_id(e.dimension),
+            pos: [e.to.x, e.to.y, e.to.z],
+            flag,
+            player: None,
+            detail: e.kind,
+        })
     }
-    fn block_fade(&self, level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockFadeEvent) -> Flow {
-        let Some(flag)=level.block_name(e.from).and_then(region_rules::fade_flag) else{return Flow::Continue;};
-        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag,player:None,detail:""})
+    fn block_fade(
+        &self,
+        level: &dyn LevelHost,
+        e: &mut horizon_client::mod_api::BlockFadeEvent,
+    ) -> Flow {
+        let Some(flag) = level.block_name(e.from).and_then(region_rules::fade_flag) else {
+            return Flow::Continue;
+        };
+        self.region_rule(RegionRule {
+            dimension: dim_id(e.dimension),
+            pos: [e.pos.x, e.pos.y, e.pos.z],
+            flag,
+            player: None,
+            detail: "",
+        })
     }
-    fn block_form(&self, level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockFormEvent) -> Flow {
-        let Some(flag)=level.block_name(e.to).and_then(region_rules::form_flag) else{return Flow::Continue;};
-        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag,player:None,detail:""})
+    fn block_form(
+        &self,
+        level: &dyn LevelHost,
+        e: &mut horizon_client::mod_api::BlockFormEvent,
+    ) -> Flow {
+        let Some(flag) = level.block_name(e.to).and_then(region_rules::form_flag) else {
+            return Flow::Continue;
+        };
+        self.region_rule(RegionRule {
+            dimension: dim_id(e.dimension),
+            pos: [e.pos.x, e.pos.y, e.pos.z],
+            flag,
+            player: None,
+            detail: "",
+        })
     }
-    fn piston_move(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::PistonMoveEvent<'_>) -> Flow {
+    fn piston_move(
+        &self,
+        _level: &dyn LevelHost,
+        e: &mut horizon_client::mod_api::PistonMoveEvent<'_>,
+    ) -> Flow {
         for p in e.push.iter().chain(e.destroy.iter()) {
-            for pos in [[p.x,p.y,p.z],[p.x+e.direction[0],p.y+e.direction[1],p.z+e.direction[2]]] {
-                if matches!(self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos,flag:"pistons",player:None,detail:""}),Flow::Cancel){return Flow::Cancel;}
+            for pos in [
+                [p.x, p.y, p.z],
+                [
+                    p.x + e.direction[0],
+                    p.y + e.direction[1],
+                    p.z + e.direction[2],
+                ],
+            ] {
+                if matches!(
+                    self.region_rule(RegionRule {
+                        dimension: dim_id(e.dimension),
+                        pos,
+                        flag: "pistons",
+                        player: None,
+                        detail: ""
+                    }),
+                    Flow::Cancel
+                ) {
+                    return Flow::Cancel;
+                }
             }
         }
-        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.piston.x,e.piston.y,e.piston.z],flag:"pistons",player:None,detail:""})
+        self.region_rule(RegionRule {
+            dimension: dim_id(e.dimension),
+            pos: [e.piston.x, e.piston.y, e.piston.z],
+            flag: "pistons",
+            player: None,
+            detail: "",
+        })
     }
-    fn block_grow(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::BlockGrowEvent<'_>) -> Flow {
-        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:region_rules::growth_flag(e.from,e.to),player:None,detail:e.from})
+    fn block_grow(
+        &self,
+        _level: &dyn LevelHost,
+        e: &mut horizon_client::mod_api::BlockGrowEvent<'_>,
+    ) -> Flow {
+        self.region_rule(RegionRule {
+            dimension: e.dimension,
+            pos: e.pos,
+            flag: region_rules::growth_flag(e.from, e.to),
+            player: None,
+            detail: e.from,
+        })
     }
-    fn leaves_decay(&self, _level: &dyn LevelHost, e: &mut horizon_client::mod_api::LeavesDecayEvent) -> Flow {
-        self.region_rule(RegionRule {dimension:dim_id(e.dimension),pos:[e.pos.x,e.pos.y,e.pos.z],flag:"leaf-decay",player:None,detail:""})
+    fn leaves_decay(
+        &self,
+        _level: &dyn LevelHost,
+        e: &mut horizon_client::mod_api::LeavesDecayEvent,
+    ) -> Flow {
+        self.region_rule(RegionRule {
+            dimension: dim_id(e.dimension),
+            pos: [e.pos.x, e.pos.y, e.pos.z],
+            flag: "leaf-decay",
+            player: None,
+            detail: "",
+        })
     }
-    fn entity_change_block_v3(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityChangeBlockV3Event<'_>) -> Flow {
-        let flag=match e.kind {"minecraft:enderman"=>"enderman-grief","minecraft:ravager"=>"ravager-grief","minecraft:snow_golem"=>"snowman-trails","minecraft:wither"=>"wither-damage","minecraft:ender_dragon"=>"enderdragon-block-damage",_=>"mob-griefing"};
-        self.region_rule(RegionRule {dimension:host.dimension(),pos:e.pos,flag,player:None,detail:e.kind})
+    fn entity_change_block_v3(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::EntityChangeBlockV3Event<'_>,
+    ) -> Flow {
+        let flag = match e.kind {
+            "minecraft:enderman" => "enderman-grief",
+            "minecraft:ravager" => "ravager-grief",
+            "minecraft:snow_golem" => "snowman-trails",
+            "minecraft:wither" => "wither-damage",
+            "minecraft:ender_dragon" => "enderdragon-block-damage",
+            _ => "mob-griefing",
+        };
+        self.region_rule(RegionRule {
+            dimension: host.dimension(),
+            pos: e.pos,
+            flag,
+            player: None,
+            detail: e.kind,
+        })
     }
     fn trample(&self, e: &mut horizon_client::mod_api::TrampleEvent<'_>) -> Flow {
-        let player=self.shared.lock().unwrap_or_else(|e|e.into_inner()).cache.iter().find(|p|p.entity_id==e.entity).map(|p|p.uuid);
-        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"block-trampling",player,detail:e.kind})
+        let player = self
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cache
+            .iter()
+            .find(|p| p.entity_id == e.entity)
+            .map(|p| p.uuid);
+        self.region_rule(RegionRule {
+            dimension: e.dimension,
+            pos: e.pos,
+            flag: "block-trampling",
+            player,
+            detail: e.kind,
+        })
     }
     fn living_heal(&self, e: &mut horizon_client::mod_api::LivingHealEvent) -> Flow {
-        self.cached_region_rule(e.entity as i32,"health-regen")
+        self.cached_region_rule(e.entity as i32, "health-regen")
     }
-    fn food_level_changed(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::FoodLevelChangedEvent<'_>) -> Flow {
-        if e.to>=e.from {return Flow::Continue;}
-        let Some(p)=player_record(host,&self.shared,e.player) else{return Flow::Continue;};
-        self.region_rule(RegionRule {dimension:&p.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"natural-hunger-drain",player:Some(p.uuid),detail:""})
+    fn food_level_changed(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::FoodLevelChangedEvent<'_>,
+    ) -> Flow {
+        if e.to >= e.from {
+            return Flow::Continue;
+        }
+        let Some(p) = player_record(host, &self.shared, e.player) else {
+            return Flow::Continue;
+        };
+        self.region_rule(RegionRule {
+            dimension: &p.dimension,
+            pos: p.position.map(|v| v.floor() as i32),
+            flag: "natural-hunger-drain",
+            player: Some(p.uuid),
+            detail: "",
+        })
     }
-    fn can_player_sleep(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::CanPlayerSleepEvent<'_>) {
-        let dim=host.acting_player().filter(|p|p.uuid==e.player).map(|p|p.dimension).unwrap_or_else(||host.dimension().into());
-        if matches!(self.region_rule(RegionRule {dimension:&dim,pos:e.pos,flag:"sleep",player:Some(e.player),detail:""}),Flow::Cancel) {*e.problem=Some("other_problem".into());}
+    fn can_player_sleep(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::CanPlayerSleepEvent<'_>,
+    ) {
+        let dim = host
+            .acting_player()
+            .filter(|p| p.uuid == e.player)
+            .map(|p| p.dimension)
+            .unwrap_or_else(|| host.dimension().into());
+        if matches!(
+            self.region_rule(RegionRule {
+                dimension: &dim,
+                pos: e.pos,
+                flag: "sleep",
+                player: Some(e.player),
+                detail: ""
+            }),
+            Flow::Cancel
+        ) {
+            *e.problem = Some("other_problem".into());
+        }
     }
-    fn entity_mount(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityMountEvent<'_>) -> Flow {
-        if !e.mounting {return Flow::Continue;}
-        let Some(p)=players_in_sight(host,&self.shared,host.acting_player().map(|p|p.uuid)).into_iter().find(|p|p.entity_id==e.entity as i32) else{return Flow::Continue;};
-        self.region_rule(RegionRule {dimension:e.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"ride",player:Some(p.uuid),detail:e.vehicle_kind})
+    fn entity_mount(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::EntityMountEvent<'_>,
+    ) -> Flow {
+        if !e.mounting {
+            return Flow::Continue;
+        }
+        let Some(p) = players_in_sight(host, &self.shared, host.acting_player().map(|p| p.uuid))
+            .into_iter()
+            .find(|p| p.entity_id == e.entity as i32)
+        else {
+            return Flow::Continue;
+        };
+        self.region_rule(RegionRule {
+            dimension: e.dimension,
+            pos: p.position.map(|v| v.floor() as i32),
+            flag: "ride",
+            player: Some(p.uuid),
+            detail: e.vehicle_kind,
+        })
     }
-    fn entity_join_level(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityJoinLevelEvent<'_>) -> Flow {
+    fn entity_join_level(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::EntityJoinLevelEvent<'_>,
+    ) -> Flow {
         if !self.ent.join.is_empty() {
             let cancel = guard(&self.id, "entity_join_level", false, || {
-                let j = EntityJoin { dimension: e.dimension, entity: e.entity, kind: e.kind, pos: e.pos, loaded_from_disk: e.loaded_from_disk };
+                let j = EntityJoin {
+                    dimension: e.dimension,
+                    entity: e.entity,
+                    kind: e.kind,
+                    pos: e.pos,
+                    loaded_from_disk: e.loaded_from_disk,
+                };
                 let mut cancel = false;
-                let mut ctx = Ctx { host: &mut *host, uuid: None, player: None, plugin_id: &self.id, shared: &self.shared };
+                let mut ctx = Ctx {
+                    host: &mut *host,
+                    uuid: None,
+                    player: None,
+                    plugin_id: &self.id,
+                    shared: &self.shared,
+                };
                 for f in &self.ent.join {
                     cancel |= f(&mut ctx, &j);
                 }
@@ -2369,25 +2621,87 @@ impl Hooks for Plugin {
                 return Flow::Cancel;
             }
         }
-        if e.loaded_from_disk || e.kind=="minecraft:player" {return Flow::Continue;}
-        let pos=e.pos.map(|v|v.floor() as i32);
-        let player=host.acting_player().map(|p|p.uuid);
-        let living=host.entity(e.entity).and_then(|r|host.living(r)).is_some();
-        let flag=if living {"mob-spawning"}else if e.kind.contains("boat")||e.kind.contains("minecart"){"vehicle-place"}else if e.kind=="minecraft:tnt"{"tnt"}else{return Flow::Continue;};
-        let result=self.region_rule(RegionRule {dimension:e.dimension,pos,flag,player,detail:e.kind});
-        if matches!(result,Flow::Cancel) {return result;}
-        if living {self.region_rule(RegionRule {dimension:e.dimension,pos,flag:"deny-spawn",player,detail:e.kind})}else{Flow::Continue}
+        if e.loaded_from_disk || e.kind == "minecraft:player" {
+            return Flow::Continue;
+        }
+        let pos = e.pos.map(|v| v.floor() as i32);
+        let player = host.acting_player().map(|p| p.uuid);
+        let living = host.entity(e.entity).and_then(|r| host.living(r)).is_some();
+        let flag = if living {
+            "mob-spawning"
+        } else if e.kind.contains("boat") || e.kind.contains("minecart") {
+            "vehicle-place"
+        } else if e.kind == "minecraft:tnt" {
+            "tnt"
+        } else {
+            return Flow::Continue;
+        };
+        let result = self.region_rule(RegionRule {
+            dimension: e.dimension,
+            pos,
+            flag,
+            player,
+            detail: e.kind,
+        });
+        if matches!(result, Flow::Cancel) {
+            return result;
+        }
+        if living {
+            self.region_rule(RegionRule {
+                dimension: e.dimension,
+                pos,
+                flag: "deny-spawn",
+                player,
+                detail: e.kind,
+            })
+        } else {
+            Flow::Continue
+        }
     }
-    fn potential_spawns(&self, _host: &dyn Host, e: &mut horizon_client::mod_api::PotentialSpawnsEvent<'_>) -> Flow {
-        self.region_rule(RegionRule {dimension:e.dimension,pos:e.pos,flag:"mob-spawning",player:None,detail:e.category})
+    fn potential_spawns(
+        &self,
+        _host: &dyn Host,
+        e: &mut horizon_client::mod_api::PotentialSpawnsEvent<'_>,
+    ) -> Flow {
+        self.region_rule(RegionRule {
+            dimension: e.dimension,
+            pos: e.pos,
+            flag: "mob-spawning",
+            player: None,
+            detail: e.category,
+        })
     }
-    fn item_dropped_v2(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::ItemDroppedV2Event<'_>) -> Flow {
-        let Some(p)=player_record(host,&self.shared,e.player) else {return Flow::Continue;};
-        self.region_rule(RegionRule {dimension:&p.dimension,pos:p.position.map(|v|v.floor() as i32),flag:"item-drop",player:Some(e.player),detail:&e.stack.item})
+    fn item_dropped_v2(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::ItemDroppedV2Event<'_>,
+    ) -> Flow {
+        let Some(p) = player_record(host, &self.shared, e.player) else {
+            return Flow::Continue;
+        };
+        self.region_rule(RegionRule {
+            dimension: &p.dimension,
+            pos: p.position.map(|v| v.floor() as i32),
+            flag: "item-drop",
+            player: Some(e.player),
+            detail: &e.stack.item,
+        })
     }
-    fn block_place(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::BlockPlaceEvent<'_>) -> Flow {
-        let Some(p)=player_record(host,&self.shared,e.player) else {return Flow::Continue;};
-        self.region_rule(RegionRule {dimension:&p.dimension,pos:e.pos,flag:"block-place",player:Some(e.player),detail:&e.stack.item})
+    fn block_place(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::BlockPlaceEvent<'_>,
+    ) -> Flow {
+        let Some(p) = player_record(host, &self.shared, e.player) else {
+            return Flow::Continue;
+        };
+        self.region_rule(RegionRule {
+            dimension: &p.dimension,
+            pos: e.pos,
+            flag: "block-place",
+            player: Some(e.player),
+            detail: &e.stack.item,
+        })
     }
 
     fn living_death(&self, host: &mut dyn Host, event: &mut LivingDeathEvent<'_>) -> Flow {
@@ -2587,7 +2901,12 @@ impl Hooks for Plugin {
             let _mutated = Mutated;
             // taken before the refresh below, which drops the player who left
             let player = player_record(host, &self.shared, event.player).or_else(|| {
-                let kept = self.shared.lock().unwrap_or_else(|e| e.into_inner()).cache.clone();
+                let kept = self
+                    .shared
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .cache
+                    .clone();
                 kept.iter().find(|p| p.uuid == event.player).cloned()
             });
             self.refresh_players(host);
@@ -2981,7 +3300,19 @@ impl Hooks for Plugin {
     fn explosion_detonate(&self, host: &mut dyn Host, event: &mut ExplosionDetonateEvent<'_>) {
         guard(&self.id, "explosion_detonate", (), || {
             for f in &self.explosion_source {
-                f(&mut Ctx{host,uuid:None,player:None,plugin_id:&self.id,shared:&self.shared},event.dimension,event.center,event.source,event.blocks);
+                f(
+                    &mut Ctx {
+                        host,
+                        uuid: None,
+                        player: None,
+                        plugin_id: &self.id,
+                        shared: &self.shared,
+                    },
+                    event.dimension,
+                    event.center,
+                    event.source,
+                    event.blocks,
+                );
             }
             for f in &self.explosion {
                 f(
@@ -3080,7 +3411,10 @@ impl Hooks for Plugin {
                 });
             if let Some(current) = current {
                 let mut s = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(p) = Arc::make_mut(&mut s.cache).iter_mut().find(|p| p.uuid == current.uuid) {
+                if let Some(p) = Arc::make_mut(&mut s.cache)
+                    .iter_mut()
+                    .find(|p| p.uuid == current.uuid)
+                {
                     *p = current;
                 } else {
                     Arc::make_mut(&mut s.cache).push(current);
@@ -3193,21 +3527,38 @@ impl Hooks for Plugin {
         })
     }
 
-    fn chat_decorate(&self, e: &mut horizon_client::mod_api::ChatDecorateEvent<'_>) -> Option<Message> {
+    fn chat_decorate(
+        &self,
+        e: &mut horizon_client::mod_api::ChatDecorateEvent<'_>,
+    ) -> Option<Message> {
         if self.ent.decorate.is_empty() {
             return None;
         }
         guard(&self.id, "chat_decorate", None, || {
-            let c = ChatDecorate { player: e.player, name: e.name, message: e.message };
+            let c = ChatDecorate {
+                player: e.player,
+                name: e.name,
+                message: e.message,
+            };
             self.ent.decorate.iter().find_map(|f| f(&c))
         })
     }
-    fn entity_leave_level(&self, host: &mut dyn Host, e: &mut horizon_client::mod_api::EntityLeaveLevelEvent<'_>) {
+    fn entity_leave_level(
+        &self,
+        host: &mut dyn Host,
+        e: &mut horizon_client::mod_api::EntityLeaveLevelEvent<'_>,
+    ) {
         if self.ent.leave.is_empty() {
             return;
         }
         guard(&self.id, "entity_leave_level", (), || {
-            let mut ctx = Ctx { host: &mut *host, uuid: None, player: None, plugin_id: &self.id, shared: &self.shared };
+            let mut ctx = Ctx {
+                host: &mut *host,
+                uuid: None,
+                player: None,
+                plugin_id: &self.id,
+                shared: &self.shared,
+            };
             for f in &self.ent.leave {
                 f(&mut ctx, e.dimension, e.entity, e.kind);
             }
@@ -3218,7 +3569,13 @@ impl Hooks for Plugin {
             return;
         }
         guard(&self.id, "entity_breed", (), || {
-            let mut ctx = Ctx { host: &mut *host, uuid: None, player: None, plugin_id: &self.id, shared: &self.shared };
+            let mut ctx = Ctx {
+                host: &mut *host,
+                uuid: None,
+                player: None,
+                plugin_id: &self.id,
+                shared: &self.shared,
+            };
             for f in &self.ent.breed {
                 f(&mut ctx, e.parent, e.partner, e.child);
             }
@@ -3383,7 +3740,10 @@ mod snapshot_tests {
         assert!(snapshot_lookup(t, 8).is_none());
         // an earlier plugin ran queued commands (modspec guard case: `gamemode survival <mod>`): stale
         drop(Mutated);
-        assert!(snapshot_lookup(t, 7).is_none(), "must not serve the pre-command facts");
+        assert!(
+            snapshot_lookup(t, 7).is_none(),
+            "must not serve the pre-command facts"
+        );
         // the next plugin re-reads under the new generation and later plugins share THAT one
         let fresh = Arc::new(Vec::new());
         snapshot_store(t, 7, MUTATION_GEN.load(Ordering::SeqCst), fresh.clone());
@@ -3394,10 +3754,18 @@ mod snapshot_tests {
         // the guard: no work -> generation untouched; work -> advances exactly on scope exit, also after a panic
         let g0 = MUTATION_GEN.load(Ordering::SeqCst);
         drop(mutation_guard(false));
-        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0, "idle plugin must not invalidate");
+        assert_eq!(
+            MUTATION_GEN.load(Ordering::SeqCst),
+            g0,
+            "idle plugin must not invalidate"
+        );
         {
             let _g = mutation_guard(true);
-            assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0, "not before scope exit");
+            assert_eq!(
+                MUTATION_GEN.load(Ordering::SeqCst),
+                g0,
+                "not before scope exit"
+            );
         }
         assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0 + 1);
         let r = std::panic::catch_unwind(|| {
@@ -3405,7 +3773,11 @@ mod snapshot_tests {
             panic!("hook panic");
         });
         assert!(r.is_err());
-        assert_eq!(MUTATION_GEN.load(Ordering::SeqCst), g0 + 2, "panic still invalidates");
+        assert_eq!(
+            MUTATION_GEN.load(Ordering::SeqCst),
+            g0 + 2,
+            "panic still invalidates"
+        );
     }
 }
 
