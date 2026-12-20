@@ -1,0 +1,30 @@
+# hp-client script for MerchantLink: a linked chest that no longer stands shows no stock and sells nothing
+wait 1
+cmd tp @s 110.5 146 -27.5
+cmd clear @s
+wait 2
+cmd ml unlink supply
+cmd ml unlink supply
+cmd ml unlink return
+cmd setblock 112 146 -28 minecraft:chest
+cmd setblock 112 146 -30 minecraft:chest
+cmd ml link supply
+break 112 146 -28
+expect Supply chest linked.
+cmd ml link return
+break 112 146 -30
+expect Return chest linked.
+cmd item replace block 112 146 -28 container.0 with minecraft:iron_ingot 5
+cmd ml price minecraft:iron_ingot minecraft:coal 1 1
+cmd give @s minecraft:coal 1
+wait 1
+cmd ml stock
+expect Supply 1: [5x minecraft:iron_ingot]
+# replaced by a command, so no break unlinks it: as a chest of the old world
+cmd setblock 112 146 -28 minecraft:stone
+wait 1
+clear-chat
+cmd ml stock
+expect Supply 1: [] | Return: []
+cmd ml buy Tester minecraft:iron_ingot 1
+expect This merchant's supply chest is gone.

@@ -250,10 +250,15 @@ fn absorb_listings(profile: &mut MerchantProfile) {
     }
 }
 
-/// The picture of one linked chest from the chest itself; kept as it was while the chest can't be read.
+/// The picture of one linked chest from the chest itself: kept as it was while the chest isn't loaded, empty once
+/// no chest stands there (an imported shop whose chest is from a world that was reset since).
 fn picture(ctx: &mut Ctx, chest: &mut StoredChest) {
     let mut books = Books::default();
-    let Ok(blocks) = books.open(ctx, &chest.pos) else { return };
+    let blocks = match books.open(ctx, &chest.pos) {
+        Ok(blocks) => blocks,
+        Err(ChestError::Gone) => return chest.contents.clear(),
+        Err(ChestError::Unavailable) => return,
+    };
     let slots: Vec<&Option<ItemStack>> = blocks.iter().flat_map(|&i| &books.blocks[i].before).collect();
     chest.size = slots.len();
     chest.contents = slots
@@ -329,11 +334,17 @@ fn perform_purchase(
     let mut books = Books::default();
     let mut stock = Vec::new();
     let mut unreadable = false;
+    let mut gone = 0;
     for pos in &supplies {
         match books.open(ctx, pos) {
             Ok(blocks) => stock.extend(blocks.into_iter().filter(|i| !stock.contains(i)).collect::<Vec<_>>()),
-            Err(e) => unreadable |= e == ChestError::Unavailable,
+            Err(ChestError::Unavailable) => unreadable = true,
+            Err(ChestError::Gone) => gone += 1,
         }
+    }
+    if !supplies.is_empty() && gone == supplies.len() {
+        refresh_profile(ctx, owner_uuid);
+        return Err("This merchant's supply chest is gone.".into());
     }
     let available: u64 = stock.iter().map(|&i| trade::count(&books.blocks[i].before, &product)).sum();
     if available < u64::from(total_product) {
