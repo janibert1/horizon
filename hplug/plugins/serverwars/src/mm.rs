@@ -128,7 +128,10 @@ fn emit(out: &mut Vec<Value>, text: &str, st: &Style) {
         o.insert("click_event".into(), json!({"action": action, key: value}));
     }
     if let Some(h) = &st.hover {
-        o.insert("hover_event".into(), json!({"action": "show_text", "value": parse(h)}));
+        o.insert(
+            "hover_event".into(),
+            json!({"action": "show_text", "value": parse(h)}),
+        );
     }
     out.push(Value::Object(o));
 }
@@ -167,7 +170,17 @@ pub fn parse(src: &str) -> Value {
                 let name = canonical(&args[0].to_lowercase());
                 let known = matches!(
                     name.as_str(),
-                    "color" | "bold" | "italic" | "underlined" | "newline" | "click" | "hover" | "shadow" | "reset" | "strikethrough" | "obfuscated"
+                    "color"
+                        | "bold"
+                        | "italic"
+                        | "underlined"
+                        | "newline"
+                        | "click"
+                        | "hover"
+                        | "shadow"
+                        | "reset"
+                        | "strikethrough"
+                        | "obfuscated"
                 ) || named(&name).is_some()
                     || (name.starts_with('#') && name.len() == 7);
                 if known {
@@ -188,9 +201,11 @@ pub fn parse(src: &str) -> Value {
                         match name.as_str() {
                             "color" => {
                                 if let Some(a) = args.get(1) {
-                                    style.color = named(&a.to_lowercase()).map(str::to_owned).or_else(|| {
-                                        (a.starts_with('#') && a.len() == 7).then(|| a.to_lowercase())
-                                    });
+                                    style.color =
+                                        named(&a.to_lowercase()).map(str::to_owned).or_else(|| {
+                                            (a.starts_with('#') && a.len() == 7)
+                                                .then(|| a.to_lowercase())
+                                        });
                                 }
                             }
                             "bold" => style.bold = true,
@@ -224,8 +239,17 @@ pub fn parse(src: &str) -> Value {
 
 /// The plain characters of a parsed component (for logs and tests).
 pub fn plain(v: &Value) -> String {
-    let mut s = v.get("text").and_then(|t| t.as_str()).unwrap_or("").to_owned();
-    for e in v.get("extra").and_then(|e| e.as_array()).into_iter().flatten() {
+    let mut s = v
+        .get("text")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .to_owned();
+    for e in v
+        .get("extra")
+        .and_then(|e| e.as_array())
+        .into_iter()
+        .flatten()
+    {
         s.push_str(&plain(e));
     }
     s
@@ -237,16 +261,24 @@ mod tests {
 
     #[test]
     fn message_format_quotes_and_args() {
-        assert_eq!(message_format("a {0} b '{1}' c ''d''", &["X".into(), "Y".into()]), "a X b {1} c 'd'");
         assert_eq!(
-            message_format("<click:run_command:'/sw lobby join'>[{0}]</click>", &["here".into()]),
+            message_format("a {0} b '{1}' c ''d''", &["X".into(), "Y".into()]),
+            "a X b {1} c 'd'"
+        );
+        assert_eq!(
+            message_format(
+                "<click:run_command:'/sw lobby join'>[{0}]</click>",
+                &["here".into()]
+            ),
             "<click:run_command:/sw lobby join>[here]</click>"
         );
     }
 
     #[test]
     fn click_hover_and_colors() {
-        let v = parse("Click <click:run_command:'/serverwars lobby join'><hover:show_text:'Click to join!'><color:yellow>[here]</color></hover></click> to join!");
+        let v = parse(
+            "Click <click:run_command:'/serverwars lobby join'><hover:show_text:'Click to join!'><color:yellow>[here]</color></hover></click> to join!",
+        );
         assert_eq!(plain(&v), "Click [here] to join!");
         let extra = v["extra"].as_array().unwrap();
         assert_eq!(extra[1]["text"], "[here]");
@@ -260,7 +292,9 @@ mod tests {
 
     #[test]
     fn prefix_shadow_and_hex() {
-        let v = parse("<bold><color:#FFAA00><shadow:#A35700:0.75>Serverwars</color></bold><shadow:#A35700:0.75> x<newline>y");
+        let v = parse(
+            "<bold><color:#FFAA00><shadow:#A35700:0.75>Serverwars</color></bold><shadow:#A35700:0.75> x<newline>y",
+        );
         assert_eq!(plain(&v), "Serverwars x\ny");
         let e = v["extra"].as_array().unwrap();
         assert_eq!(e[0]["color"], "#ffaa00");
@@ -271,9 +305,14 @@ mod tests {
     #[test]
     fn unknown_tags_stay_literal_and_url_click() {
         assert_eq!(plain(&parse("a <foo> b < c")), "a <foo> b < c");
-        let v = parse("<click:open_url:'https://serverwars.net/tournaments/list'><u><white>the website</white></u></click>");
+        let v = parse(
+            "<click:open_url:'https://serverwars.net/tournaments/list'><u><white>the website</white></u></click>",
+        );
         let e = &v["extra"][0];
-        assert_eq!(e["click_event"]["url"], "https://serverwars.net/tournaments/list");
+        assert_eq!(
+            e["click_event"]["url"],
+            "https://serverwars.net/tournaments/list"
+        );
         assert_eq!(e["underlined"], true);
         assert_eq!(e["color"], "white");
     }
