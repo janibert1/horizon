@@ -8,7 +8,10 @@ pub fn translate(text: &str) -> String {
     let mut i = 0;
     let hex = |s: &[char]| -> Option<String> {
         if s.len() >= 6 && s[..6].iter().all(|c| c.is_ascii_hexdigit()) {
-            Some(format!("§x{}", s[..6].iter().map(|c| format!("§{c}")).collect::<String>()))
+            Some(format!(
+                "§x{}",
+                s[..6].iter().map(|c| format!("§{c}")).collect::<String>()
+            ))
         } else {
             None
         }
@@ -47,7 +50,11 @@ pub fn translate(text: &str) -> String {
                 continue;
             }
         }
-        if c == '&' && cs.get(i + 1).is_some_and(|n| "0123456789abcdefABCDEFklmnorKLMNOR".contains(*n)) {
+        if c == '&'
+            && cs
+                .get(i + 1)
+                .is_some_and(|n| "0123456789abcdefABCDEFklmnorKLMNOR".contains(*n))
+        {
             out.push('§');
             i += 1;
             continue;
@@ -78,11 +85,21 @@ pub fn format_extended(total: i64, unit: &dyn Fn(&str) -> String) -> String {
     }
     let mut t = total;
     let mut parts: Vec<String> = Vec::new();
-    for (singular, plural, size) in [("year", "years", 31_536_000), ("month", "months", 2_592_000), ("day", "days", 86_400), ("hour", "hours", 3_600), ("minute", "minutes", 60), ("second", "seconds", 1)] {
+    for (singular, plural, size) in [
+        ("year", "years", 31_536_000),
+        ("month", "months", 2_592_000),
+        ("day", "days", 86_400),
+        ("hour", "hours", 3_600),
+        ("minute", "minutes", 60),
+        ("second", "seconds", 1),
+    ] {
         let v = t / size;
         t %= size;
         if v > 0 {
-            parts.push(format!("{v} {}", unit(if v == 1 { singular } else { plural })));
+            parts.push(format!(
+                "{v} {}",
+                unit(if v == 1 { singular } else { plural })
+            ));
         }
     }
     parts.join(" ")
@@ -91,7 +108,16 @@ pub fn format_extended(total: i64, unit: &dyn Fn(&str) -> String) -> String {
 pub fn sound_id(name: &str) -> String {
     let lower = name.trim().to_lowercase();
     let mut s = lower.replace('_', ".");
-    for (from, to) in [("note.block", "note_block"), ("experience.orb", "experience_orb"), ("item.frame", "item_frame"), ("armor.stand", "armor_stand"), ("iron.golem", "iron_golem"), ("end.portal", "end_portal"), ("ender.dragon", "ender_dragon"), ("level.up", "levelup")] {
+    for (from, to) in [
+        ("note.block", "note_block"),
+        ("experience.orb", "experience_orb"),
+        ("item.frame", "item_frame"),
+        ("armor.stand", "armor_stand"),
+        ("iron.golem", "iron_golem"),
+        ("end.portal", "end_portal"),
+        ("ender.dragon", "ender_dragon"),
+        ("level.up", "levelup"),
+    ] {
         s = s.replace(from, to);
     }
     format!("minecraft:{s}")
@@ -101,15 +127,48 @@ pub fn type_id(name: &str) -> String {
     format!("minecraft:{}", name.trim().to_lowercase())
 }
 pub fn type_ids(v: &Value) -> Vec<String> {
-    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str()).filter(|s| !s.trim().is_empty()).map(type_id).collect()).unwrap_or_default()
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(type_id)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `isHostile`: the fixed list of ClearLag.
 pub fn is_hostile(kind: &str) -> bool {
     const H: [&str; 28] = [
-        "zombie", "skeleton", "creeper", "spider", "enderman", "witch", "blaze", "ghast", "magma_cube", "slime", "wither_skeleton",
-        "zombified_piglin", "husk", "stray", "drowned", "phantom", "pillager", "ravager", "vindicator", "evoker", "shulker", "guardian",
-        "elder_guardian", "ender_dragon", "wither", "piglin_brute", "hoglin", "zoglin",
+        "zombie",
+        "skeleton",
+        "creeper",
+        "spider",
+        "enderman",
+        "witch",
+        "blaze",
+        "ghast",
+        "magma_cube",
+        "slime",
+        "wither_skeleton",
+        "zombified_piglin",
+        "husk",
+        "stray",
+        "drowned",
+        "phantom",
+        "pillager",
+        "ravager",
+        "vindicator",
+        "evoker",
+        "shulker",
+        "guardian",
+        "elder_guardian",
+        "ender_dragon",
+        "wither",
+        "piglin_brute",
+        "hoglin",
+        "zoglin",
     ];
     H.contains(&kind.trim_start_matches("minecraft:"))
 }
@@ -117,8 +176,18 @@ pub fn is_hostile(kind: &str) -> bool {
 /// what other Horizon plugins keep alive: displays, interaction/marker entities, NPC mannequins.
 pub fn clear_immune(kind: &str) -> bool {
     let k = kind.trim_start_matches("minecraft:");
-    matches!(k, "player" | "fishing_bobber" | "armor_stand" | "item_frame" | "glow_item_frame" | "copper_golem" | "interaction" | "marker" | "mannequin")
-        || k.ends_with("_display")
+    matches!(
+        k,
+        "player"
+            | "fishing_bobber"
+            | "armor_stand"
+            | "item_frame"
+            | "glow_item_frame"
+            | "copper_golem"
+            | "interaction"
+            | "marker"
+            | "mannequin"
+    ) || k.ends_with("_display")
 }
 /// `shouldClearAutoItem/Entity` and `isItemExcluded`: the list is a blacklist (`use_exclude`) or a whitelist.
 pub fn listed_clear(listed: bool, use_exclude: bool) -> bool {
@@ -127,16 +196,30 @@ pub fn listed_clear(listed: bool, use_exclude: bool) -> bool {
 /// `isDayForWorld`
 pub fn is_day(time: i64, day_start: i64, night_start: i64) -> bool {
     let t = time.rem_euclid(24_000);
-    if day_start <= night_start { t >= day_start && t < night_start } else { t >= day_start || t < night_start }
+    if day_start <= night_start {
+        t >= day_start && t < night_start
+    } else {
+        t >= day_start || t < night_start
+    }
 }
 /// Top chunks by entity count: `(world, chunk x, chunk z, count)`, most first, ties by position.
 pub fn top_chunks(entities: &[(String, [f64; 3])], n: usize) -> Vec<(String, i32, i32, usize)> {
     let mut m: std::collections::HashMap<(String, i32, i32), usize> = Default::default();
     for (w, p) in entities {
-        *m.entry((w.clone(), (p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4)).or_default() += 1;
+        *m.entry((
+            w.clone(),
+            (p[0].floor() as i32) >> 4,
+            (p[2].floor() as i32) >> 4,
+        ))
+        .or_default() += 1;
     }
     let mut v: Vec<_> = m.into_iter().map(|((w, x, z), c)| (w, x, z, c)).collect();
-    v.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    v.sort_by(|a, b| {
+        b.3.cmp(&a.3)
+            .then(a.0.cmp(&b.0))
+            .then(a.1.cmp(&b.1))
+            .then(a.2.cmp(&b.2))
+    });
     v.truncate(n);
     v
 }
@@ -146,7 +229,11 @@ pub fn in_box(c: [f64; 3], p: [f64; 3], r: f64) -> bool {
 }
 /// `/proc/stat` first line -> (busy, total) jiffies.
 pub fn parse_cpu(line: &str) -> Option<(u64, u64)> {
-    let v: Vec<u64> = line.strip_prefix("cpu")?.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+    let v: Vec<u64> = line
+        .strip_prefix("cpu")?
+        .split_whitespace()
+        .filter_map(|x| x.parse().ok())
+        .collect();
     if v.len() < 4 {
         return None;
     }
@@ -156,7 +243,14 @@ pub fn parse_cpu(line: &str) -> Option<(u64, u64)> {
 }
 /// `/proc/<x>/status` `VmRSS` in MB and `/proc/meminfo` `MemTotal` in MB.
 pub fn kb_field(text: &str, key: &str) -> Option<u64> {
-    text.lines().find_map(|l| l.strip_prefix(key)?.trim_start_matches(':').split_whitespace().next()?.parse::<u64>().ok())
+    text.lines().find_map(|l| {
+        l.strip_prefix(key)?
+            .trim_start_matches(':')
+            .split_whitespace()
+            .next()?
+            .parse::<u64>()
+            .ok()
+    })
 }
 /// Average of the last `n` samples, one decimal like `getAverage`.
 pub fn average(history: &std::collections::VecDeque<f64>, n: usize) -> String {
@@ -201,15 +295,32 @@ mod tests {
     }
     #[test]
     fn sounds_and_types() {
-        assert_eq!(sound_id("BLOCK_NOTE_BLOCK_PLING"), "minecraft:block.note_block.pling");
-        assert_eq!(sound_id("ENTITY_PLAYER_LEVELUP"), "minecraft:entity.player.levelup");
-        assert_eq!(sound_id("ENTITY_EXPERIENCE_ORB_PICKUP"), "minecraft:entity.experience_orb.pickup");
+        assert_eq!(
+            sound_id("BLOCK_NOTE_BLOCK_PLING"),
+            "minecraft:block.note_block.pling"
+        );
+        assert_eq!(
+            sound_id("ENTITY_PLAYER_LEVELUP"),
+            "minecraft:entity.player.levelup"
+        );
+        assert_eq!(
+            sound_id("ENTITY_EXPERIENCE_ORB_PICKUP"),
+            "minecraft:entity.experience_orb.pickup"
+        );
         assert_eq!(type_id("NETHERITE_INGOT"), "minecraft:netherite_ingot");
     }
     #[test]
     fn hostile_and_immune() {
-        assert!(is_hostile("minecraft:creeper") && !is_hostile("minecraft:cow") && !is_hostile("minecraft:piglin"));
-        assert!(clear_immune("minecraft:armor_stand") && clear_immune("minecraft:text_display") && !clear_immune("minecraft:zombie"));
+        assert!(
+            is_hostile("minecraft:creeper")
+                && !is_hostile("minecraft:cow")
+                && !is_hostile("minecraft:piglin")
+        );
+        assert!(
+            clear_immune("minecraft:armor_stand")
+                && clear_immune("minecraft:text_display")
+                && !clear_immune("minecraft:zombie")
+        );
     }
     #[test]
     fn list_modes() {
@@ -219,18 +330,30 @@ mod tests {
     #[test]
     fn day_window() {
         assert!(is_day(100, 0, 13_000) && !is_day(14_000, 0, 13_000) && is_day(24_100, 0, 13_000));
-        assert!(is_day(23_000, 12_000, 2_000) && is_day(1_000, 12_000, 2_000) && !is_day(5_000, 12_000, 2_000));
+        assert!(
+            is_day(23_000, 12_000, 2_000)
+                && is_day(1_000, 12_000, 2_000)
+                && !is_day(5_000, 12_000, 2_000)
+        );
     }
     #[test]
     fn chunks_rank() {
-        let e: Vec<(String, [f64; 3])> = vec![("a".into(), [1.0, 0.0, 1.0]), ("a".into(), [2.0, 0.0, 3.0]), ("a".into(), [-1.0, 0.0, 0.0]), ("b".into(), [40.0, 0.0, 40.0])];
+        let e: Vec<(String, [f64; 3])> = vec![
+            ("a".into(), [1.0, 0.0, 1.0]),
+            ("a".into(), [2.0, 0.0, 3.0]),
+            ("a".into(), [-1.0, 0.0, 0.0]),
+            ("b".into(), [40.0, 0.0, 40.0]),
+        ];
         let t = top_chunks(&e, 2);
         assert_eq!(t[0], ("a".to_string(), 0, 0, 2));
         assert_eq!(t.len(), 2);
     }
     #[test]
     fn proc_readers_and_stats() {
-        assert_eq!(parse_cpu("cpu  100 0 50 800 50 0 0 0 0 0"), Some((150, 1000)));
+        assert_eq!(
+            parse_cpu("cpu  100 0 50 800 50 0 0 0 0 0"),
+            Some((150, 1000))
+        );
         assert_eq!(kb_field("VmRSS:\t  2048 kB\n", "VmRSS"), Some(2048));
         let h: std::collections::VecDeque<f64> = [10.0, 20.0, 30.0].into_iter().collect();
         assert_eq!(average(&h, 2), "25.0");
