@@ -16,7 +16,7 @@
 //! are pruned every minute. Evaluation (contexts, expiry, meta, suffix) is the SDK's (`Ctx::has_perm`,
 //! `Ctx::perm_meta`). Not here: the web editor, `lp export/import` (tools/migrate_luckperms.py), bulkupdate.
 //! `<user>` is a name (usercache.json or online) or a uuid. Unknown users are created on first grant (Paper does too).
-use hplug::{json, Args, CmdResult, Ctx, Plugin};
+use hplug::{Args, CmdResult, Ctx, Plugin, json};
 use json::{Map, Value};
 
 fn load(ctx: &Ctx) -> Value {
@@ -57,14 +57,20 @@ fn list<'m>(m: &'m mut Map<String, Value>, key: &str) -> &'m mut Vec<Value> {
 }
 /// The node of an entry (`"x"`, `"-x"` or `{"node": "x", ...}`), without the `-`.
 fn entry_key(e: &Value) -> Option<&str> {
-    let raw = e.as_str().or_else(|| e.get("node").and_then(|n| n.as_str()))?;
+    let raw = e
+        .as_str()
+        .or_else(|| e.get("node").and_then(|n| n.as_str()))?;
     Some(raw.strip_prefix('-').unwrap_or(raw))
 }
 fn entry_ctx(e: &Value) -> Map<String, Value> {
-    e.get("context").and_then(|c| c.as_object().cloned()).unwrap_or_default()
+    e.get("context")
+        .and_then(|c| c.as_object().cloned())
+        .unwrap_or_default()
 }
 fn is_temp(e: &Value) -> bool {
-    e.get("expiry").and_then(|x| x.as_u64()).is_some_and(|x| x > 0)
+    e.get("expiry")
+        .and_then(|x| x.as_u64())
+        .is_some_and(|x| x > 0)
 }
 /// Remove `node` entries in exactly context `ctx` (LuckPerms: an unset without contexts touches the global ones),
 /// temporary ones only when `temp`.
@@ -134,7 +140,13 @@ fn fmt_ctx(ctx: &Map<String, Value>) -> String {
     if ctx.is_empty() {
         String::new()
     } else {
-        format!(" §7in context §f{}", ctx.iter().map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or(""))).collect::<Vec<_>>().join(", "))
+        format!(
+            " §7in context §f{}",
+            ctx.iter()
+                .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     }
 }
 fn fmt_left(expiry: u64) -> String {
@@ -146,24 +158,53 @@ fn fmt_left(expiry: u64) -> String {
             v.push(format!("{n}{u}"));
         }
     }
-    if v.is_empty() { "0s".into() } else { v.join(" ") }
+    if v.is_empty() {
+        "0s".into()
+    } else {
+        v.join(" ")
+    }
 }
 fn describe(e: &Value) -> String {
-    let key = e.as_str().or_else(|| e.get("node").and_then(|n| n.as_str())).or_else(|| e.get("group").and_then(|n| n.as_str())).unwrap_or("?");
+    let key = e
+        .as_str()
+        .or_else(|| e.get("node").and_then(|n| n.as_str()))
+        .or_else(|| e.get("group").and_then(|n| n.as_str()))
+        .unwrap_or("?");
     let neg = e.get("value").and_then(|v| v.as_bool()) == Some(false);
-    let mut out = if neg { format!("-{key}") } else { key.to_owned() };
+    let mut out = if neg {
+        format!("-{key}")
+    } else {
+        key.to_owned()
+    };
     if let Some(x) = e.get("expiry").and_then(|x| x.as_u64()).filter(|x| *x > 0) {
         out.push_str(&format!(" (expires in {})", fmt_left(x)));
     }
     if !entry_ctx(e).is_empty() {
-        out.push_str(&format!(" [{}]", entry_ctx(e).iter().map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or(""))).collect::<Vec<_>>().join(",")));
+        out.push_str(&format!(
+            " [{}]",
+            entry_ctx(e)
+                .iter()
+                .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
     }
     out
 }
 /// A node entry: a plain string when global and permanent (the old format), else an object.
-fn make_entry(field: &str, key: &str, value: bool, expiry: Option<u64>, ctx: &Map<String, Value>) -> Value {
+fn make_entry(
+    field: &str,
+    key: &str,
+    value: bool,
+    expiry: Option<u64>,
+    ctx: &Map<String, Value>,
+) -> Value {
     if expiry.is_none() && ctx.is_empty() {
-        return Value::String(if field == "node" && !value { format!("-{key}") } else { key.to_owned() });
+        return Value::String(if field == "node" && !value {
+            format!("-{key}")
+        } else {
+            key.to_owned()
+        });
     }
     let mut o = Map::new();
     o.insert(field.into(), Value::String(key.to_owned()));
@@ -187,7 +228,11 @@ fn prune(v: &mut Value) -> bool {
             for k in ["nodes", "groups", "inherit"] {
                 if let Some(l) = e.get_mut(k).and_then(|x| x.as_array_mut()) {
                     let before = l.len();
-                    l.retain(|n| n.get("expiry").and_then(|x| x.as_u64()).is_none_or(|x| x == 0 || x > now));
+                    l.retain(|n| {
+                        n.get("expiry")
+                            .and_then(|x| x.as_u64())
+                            .is_none_or(|x| x == 0 || x > now)
+                    });
                     changed |= l.len() != before;
                 }
             }
@@ -203,15 +248,28 @@ struct User {
 }
 fn resolve_user(ctx: &Ctx, raw: &str) -> Result<User, String> {
     if let Some(u) = hplug::parse_uuid(raw) {
-        let name = ctx.online().into_iter().find(|p| p.uuid == u).map(|p| p.name).unwrap_or_else(|| raw.to_owned());
-        return Ok(User { uuid: u, name, key: hplug::uuid_dashed(u) });
+        let name = ctx
+            .online()
+            .into_iter()
+            .find(|p| p.uuid == u)
+            .map(|p| p.name)
+            .unwrap_or_else(|| raw.to_owned());
+        return Ok(User {
+            uuid: u,
+            name,
+            key: hplug::uuid_dashed(u),
+        });
     }
     let (uuid, name) = ctx
         .find_online(raw)
         .map(|p| (p.uuid, p.name))
         .or_else(|| ctx.uuid_for_name(raw))
         .ok_or_else(|| format!("§cA user for §4{raw}§c could not be found."))?;
-    Ok(User { uuid, name, key: hplug::uuid_dashed(uuid) })
+    Ok(User {
+        uuid,
+        name,
+        key: hplug::uuid_dashed(uuid),
+    })
 }
 
 fn bool_arg(a: Option<&String>) -> Result<bool, String> {
@@ -224,21 +282,40 @@ fn bool_arg(a: Option<&String>) -> Result<bool, String> {
 
 /// `permission ...` on a group or player object; returns the reply.
 fn words(args: &Args) -> Vec<String> {
-    args.0.iter().flat_map(|a| a.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect()
+    args.0
+        .iter()
+        .flat_map(|a| a.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .collect()
 }
 
-fn permission_cmd(m: &mut Map<String, Value>, who: &str, args: &Args, at: usize, check: impl Fn(&str) -> bool) -> Result<String, String> {
+fn permission_cmd(
+    m: &mut Map<String, Value>,
+    who: &str,
+    args: &Args,
+    at: usize,
+    check: impl Fn(&str) -> bool,
+) -> Result<String, String> {
     let (w, ctx) = split_context(&words(args));
     let sub = w.get(at).map(|s| s.to_lowercase()).unwrap_or_default();
     let node = w.get(at + 1).cloned();
     match sub.as_str() {
         "set" | "settemp" => {
             let temp = sub == "settemp";
-            let node = node.ok_or(if temp { "§cUsage: permission settemp <node> <true|false> <duration> [context...]" } else { "§cUsage: permission set <node> [true|false] [context...]" })?;
+            let node = node.ok_or(if temp {
+                "§cUsage: permission settemp <node> <true|false> <duration> [context...]"
+            } else {
+                "§cUsage: permission set <node> [true|false] [context...]"
+            })?;
             let value = bool_arg(w.get(at + 2))?;
             let expiry = if temp {
-                let d = w.get(at + 3).and_then(|d| parse_duration(d)).ok_or("§cUsage: permission settemp <node> <true|false> <duration> [context...]")?;
-                Some(if d > 1_000_000_000 { d } else { hplug::now_ms() / 1000 + d })
+                let d = w.get(at + 3).and_then(|d| parse_duration(d)).ok_or(
+                    "§cUsage: permission settemp <node> <true|false> <duration> [context...]",
+                )?;
+                Some(if d > 1_000_000_000 {
+                    d
+                } else {
+                    hplug::now_ms() / 1000 + d
+                })
             } else {
                 None
             };
@@ -246,26 +323,56 @@ fn permission_cmd(m: &mut Map<String, Value>, who: &str, args: &Args, at: usize,
             strip(nodes, &node, &ctx, temp);
             nodes.push(make_entry("node", &node, value, expiry, &ctx));
             Ok(match expiry {
-                Some(x) => format!("§aSet §b{node}§a to §b{value}§a for §b{who}§a for a duration of §b{}§a{}.", fmt_left(x), fmt_ctx(&ctx)),
-                None => format!("§aSet §b{node}§a to §b{value}§a for §b{who}§a{}.", fmt_ctx(&ctx)),
+                Some(x) => format!(
+                    "§aSet §b{node}§a to §b{value}§a for §b{who}§a for a duration of §b{}§a{}.",
+                    fmt_left(x),
+                    fmt_ctx(&ctx)
+                ),
+                None => format!(
+                    "§aSet §b{node}§a to §b{value}§a for §b{who}§a{}.",
+                    fmt_ctx(&ctx)
+                ),
             })
         }
         "unset" | "unsettemp" => {
             let node = node.ok_or("§cUsage: permission unset <node> [context...]")?;
             let n = strip(list(m, "nodes"), &node, &ctx, sub == "unsettemp");
-            Ok(if n > 0 { format!("§aUnset §b{node}§a for §b{who}§a{}.", fmt_ctx(&ctx)) } else { format!("§b{who}§a does not have §b{node}§a set{}.", fmt_ctx(&ctx)) })
+            Ok(if n > 0 {
+                format!("§aUnset §b{node}§a for §b{who}§a{}.", fmt_ctx(&ctx))
+            } else {
+                format!("§b{who}§a does not have §b{node}§a set{}.", fmt_ctx(&ctx))
+            })
         }
         "check" => {
             let node = node.ok_or("§cUsage: permission check <node>")?;
-            Ok(format!("§b{who}§a has §b{node}§a set to §b{}§a.", check(&node)))
+            Ok(format!(
+                "§b{who}§a has §b{node}§a set to §b{}§a.",
+                check(&node)
+            ))
         }
         "clear" => {
             list(m, "nodes").retain(|n| !ctx.is_empty() && entry_ctx(n) != ctx);
-            Ok(format!("§b{who}§a's permissions were cleared{}.", fmt_ctx(&ctx)))
+            Ok(format!(
+                "§b{who}§a's permissions were cleared{}.",
+                fmt_ctx(&ctx)
+            ))
         }
         "info" | "" => {
-            let nodes: Vec<String> = m.get("nodes").and_then(|n| n.as_array()).into_iter().flatten().map(describe).collect();
-            Ok(format!("§b{who}§a's permissions: §f{}", if nodes.is_empty() { "(none)".into() } else { nodes.join(", ") }))
+            let nodes: Vec<String> = m
+                .get("nodes")
+                .and_then(|n| n.as_array())
+                .into_iter()
+                .flatten()
+                .map(describe)
+                .collect();
+            Ok(format!(
+                "§b{who}§a's permissions: §f{}",
+                if nodes.is_empty() {
+                    "(none)".into()
+                } else {
+                    nodes.join(", ")
+                }
+            ))
         }
         o => Err(format!("§cUnknown permission subcommand '{o}'.")),
     }
@@ -273,21 +380,55 @@ fn permission_cmd(m: &mut Map<String, Value>, who: &str, args: &Args, at: usize,
 
 /// `parent add|remove|set|addtemp|removetemp|info <group> [duration] [context...]` over `field` ("groups" of a
 /// user, "inherit" of a group).
-fn parent_cmd(v: &mut Value, table: &str, key: &str, field: &str, who: &str, args: &Args, at: usize) -> Result<String, String> {
+fn parent_cmd(
+    v: &mut Value,
+    table: &str,
+    key: &str,
+    field: &str,
+    who: &str,
+    args: &Args,
+    at: usize,
+) -> Result<String, String> {
     let (w, ctx) = split_context(&words(args));
-    let op = w.get(at).map(|s| s.to_lowercase()).unwrap_or_else(|| "info".into());
+    let op = w
+        .get(at)
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(|| "info".into());
     if op == "info" {
         let m = obj(v, table, key);
-        let l: Vec<String> = m.get(field).and_then(|x| x.as_array()).into_iter().flatten().map(describe).collect();
-        return Ok(format!("§b{who}§a's parents: §f{}", if l.is_empty() { "default".into() } else { l.join(", ") }));
+        let l: Vec<String> = m
+            .get(field)
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+            .map(describe)
+            .collect();
+        return Ok(format!(
+            "§b{who}§a's parents: §f{}",
+            if l.is_empty() {
+                "default".into()
+            } else {
+                l.join(", ")
+            }
+        ));
     }
-    let group = w.get(at + 1).map(|s| s.to_lowercase()).ok_or(format!("§cUsage: parent {op} <group>"))?;
+    let group = w
+        .get(at + 1)
+        .map(|s| s.to_lowercase())
+        .ok_or(format!("§cUsage: parent {op} <group>"))?;
     if !op.starts_with("remove") && v["groups"].get(&group).is_none() {
         return Err(format!("§cA group named §4{group}§c could not be found."));
     }
     let expiry = if op == "addtemp" {
-        let d = w.get(at + 2).and_then(|d| parse_duration(d)).ok_or("§cUsage: parent addtemp <group> <duration> [context...]")?;
-        Some(if d > 1_000_000_000 { d } else { hplug::now_ms() / 1000 + d })
+        let d = w
+            .get(at + 2)
+            .and_then(|d| parse_duration(d))
+            .ok_or("§cUsage: parent addtemp <group> <duration> [context...]")?;
+        Some(if d > 1_000_000_000 {
+            d
+        } else {
+            hplug::now_ms() / 1000 + d
+        })
     } else {
         None
     };
@@ -296,18 +437,34 @@ fn parent_cmd(v: &mut Value, table: &str, key: &str, field: &str, who: &str, arg
         m.insert("name".into(), Value::String(who.to_owned()));
     }
     let l = list(m, field);
-    let same = |e: &Value, temp: bool| e.as_str().or_else(|| e.get("group").and_then(|g| g.as_str())) == Some(&group) && entry_ctx(e) == ctx && is_temp(e) == temp;
+    let same = |e: &Value, temp: bool| {
+        e.as_str()
+            .or_else(|| e.get("group").and_then(|g| g.as_str()))
+            == Some(&group)
+            && entry_ctx(e) == ctx
+            && is_temp(e) == temp
+    };
     Ok(match op.as_str() {
         "add" | "addtemp" => {
             let temp = op == "addtemp";
             if !temp && l.iter().any(|e| same(e, false)) {
-                format!("§b{who}§a already inherits from §b{group}§a{}.", fmt_ctx(&ctx))
+                format!(
+                    "§b{who}§a already inherits from §b{group}§a{}.",
+                    fmt_ctx(&ctx)
+                )
             } else {
                 l.retain(|e| !same(e, temp));
                 l.push(make_entry("group", &group, true, expiry, &ctx));
                 match expiry {
-                    Some(x) => format!("§b{who}§a now inherits permissions from §b{group}§a for a duration of §b{}§a{}.", fmt_left(x), fmt_ctx(&ctx)),
-                    None => format!("§b{who}§a now inherits permissions from §b{group}§a{}.", fmt_ctx(&ctx)),
+                    Some(x) => format!(
+                        "§b{who}§a now inherits permissions from §b{group}§a for a duration of §b{}§a{}.",
+                        fmt_left(x),
+                        fmt_ctx(&ctx)
+                    ),
+                    None => format!(
+                        "§b{who}§a now inherits permissions from §b{group}§a{}.",
+                        fmt_ctx(&ctx)
+                    ),
                 }
             }
         }
@@ -316,15 +473,24 @@ fn parent_cmd(v: &mut Value, table: &str, key: &str, field: &str, who: &str, arg
             let before = l.len();
             l.retain(|e| !same(e, temp));
             if l.len() == before {
-                format!("§b{who}§a does not inherit from §b{group}§a{}.", fmt_ctx(&ctx))
+                format!(
+                    "§b{who}§a does not inherit from §b{group}§a{}.",
+                    fmt_ctx(&ctx)
+                )
             } else {
-                format!("§b{who}§a no longer inherits permissions from §b{group}§a{}.", fmt_ctx(&ctx))
+                format!(
+                    "§b{who}§a no longer inherits permissions from §b{group}§a{}.",
+                    fmt_ctx(&ctx)
+                )
             }
         }
         "set" => {
             l.retain(|e| entry_ctx(e) != ctx);
             l.push(make_entry("group", &group, true, None, &ctx));
-            format!("§b{who}§a had their existing parent groups cleared, and now only inherits §b{group}§a{}.", fmt_ctx(&ctx))
+            format!(
+                "§b{who}§a had their existing parent groups cleared, and now only inherits §b{group}§a{}.",
+                fmt_ctx(&ctx)
+            )
         }
         _ => return Err("§cUsage: parent add|remove|set|addtemp|removetemp|info <group>".into()),
     })
@@ -333,37 +499,87 @@ fn parent_cmd(v: &mut Value, table: &str, key: &str, field: &str, who: &str, arg
 /// `promote|demote <track>`: the user's place on a track (the first track group they are in, global context).
 fn track_move(v: &mut Value, user: &User, args: &Args, up: bool) -> Result<String, String> {
     let w = words(args);
-    let t = w.get(3).map(|s| s.to_lowercase()).ok_or("§cUsage: lp user <user> promote|demote <track>")?;
-    let track: Vec<String> = v["tracks"].get(&t).and_then(|x| x.as_array()).ok_or_else(|| format!("§cA track named §4{t}§c could not be found."))?.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect();
+    let t = w
+        .get(3)
+        .map(|s| s.to_lowercase())
+        .ok_or("§cUsage: lp user <user> promote|demote <track>")?;
+    let track: Vec<String> = v["tracks"]
+        .get(&t)
+        .and_then(|x| x.as_array())
+        .ok_or_else(|| format!("§cA track named §4{t}§c could not be found."))?
+        .iter()
+        .filter_map(|x| x.as_str().map(str::to_owned))
+        .collect();
     if track.is_empty() {
         return Err(format!("§cThe track §4{t}§c is empty."));
     }
     let m = obj(v, "players", &user.key);
     m.insert("name".into(), Value::String(user.name.clone()));
     let l = list(m, "groups");
-    let mine: Vec<String> = l.iter().filter(|e| entry_ctx(e).is_empty() && !is_temp(e)).filter_map(|e| e.as_str().or_else(|| e.get("group").and_then(|g| g.as_str())).map(str::to_owned)).collect();
-    let at = track.iter().position(|g| mine.contains(g) || (mine.is_empty() && g == "default"));
+    let mine: Vec<String> = l
+        .iter()
+        .filter(|e| entry_ctx(e).is_empty() && !is_temp(e))
+        .filter_map(|e| {
+            e.as_str()
+                .or_else(|| e.get("group").and_then(|g| g.as_str()))
+                .map(str::to_owned)
+        })
+        .collect();
+    let at = track
+        .iter()
+        .position(|g| mine.contains(g) || (mine.is_empty() && g == "default"));
     let who = &user.name;
     match (at, up) {
         (None, true) => {
             l.push(Value::String(track[0].clone()));
-            Ok(format!("§b{who}§a isn't in any groups on §b{t}§a, so they were added to the first group, §b{}§a.", track[0]))
+            Ok(format!(
+                "§b{who}§a isn't in any groups on §b{t}§a, so they were added to the first group, §b{}§a.",
+                track[0]
+            ))
         }
         (None, false) => Err(format!("§b{who}§c isn't in any groups on §4{t}§c.")),
-        (Some(i), true) if i + 1 >= track.len() => Err(format!("§b{who}§c is already at the end of §4{t}§c.")),
+        (Some(i), true) if i + 1 >= track.len() => {
+            Err(format!("§b{who}§c is already at the end of §4{t}§c."))
+        }
         (Some(i), true) => {
-            l.retain(|e| e.as_str().or_else(|| e.get("group").and_then(|g| g.as_str())) != Some(&track[i]) || !entry_ctx(e).is_empty());
+            l.retain(|e| {
+                e.as_str()
+                    .or_else(|| e.get("group").and_then(|g| g.as_str()))
+                    != Some(&track[i])
+                    || !entry_ctx(e).is_empty()
+            });
             l.push(Value::String(track[i + 1].clone()));
-            Ok(format!("§aPromoting §b{who}§a along track §b{t}§a from §b{}§a to §b{}§a.", track[i], track[i + 1]))
+            Ok(format!(
+                "§aPromoting §b{who}§a along track §b{t}§a from §b{}§a to §b{}§a.",
+                track[i],
+                track[i + 1]
+            ))
         }
         (Some(0), false) => {
-            l.retain(|e| e.as_str().or_else(|| e.get("group").and_then(|g| g.as_str())) != Some(&track[0]) || !entry_ctx(e).is_empty());
-            Ok(format!("§aDemoting §b{who}§a along track §b{t}§a: removed from §b{}§a.", track[0]))
+            l.retain(|e| {
+                e.as_str()
+                    .or_else(|| e.get("group").and_then(|g| g.as_str()))
+                    != Some(&track[0])
+                    || !entry_ctx(e).is_empty()
+            });
+            Ok(format!(
+                "§aDemoting §b{who}§a along track §b{t}§a: removed from §b{}§a.",
+                track[0]
+            ))
         }
         (Some(i), false) => {
-            l.retain(|e| e.as_str().or_else(|| e.get("group").and_then(|g| g.as_str())) != Some(&track[i]) || !entry_ctx(e).is_empty());
+            l.retain(|e| {
+                e.as_str()
+                    .or_else(|| e.get("group").and_then(|g| g.as_str()))
+                    != Some(&track[i])
+                    || !entry_ctx(e).is_empty()
+            });
             l.push(Value::String(track[i - 1].clone()));
-            Ok(format!("§aDemoting §b{who}§a along track §b{t}§a from §b{}§a to §b{}§a.", track[i], track[i - 1]))
+            Ok(format!(
+                "§aDemoting §b{who}§a along track §b{t}§a from §b{}§a to §b{}§a.",
+                track[i],
+                track[i - 1]
+            ))
         }
     }
 }
@@ -376,7 +592,10 @@ fn track_cmd(v: &mut Value, args: &Args) -> Result<String, String> {
     }
     match sub.as_str() {
         "createtrack" => {
-            let t = w.get(1).map(|s| s.to_lowercase()).ok_or("§cUsage: lp createtrack <name>")?;
+            let t = w
+                .get(1)
+                .map(|s| s.to_lowercase())
+                .ok_or("§cUsage: lp createtrack <name>")?;
             if v["tracks"].get(&t).is_some() {
                 return Err(format!("§4{t}§c already exists!"));
             }
@@ -384,31 +603,62 @@ fn track_cmd(v: &mut Value, args: &Args) -> Result<String, String> {
             Ok(format!("§b{t}§a was successfully created."))
         }
         "deletetrack" => {
-            let t = w.get(1).map(|s| s.to_lowercase()).ok_or("§cUsage: lp deletetrack <name>")?;
-            v["tracks"].as_object_mut().unwrap().remove(&t).ok_or_else(|| format!("§cA track named §4{t}§c could not be found."))?;
+            let t = w
+                .get(1)
+                .map(|s| s.to_lowercase())
+                .ok_or("§cUsage: lp deletetrack <name>")?;
+            v["tracks"]
+                .as_object_mut()
+                .unwrap()
+                .remove(&t)
+                .ok_or_else(|| format!("§cA track named §4{t}§c could not be found."))?;
             Ok(format!("§b{t}§a was successfully deleted."))
         }
         "listtracks" => {
             let t: Vec<String> = v["tracks"].as_object().unwrap().keys().cloned().collect();
-            Ok(format!("§aShowing track entries: §f{}", if t.is_empty() { "(none)".into() } else { t.join(", ") }))
+            Ok(format!(
+                "§aShowing track entries: §f{}",
+                if t.is_empty() {
+                    "(none)".into()
+                } else {
+                    t.join(", ")
+                }
+            ))
         }
         _ => {
             // track <name> info|append|insert|remove|clear
-            let t = w.get(1).map(|s| s.to_lowercase()).ok_or("§cUsage: lp track <track> info|append|insert|remove|clear")?;
+            let t = w
+                .get(1)
+                .map(|s| s.to_lowercase())
+                .ok_or("§cUsage: lp track <track> info|append|insert|remove|clear")?;
             let groups = v["groups"].clone();
-            let tr = v["tracks"].get_mut(&t).and_then(|x| x.as_array_mut()).ok_or_else(|| format!("§cA track named §4{t}§c could not be found."))?;
-            let op = w.get(2).map(|s| s.to_lowercase()).unwrap_or_else(|| "info".into());
+            let tr = v["tracks"]
+                .get_mut(&t)
+                .and_then(|x| x.as_array_mut())
+                .ok_or_else(|| format!("§cA track named §4{t}§c could not be found."))?;
+            let op = w
+                .get(2)
+                .map(|s| s.to_lowercase())
+                .unwrap_or_else(|| "info".into());
             let g = w.get(3).map(|s| s.to_lowercase());
             let need_group = |g: &Option<String>| -> Result<String, String> {
-                let g = g.clone().ok_or("§cUsage: lp track <track> append|insert|remove <group>")?;
+                let g = g
+                    .clone()
+                    .ok_or("§cUsage: lp track <track> append|insert|remove <group>")?;
                 if groups.get(&g).is_none() {
                     return Err(format!("§cA group named §4{g}§c could not be found."));
                 }
                 Ok(g)
             };
             Ok(match op.as_str() {
-                "info" => format!("§b> Showing Track: §f{t}
-§3- Path: §f{}", tr.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ---> ")),
+                "info" => format!(
+                    "§b> Showing Track: §f{t}
+§3- Path: §f{}",
+                    tr.iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ---> ")
+                ),
                 "append" => {
                     let g = need_group(&g)?;
                     if tr.iter().any(|x| x.as_str() == Some(&g)) {
@@ -419,11 +669,16 @@ fn track_cmd(v: &mut Value, args: &Args) -> Result<String, String> {
                 }
                 "insert" => {
                     let g = need_group(&g)?;
-                    let pos: usize = w.get(4).and_then(|p| p.parse().ok()).ok_or("§cUsage: lp track <track> insert <group> <position>")?;
+                    let pos: usize = w
+                        .get(4)
+                        .and_then(|p| p.parse().ok())
+                        .ok_or("§cUsage: lp track <track> insert <group> <position>")?;
                     tr.retain(|x| x.as_str() != Some(&g));
                     let i = pos.saturating_sub(1).min(tr.len());
                     tr.insert(i, Value::String(g.clone()));
-                    format!("§aGroup §b{g}§a was inserted into track §b{t}§a at position §b{pos}§a.")
+                    format!(
+                        "§aGroup §b{g}§a was inserted into track §b{t}§a at position §b{pos}§a."
+                    )
                 }
                 "remove" => {
                     let g = g.ok_or("§cUsage: lp track <track> remove <group>")?;
@@ -440,7 +695,12 @@ fn track_cmd(v: &mut Value, args: &Args) -> Result<String, String> {
     }
 }
 
-fn meta_cmd(m: &mut Map<String, Value>, who: &str, args: &Args, at: usize) -> Result<String, String> {
+fn meta_cmd(
+    m: &mut Map<String, Value>,
+    who: &str,
+    args: &Args,
+    at: usize,
+) -> Result<String, String> {
     match args.get(at).map(|s| s.to_lowercase()).as_deref() {
         Some("setprefix") | Some("addprefix") => {
             // `setprefix <weight> <prefix>` or `setprefix <prefix>`
@@ -485,7 +745,10 @@ fn meta_cmd(m: &mut Map<String, Value>, who: &str, args: &Args, at: usize) -> Re
             Ok(format!("§b{who}§a's meta was cleared."))
         }
         Some("set") => {
-            let key = args.get(at + 1).cloned().ok_or("§cUsage: meta set <key> <value>")?;
+            let key = args
+                .get(at + 1)
+                .cloned()
+                .ok_or("§cUsage: meta set <key> <value>")?;
             let val = args.rest(at + 2).trim_matches('"').to_owned();
             if val.is_empty() {
                 return Err("§cUsage: meta set <key> <value>".into());
@@ -493,21 +756,58 @@ fn meta_cmd(m: &mut Map<String, Value>, who: &str, args: &Args, at: usize) -> Re
             if !m.get("meta").is_some_and(|x| x.is_object()) {
                 m.insert("meta".into(), Value::Object(Map::new()));
             }
-            m.get_mut("meta").unwrap().as_object_mut().unwrap().insert(key.clone(), Value::String(val.clone()));
-            Ok(format!("§aSet meta key §b{key}§a to §b{val}§a for §b{who}§a."))
+            m.get_mut("meta")
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .insert(key.clone(), Value::String(val.clone()));
+            Ok(format!(
+                "§aSet meta key §b{key}§a to §b{val}§a for §b{who}§a."
+            ))
         }
         Some("unset") => {
-            let key = args.get(at + 1).cloned().ok_or("§cUsage: meta unset <key>")?;
-            let gone = m.get_mut("meta").and_then(|x| x.as_object_mut()).and_then(|x| x.remove(&key)).is_some();
-            Ok(if gone { format!("§aUnset meta key §b{key}§a for §b{who}§a.") } else { format!("§b{who}§a doesn't have meta key §b{key}§a set.") })
+            let key = args
+                .get(at + 1)
+                .cloned()
+                .ok_or("§cUsage: meta unset <key>")?;
+            let gone = m
+                .get_mut("meta")
+                .and_then(|x| x.as_object_mut())
+                .and_then(|x| x.remove(&key))
+                .is_some();
+            Ok(if gone {
+                format!("§aUnset meta key §b{key}§a for §b{who}§a.")
+            } else {
+                format!("§b{who}§a doesn't have meta key §b{key}§a set.")
+            })
         }
         Some("info") | None => {
-            let meta = m.get("meta").and_then(|x| x.as_object()).map(|o| o.iter().map(|(k, v)| format!("{k}={}", v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string()))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+            let meta = m
+                .get("meta")
+                .and_then(|x| x.as_object())
+                .map(|o| {
+                    o.iter()
+                        .map(|(k, v)| {
+                            format!(
+                                "{k}={}",
+                                v.as_str()
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| v.to_string())
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
             Ok(format!(
                 "§b{who}§a prefix: §r{}\n§b{who}§a suffix: §r{}\n§b{who}§a meta: §f{}",
                 m.get("prefix").and_then(|p| p.as_str()).unwrap_or("(none)"),
                 m.get("suffix").and_then(|p| p.as_str()).unwrap_or("(none)"),
-                if meta.is_empty() { "(none)".into() } else { meta }
+                if meta.is_empty() {
+                    "(none)".into()
+                } else {
+                    meta
+                }
             ))
         }
         Some(o) => Err(format!("§cUnknown meta subcommand '{o}'.")),
@@ -653,7 +953,11 @@ fn refresh_all(ctx: &mut Ctx) {
 
 pub fn plugin() -> Plugin {
     Plugin::new("perms")
-        .command("lp [a:word] [b:word] [c:word] [d:word] [e:word] [rest:text]", 3, lp)
+        .command(
+            "lp [a:word] [b:word] [c:word] [d:word] [e:word] [rest:text]",
+            3,
+            lp,
+        )
         .alias("luckperms")
         .alias("perms")
         .on_join(|ctx| {
