@@ -1,0 +1,5 @@
+# the next login (same IP, no password) sends them back
+# client: Mover
+wait 1
+expect Welcome back
+expect-pos -180.5 130 240.5 3

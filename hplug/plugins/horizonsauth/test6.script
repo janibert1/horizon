@@ -1,0 +1,7 @@
+# a teleport another plugin refuses (ModSpec guards a moderator in survival) must not lose the saved place
+# client: Mover
+wait 1
+cmd login moverpw
+expect Logged in
+expect only teleport in spectator
+wait 2

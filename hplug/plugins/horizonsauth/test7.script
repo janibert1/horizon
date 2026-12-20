@@ -1,0 +1,5 @@
+# lift the guard
+# client: Tester
+wait 1
+cmd lp user Mover permission set modspec.bypass true
+wait 2

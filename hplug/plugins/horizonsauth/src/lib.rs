@@ -141,20 +141,35 @@ fn valid_ip_session(ctx: &Ctx, uuid: u128, ip: &str) -> bool {
 
 /// Paper moved a player who still had to log in to the world spawn and kept where they were in
 /// `pending_locations.json`; the migration brings that file over (`{"<uuid32>": {"dim", "pos", "look"}}`). Once such a
-/// player may act, send them back there. The entry is kept until the player is online to be moved.
+/// player may act, send them back there. A teleport is only a queued console command that another plugin may refuse
+/// (ModSpec's guard), so the entry is dropped only once the player is seen at the place; else the next login retries.
 fn restore_location(ctx: &mut Ctx, uuid: u128) {
     ctx.run_later(2, move |c| {
-        let key = format!("{uuid:032x}");
-        let mut m = read_map(c, "pending_locations.json");
-        let Some(v) = m.get(&key) else { return };
+        let Some((dim, pos, look)) = saved_location(c, uuid) else { return };
         let Some(p) = c.online().into_iter().find(|p| p.uuid == uuid) else { return };
-        let num = |k: &str, i: usize| v[k][i].as_f64();
-        let (Some(dim), Some(x), Some(y), Some(z)) = (v["dim"].as_str(), num("pos", 0), num("pos", 1), num("pos", 2)) else { return };
-        let look = num("look", 0).zip(num("look", 1)).map(|(yaw, pitch)| [yaw as f32, pitch as f32]);
-        c.teleport_to(&p.name, dim, [x, y, z], look);
-        m.remove(&key);
-        write_map(c, "pending_locations.json", &m);
+        c.teleport_to(&p.name, &dim, pos, look);
+        c.run_later(5, move |c| {
+            let Some(p) = c.online().into_iter().find(|p| p.uuid == uuid) else { return };
+            let off = |i: usize| (p.position[i] - pos[i]).abs();
+            // generous in height: a player saved in mid-air is already falling
+            if p.dimension != dim || off(0) > 2.0 || off(2) > 2.0 || off(1) > 16.0 {
+                println!("[horizonsauth] could not send {} back to their saved location; kept for the next login", p.name);
+                return;
+            }
+            let mut m = read_map(c, "pending_locations.json");
+            m.remove(&format!("{uuid:032x}"));
+            write_map(c, "pending_locations.json", &m);
+        });
     });
+}
+
+#[allow(clippy::type_complexity)]
+fn saved_location(ctx: &Ctx, uuid: u128) -> Option<(String, [f64; 3], Option<[f32; 2]>)> {
+    let m = read_map(ctx, "pending_locations.json");
+    let v = m.get(&format!("{uuid:032x}"))?;
+    let num = |k: &str, i: usize| v[k][i].as_f64();
+    let look = num("look", 0).zip(num("look", 1)).map(|(yaw, pitch)| [yaw as f32, pitch as f32]);
+    Some((v["dim"].as_str()?.to_owned(), [num("pos", 0)?, num("pos", 1)?, num("pos", 2)?], look))
 }
 
 fn freeze(ctx: &mut Ctx, name: &str) {
