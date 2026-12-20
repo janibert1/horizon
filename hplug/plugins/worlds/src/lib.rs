@@ -19,7 +19,7 @@
 //! Nether- or End-type worlds), no portals out of them, one shared game time/weather/game rules (as vanilla's
 //! levels share the Overworld's), not unloadable at runtime. Multiverse-Portals / -Inventories / -NetherPortals:
 //! not ported (inventories are shared across worlds, as in vanilla's own levels).
-use hplug::{json, Args, CmdResult, Ctx, Plugin};
+use hplug::{Args, CmdResult, Ctx, Plugin, json};
 use json::Value;
 use std::sync::Mutex;
 
@@ -43,7 +43,9 @@ fn run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
 }
 
 fn namespace(ctx: &Ctx) -> String {
-    ctx.get("namespace").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| "worlds".into())
+    ctx.get("namespace")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "worlds".into())
 }
 /// A world name or id -> level id (None when no such level exists).
 fn resolve(ctx: &mut Ctx, name: &str) -> Option<String> {
@@ -67,11 +69,19 @@ fn short(ctx: &Ctx, id: &str) -> String {
     id.strip_prefix(&ns).unwrap_or(id).to_owned()
 }
 fn meta(ctx: &Ctx, id: &str) -> Value {
-    ctx.get("worlds").and_then(|w| w.get(id).cloned()).unwrap_or(Value::Null)
+    ctx.get("worlds")
+        .and_then(|w| w.get(id).cloned())
+        .unwrap_or(Value::Null)
 }
 fn set_meta(ctx: &mut Ctx, id: &str, key: &str, v: Value) -> Result<(), String> {
-    let mut all = ctx.get("worlds").and_then(|w| w.as_object().cloned()).unwrap_or_default();
-    let mut m = all.get(id).and_then(|x| x.as_object().cloned()).unwrap_or_default();
+    let mut all = ctx
+        .get("worlds")
+        .and_then(|w| w.as_object().cloned())
+        .unwrap_or_default();
+    let mut m = all
+        .get(id)
+        .and_then(|x| x.as_object().cloned())
+        .unwrap_or_default();
     m.insert(key.to_owned(), v);
     all.insert(id.to_owned(), Value::Object(m));
     ctx.set("worlds", Value::Object(all))
@@ -79,7 +89,11 @@ fn set_meta(ctx: &mut Ctx, id: &str, key: &str, v: Value) -> Result<(), String> 
 fn spawn_of(ctx: &Ctx, id: &str) -> [f64; 5] {
     let m = meta(ctx, id);
     let s = &m["spawn"];
-    let default_y = if m["generator"].as_str() == Some("normal") { 100.0 } else { 65.0 };
+    let default_y = if m["generator"].as_str() == Some("normal") {
+        100.0
+    } else {
+        65.0
+    };
     [
         s["x"].as_f64().unwrap_or(0.5),
         s["y"].as_f64().unwrap_or(default_y),
@@ -94,20 +108,38 @@ fn send(ctx: &mut Ctx, player: &str, id: &str) {
     let [x, y, z, yaw, pitch] = spawn_of(ctx, id);
     let void = meta(ctx, id)["generator"].as_str() == Some("void");
     if void {
-        ctx.console(format!("effect give {player} minecraft:slow_falling 5 0 true"));
+        ctx.console(format!(
+            "effect give {player} minecraft:slow_falling 5 0 true"
+        ));
         if !meta(ctx, id)["platform"].as_bool().unwrap_or(false) {
-            run(|r| r.platforms.push((id.to_owned(), x.floor() as i32, y.floor() as i32 - 1, z.floor() as i32)));
+            run(|r| {
+                r.platforms.push((
+                    id.to_owned(),
+                    x.floor() as i32,
+                    y.floor() as i32 - 1,
+                    z.floor() as i32,
+                ))
+            });
         }
     }
-    ctx.console(format!("execute in {id} run tp {player} {x} {y} {z} {yaw} {pitch}"));
+    ctx.console(format!(
+        "execute in {id} run tp {player} {x} {y} {z} {yaw} {pitch}"
+    ));
 }
 
 fn staff(ctx: &Ctx, level: u8) -> Result<(), String> {
-    if ctx.op_level() >= level { Ok(()) } else { Err("§cYou may not do that.".into()) }
+    if ctx.op_level() >= level {
+        Ok(())
+    } else {
+        Err("§cYou may not do that.".into())
+    }
 }
 
 fn mv(ctx: &mut Ctx, args: &Args) -> CmdResult {
-    let sub = args.get(0).map(|s| s.to_lowercase()).unwrap_or_else(|| "list".into());
+    let sub = args
+        .get(0)
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(|| "list".into());
     let me = ctx.try_player().cloned();
     match sub.as_str() {
         "list" => {
@@ -261,8 +293,13 @@ pub fn plugin() -> Plugin {
             mv(ctx, &Args(a))
         })
         .on_death(|ctx, _cause| {
-            let Some(p) = ctx.try_player().cloned() else { return };
-            if meta(ctx, &p.dimension)["respawn_here"].as_bool().unwrap_or(false) {
+            let Some(p) = ctx.try_player().cloned() else {
+                return;
+            };
+            if meta(ctx, &p.dimension)["respawn_here"]
+                .as_bool()
+                .unwrap_or(false)
+            {
                 run(|r| r.respawn.push((p.uuid, p.dimension.clone())));
             }
         })
@@ -289,7 +326,13 @@ pub fn plugin() -> Plugin {
             let mut later = Vec::new();
             for (id, x, y, z) in pending {
                 if online.iter().any(|p| p.dimension == id) {
-                    ctx.console(format!("execute in {id} run fill {} {y} {} {} {y} {} minecraft:stone keep", x - 1, z - 1, x + 1, z + 1));
+                    ctx.console(format!(
+                        "execute in {id} run fill {} {y} {} {} {y} {} minecraft:stone keep",
+                        x - 1,
+                        z - 1,
+                        x + 1,
+                        z + 1
+                    ));
                     let _ = set_meta(ctx, &id, "platform", json::json!(true));
                 } else {
                     later.push((id, x, y, z));
