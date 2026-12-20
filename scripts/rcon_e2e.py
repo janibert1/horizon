@@ -10,11 +10,19 @@ callers are only read. Passwords are random per run; the server listens on loopb
   (PATH: the `mcrcon` command of the PyPI package `mcrcon`, which takes `--password`, as the callers pass it)
   rcon_e2e.py serve ...   (internal: the server and the players)
 Exit 0 when every check passes. --dump FILE keeps the replies.
+
+Migrated data: --data DIR (on the server host) lays a converted server folder (world, config/hplug, plugins,
+ops/whitelist/bans; credentials already blanked) over the fresh one, and --expect DIR (a copy of it on this host)
+checks the replies against its stores. The server and the players then run under macOS `sandbox-exec` with
+outbound network denied; the run is refused where that is not available.
 """
 import argparse, ast, asyncio, importlib.machinery, importlib.util, json, os, pathlib, queue, re, secrets, shlex, shutil, signal
 import socket, struct, subprocess, sys, tempfile, threading, time, types
 
 HERE = pathlib.Path(__file__).resolve().parent
+# loopback only: no outbound TCP, UDP or DNS (real data must not reach any outside service)
+SANDBOX = ('(version 1)(allow default)(deny network*)(allow network-bind (local ip "localhost:*"))'
+           '(allow network-inbound (local ip "localhost:*"))(allow network-outbound (remote ip "localhost:*"))')
 
 
 # ---------------------------------------------------------------- serve: the server and its players
@@ -75,6 +83,15 @@ def serve(a):
         s.bind(("127.0.0.1", 0))
         port = str(s.getsockname()[1])
     hs = hp.init_server(srv, port)
+    jail = []
+    if a.data:
+        if not shutil.which("sandbox-exec"):
+            sys.exit("--data needs sandbox-exec (outbound network denied)")
+        jail = ["sandbox-exec", "-p", SANDBOX]
+        toml = (srv / "server.toml").read_text()
+        # clones the files where the file system can (APFS): a real world is gigabytes
+        subprocess.run(["cp", "-c", "-R", f"{a.data}/.", str(srv)], check=True)
+        (srv / "server.toml").write_text(toml)
     toml = (srv / "server.toml").read_text()
     extra = f'enable-rcon = true\n"rcon.port" = {a.rport}\n"rcon.password" = "{password}"\nhorizon-pregen = true\nallow-flight = true\n'
     assert "\n[properties]\n" in toml
@@ -85,10 +102,15 @@ def serve(a):
     for name, value in {"horizonsauth": {"enabled": False}, "mapvideo": {"intro_enabled": False},
                         "skins": {"auto_by_name": False}, "locatorbarlimiter": {"enabled": False},
                         "resetvote": {"min_playtime_hours": 0}, "trustedhelperguard": {"trusted_players": ["helperx"]}}.items():
-        (conf / f"{name}.json").write_text(json.dumps(value))
+        store = conf / f"{name}.json"   # a migrated store keeps its data beside these settings
+        store.write_text(json.dumps({**(json.loads(store.read_text()) if store.is_file() else {}), **value}))
+    if a.data:   # listeners that would otherwise take every interface
+        for name, key in (("voicechat", "bind"), ("votifier", "host")):
+            store = conf / f"{name}.json"
+            store.write_text(json.dumps({**(json.loads(store.read_text()) if store.is_file() else {}), key: "127.0.0.1"}))
     log = open(srv / "server.log", "w")
     # stdin is the driver's: the server (its console reads stdin) and the bots must not eat those lines
-    server = subprocess.Popen(["nice", "-n", "19", hs, "run", "--dir", str(srv)], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    server = subprocess.Popen([*jail, "nice", "-n", "19", hs, "run", "--dir", str(srv)], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     bots, lock = [], threading.Lock()
 
     def say(line):
@@ -96,7 +118,7 @@ def serve(a):
             print(line, flush=True)
 
     def bot(name, script):
-        p = subprocess.Popen([str(pathlib.Path(a.bin) / "hp-client"), "--server", f"127.0.0.1:{port}", "--name", name, "--script", script], stdin=subprocess.DEVNULL,
+        p = subprocess.Popen([*jail, str(pathlib.Path(a.bin) / "hp-client"), "--server", f"127.0.0.1:{port}", "--name", name, "--script", script], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         bots.append(p)
 
@@ -113,7 +135,7 @@ def serve(a):
         stop_server(server, srv)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
-        hp.wait_ready(srv / "server.log", server)
+        hp.wait_ready(srv / "server.log", server, 300 if a.data else 90)
         say(f"READY {srv}")
         def until(token):      # one `await` gives up after 90 s; the driver can be further behind than that
             return "; ".join([f"await {token}"] * 6)
@@ -142,6 +164,8 @@ class Server:
     def __init__(self, a, password):
         inner = ["python3", "-u"]
         args = ["serve", "--bin", a.bin, "--resources", a.resources, "--rport", str(a.rport)]
+        if a.data:
+            args += ["--data", a.data]
         if a.ssh:
             self.local_port = free_port()
             script = f"{a.remote_tree}/scripts/rcon_e2e.py"
@@ -201,7 +225,7 @@ def free_port():
 
 class Rcon:
     def __init__(self, port, password):
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=20)
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=90)
         self.send(1, 3, password)
         assert self.packet()[0] == 1, "rcon login refused"
         self.n = 1
@@ -261,7 +285,7 @@ def ori_module(home, mcrcon, port, password):
 def drive(a):
     password = secrets.token_hex(16)
     a.rport = a.rport or 25000 + secrets.randbelow(10000)
-    home = pathlib.Path(a.callers)
+    home = a.home = pathlib.Path(a.callers)
     srv = Server(a, password)
     failures, notes, record = [], [], []
 
@@ -273,7 +297,7 @@ def drive(a):
     try:
         assert srv.wait(r"^READY", timeout=a.start_timeout), "server did not start"
         for name in ("Tester", "Buddy", "helperx", "Kickme"):
-            assert srv.wait(rf"^BOT {name} POS:", timeout=60), f"{name} did not join"
+            assert srv.wait(rf"^BOT {name} POS:", timeout=120 if a.expect else 60), f"{name} did not join"
         r = Rcon(srv.local_port, password)
 
         def rc(command, expect=None, label=None):
@@ -294,6 +318,8 @@ def drive(a):
             return srv.wait(rf"^BOT {name} BOUND: {sender} \| {target} \| .*{re.escape(token)}", since, timeout)
 
         TEAM = r"(chat\.square_brackets|\[red\])"   # hp-client has no text for the bracket key
+        if a.expect:        # before any command changes the data
+            migrated(a, srv.local_port, password, rc, check, record)
         # ---- the message commands, from the console/RCON
         m = mark()
         rc("say SAY-token hi @a", r"^$", "say: empty reply")
@@ -396,7 +422,8 @@ def drive(a):
         vote = rc("resetvoteadmin webvote Buddy yes", r"^OK")
         unvote = rc("resetvoteadmin webunvote Buddy", r"^OK removed")
         rc("resetvoteadmin webunvote Buddy", r"^OK novote")
-        rc("claimadmin spawn set -20 -20 20 20")
+        if not a.expect:     # migrated data brings its own spawn region
+            rc("claimadmin spawn set -20 -20 20 20")
         wg = rc("rg addmember -w world spawn Buddy", r"^Added player Buddy to region 'spawn'\.")
         rc("rg addmember -w world spawn Kickme", r"^Added player Kickme to region 'spawn'\.", "rg addmember: a player who left")
         rc("rg addmember -w world spawn NeverJoined", r"Unknown player NeverJoined", "rg addmember: a name never seen says so (Ori warns on it)")
@@ -448,6 +475,47 @@ def drive(a):
     return 1 if failures else 0
 
 
+def rcon_js(home, port, password, command, record):
+    """One command through the shop backend's own rcon.js."""
+    js = f"""const {{rconCommand}}=require({json.dumps(str(home / 'horizons-shop-backend/rcon.js'))});
+rconCommand('127.0.0.1',{port},process.env.PW,{json.dumps(command)}).then(r=>process.stdout.write(JSON.stringify(r)),e=>{{console.error(e.message);process.exit(1)}})"""
+    out = subprocess.run(["node", "-e", js], capture_output=True, text=True, env={**os.environ, "PW": password}, timeout=30)
+    reply = json.loads(out.stdout) if out.returncode == 0 else f"<{out.stderr.strip()}>"
+    record.append({"command": command, "reply": reply, "caller": "rcon.js"})
+    return reply
+
+
+def migrated(a, port, password, rc, check, record):
+    """Replies against what the converted folder holds. Only counts and totals are printed."""
+    base = pathlib.Path(a.expect)
+    load = lambda name: json.loads((base / name).read_text())
+    white, banned = load("whitelist.json"), load("banned-players.json")
+    reply = rc("whitelist list")
+    m = re.search(r"(\d+) whitelisted", reply)
+    check(f"whitelist list counts the {len(white)} migrated entries", m and int(m[1]) == len(white), reply[:120])
+    reply = rc("banlist players")
+    m = re.search(r"There (?:are|is) (\d+) ban", reply)
+    check(f"banlist counts the {len(banned)} migrated bans", (int(m[1]) if m else 0) == len(banned), reply[:120])
+    shop_data = load("config/hplug/rewards.json")
+    balances, owned = shop_data["balances"], shop_data["claims"]
+    users = sorted(set(balances) | set(owned))
+    wrong_balance, wrong_owned = 0, 0
+    r = Rcon(port, password)
+    for user in users:
+        uuid = f"{user[:8]}-{user[8:12]}-{user[12:16]}-{user[16:20]}-{user[20:]}" if "-" not in user else user
+        reply = r.command(f"reward web balance {uuid}")[0].strip()
+        wrong_balance += not re.search(rf"(?<!\d){balances.get(user, 0)}(?!\d)", reply)
+        reply = r.command(f"reward web owned {uuid}")[0].strip()
+        have = {x for x in re.sub(r"^OK\s*", "", reply).split(",") if x}
+        wrong_owned += have != set(owned.get(user, []))
+    check(f"shard balance of all {len(users)} migrated players", users and wrong_balance == 0, f"{wrong_balance} differ")
+    check(f"owned shop items of all {len(users)} migrated players", users and wrong_owned == 0, f"{wrong_owned} differ")
+    user = max(balances, key=balances.get)
+    uuid = user if "-" in user else f"{user[:8]}-{user[8:12]}-{user[12:16]}-{user[16:20]}-{user[20:]}"
+    reply = rcon_js(a.home, port, password, f"reward web balance {uuid}", record)
+    check("rcon.js reads the richest migrated balance", str(balances[user]) in reply, "differs")
+
+
 def shop(a, home, port, password, code, check, record):
     """The shop's rcon.js, and server.js's own reply patterns (read from it)."""
     source = (home / "horizons-shop-backend/server.js").read_text()
@@ -458,12 +526,7 @@ def shop(a, home, port, password, code, check, record):
     buys = sorted(set(re.findall(r'reply(?:\.trim\(\))?(?:\.startsWith\(| === )"([A-Z]+)', source)))
 
     def call(command):
-        js = f"""const {{rconCommand}}=require({json.dumps(str(home / 'horizons-shop-backend/rcon.js'))});
-rconCommand('127.0.0.1',{port},process.env.PW,{json.dumps(command)}).then(r=>process.stdout.write(JSON.stringify(r)),e=>{{console.error(e.message);process.exit(1)}})"""
-        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, env={**os.environ, "PW": password}, timeout=30)
-        reply = json.loads(out.stdout) if out.returncode == 0 else f"<{out.stderr.strip()}>"
-        record.append({"command": command, "reply": reply, "caller": "rcon.js"})
-        return reply
+        return rcon_js(home, port, password, command, record)
 
     def match(name, reply):
         js = f"console.log(JSON.stringify({json.dumps(reply)}.trim().match({pattern[name]})))"
@@ -590,6 +653,8 @@ def main():
     p.add_argument("--mcrcon", help="mcrcon binary on this host")
     p.add_argument("--callers", default=str(pathlib.Path.home()), help="folder holding the callers' checkouts")
     p.add_argument("--dump")
+    p.add_argument("--data", help="converted server folder to run on (on the server host)")
+    p.add_argument("--expect", help="a copy of --data on this host, to check replies against")
     a = p.parse_args()
     if a.mode == "serve":
         serve(a)
