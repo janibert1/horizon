@@ -2082,20 +2082,6 @@ impl Game<'_> {
                 ));
             }
             _ => {
-                // The mod's `/unmute` still lifts a mute the chat filter holds.
-                if command == "unmute"
-                    && rest.len() == 1
-                    && self.lan.as_ref().is_some_and(|h| {
-                        h.hub.mutes().iter().any(|m| m.name.eq_ignore_ascii_case(rest[0]))
-                    })
-                    && let Some(mut host) = self.lan.take()
-                {
-                    let replies = self.mute_command(&mut host, &["unmute", rest[0]], "Server");
-                    self.lan = Some(host);
-                    for reply in replies {
-                        self.console_reply(reply.text());
-                    }
-                }
                 // The game's dispatcher, captured for the console.
                 self.chat_capture = Some(Vec::new());
                 // A command a native mod registered goes to the mods first,

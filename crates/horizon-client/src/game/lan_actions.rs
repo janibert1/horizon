@@ -3718,12 +3718,6 @@ impl Game<'_> {
                 self.guest_mute_command(host, conn, &words);
                 return;
             }
-            // The mod's `/unmute` still lifts a mute the filter holds.
-            if host.hub.guest(conn).is_some_and(|g| g.permission >= super::chat_filter::MUTE_LEVEL)
-                && filter_muted(host, &words)
-            {
-                self.guest_mute_command(host, conn, &words);
-            }
         }
         // Horizon's `/tempban` (game/tempban.rs), on dedicated servers.
         if super::tempban::TEMPBAN_COMMANDS.contains(&words[0]) && !modded && self.server_lists.is_some() {
@@ -6240,11 +6234,6 @@ fn captured_block_break(sound: &horizon_client::audio::CapturedSound, blocks: &[
         && blocks
             .iter()
             .any(|b| (0..3).all(|k| (b[k] + 0.5 - sound.position[k]).abs() < 1e-6))
-}
-
-/// Whether `words` is `unmute <name>` for someone the chat filter has muted.
-fn filter_muted(host: &LanHost, words: &[&str]) -> bool {
-    matches!(words, ["unmute", name] if host.hub.mutes().iter().any(|m| m.name.eq_ignore_ascii_case(name)))
 }
 
 /// ClientboundSwingAnimationPacket: the hand and the animation (its type and

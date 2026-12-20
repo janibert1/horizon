@@ -435,6 +435,16 @@ impl Game<'_> {
     pub(super) fn native_tell(&mut self, uuid: u128, line: Text) -> bool {
         self.native_send(uuid, system_chat(&line))
     }
+    /// Lifts the mute the chat filter holds on `name` (any case), saying nothing: for a mod whose
+    /// own `/unmute` replaced Horizon's and answers for both. Their name, or None when the filter
+    /// had not muted them. Whether the sender may is the mod's to decide.
+    pub(super) fn native_lift_chat_mute(&mut self, name: &str) -> Option<String> {
+        let name = self.lan.as_mut()?.hub.unmute(name)?;
+        if self.options.dedicated.is_some() {
+            super::dedicated::log("INFO", &format!("[chat-filter] a mod unmuted {name}"));
+        }
+        Some(name)
+    }
     /// A line in chat as that player, disguised: no signature, named as the player is shown, to
     /// every player who shows chat (a mod's character, a bot's line). `line` keeps its styling,
     /// so click and hover events work as in `native_tell`. False when the player isn't on, and

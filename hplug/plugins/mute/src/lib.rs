@@ -44,12 +44,16 @@ pub fn plugin() -> Plugin {
             let online = ctx.find_online(name);
             let found = online.as_ref().map(|p| (p.uuid, p.name.clone())).or_else(|| ctx.uuid_for_name(name));
             let removed = found.as_ref().is_some_and(|(u, _)| MUTED.lock().unwrap().as_mut().unwrap().remove(u));
-            let shown = found.as_ref().map(|f| f.1.clone()).unwrap_or_else(|| name.clone());
-            if !removed {
+            // This `/unmute` replaces Horizon's, so it also lifts a chat-filter mute (level 3, as there).
+            let lifted = if ctx.op_level() >= 3 { ctx.host.lift_chat_mute(name) } else { None };
+            let shown = found.as_ref().map(|f| f.1.clone()).or_else(|| lifted.clone()).unwrap_or_else(|| name.clone());
+            if !removed && lifted.is_none() {
                 ctx.reply(format!("§e{shown} is not muted."));
                 return Ok(());
             }
-            save(ctx)?;
+            if removed {
+                save(ctx)?;
+            }
             ctx.reply(format!("§aUnmuted §f{shown}§a."));
             if let Some(p) = online {
                 ctx.tell(p.uuid, "§aYou have been unmuted.");
