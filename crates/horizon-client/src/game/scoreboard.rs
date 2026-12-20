@@ -82,8 +82,8 @@ fn pet_team<'a>(board: &'a Scoreboard, own: &str, owner: Option<&str>) -> Option
 }
 /// The team members that are entity UUIDs, by their four ints, so a mob is matched
 /// without writing its UUID out. Only the exact text `getScoreboardName` gives counts.
-fn uuid_members(board: &Scoreboard) -> rustc_hash::FxHashMap<[i32; 4], &sb::Team> {
-    let mut members = rustc_hash::FxHashMap::default();
+fn uuid_members(board: &Scoreboard) -> horizon_client::fast_hash::FxHashMap<[i32; 4], &sb::Team> {
+    let mut members = horizon_client::fast_hash::FxHashMap::default();
     for player in board.teams.iter().flat_map(|t| t.players.iter()) {
         let Some(uuid) = member_uuid(player) else {
             continue;
@@ -711,7 +711,7 @@ impl Game<'_> {
         };
         // Asked for every player view, many times a tick: the member names are read as UUIDs
         // once, not every entity's UUID written out as text.
-        let members: rustc_hash::FxHashSet<[i32; 4]> = team
+        let members: horizon_client::fast_hash::FxHashSet<[i32; 4]> = team
             .players
             .iter()
             .filter_map(|p| member_uuid(p))
