@@ -642,6 +642,33 @@ fn main() {
                     .map_err(e)
                 }
             }
+            // `useitem YAW PITCH`: right click in the air with the held item (rod, bucket, pearl, food)
+            "useitem" => {
+                let v: Vec<f32> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                if v.len() != 2 {
+                    Err("useitem YAW PITCH".into())
+                } else {
+                    println!("> useitem {v:?}");
+                    c.send(&play::Serverbound::UseItem(play::UseItem { hand: 0, sequence: 3, yaw: v[0], pitch: v[1] }).encode()).map_err(e)
+                }
+            }
+            // `respawn`: the death screen's button
+            "respawn" => {
+                println!("> respawn");
+                c.send(&play::Serverbound::ClientCommand(play::ClientCommand { action: 0 }).encode()).map_err(e)
+            }
+            // `button N`: a button of the open window (the enchanting table's three offers)
+            "button" => {
+                let n: i32 = rest.trim().parse().unwrap_or(0);
+                if st.container == 0 {
+                    Err("button: no window is open".into())
+                } else {
+                    println!("> button {n}");
+                    c.send(&play::Serverbound::ContainerButtonClick(play::ContainerButtonClick { container: st.container, button: n }).encode())
+                        .map_err(e)
+                        .and_then(|_| pump(&mut c, &mut st, Duration::from_millis(500), &|_| false))
+                }
+            }
             "slot" => {
                 println!("> slot {rest}");
                 c.send(
