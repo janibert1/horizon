@@ -134,7 +134,8 @@ impl NativeProtoChunk<'_> {
             .cloned()
             .collect();
         *self.own_starts = std::sync::Arc::new(own);
-        self.references.retain(|s| keep(&s.name, [s.chunk.x, s.chunk.z]));
+        self.references
+            .retain(|s| keep(&s.name, [s.chunk.x, s.chunk.z]));
         before - self.own_starts.len() - self.references.len()
     }
 }

@@ -336,8 +336,13 @@ pub fn native_upgrade_block_state(
 /// Decode one pre-flattening vanilla block ID/metadata pair for a schematic importer.
 /// Uses the player's prepared BlockStateData table; custom/modded numeric IDs are refused.
 /// The result is a 1.13 state; callers run later BlockState fixes from FLATTENING.
-pub fn legacy_schematic_block_state(id: u16, metadata: u8) -> Option<(String, Vec<(String, String)>)> {
-    if id > 255 || metadata > 15 || !tables_available() { return None; }
+pub fn legacy_schematic_block_state(
+    id: u16,
+    metadata: u8,
+) -> Option<(String, Vec<(String, String)>)> {
+    if id > 255 || metadata > 15 || !tables_available() {
+        return None;
+    }
     let tag = block_state_data::get_tag((i32::from(id) << 4) | i32::from(metadata));
     let state = block_state_data::State::from_tag(&tag)?;
     Some((state.name, state.props))

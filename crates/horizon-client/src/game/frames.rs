@@ -222,7 +222,11 @@ impl Game<'_> {
         }
         self.persist.raw.insert(frame.id, raw);
         self.item_frames.push(frame);
-        if let Some(id)=self.item_frames.last().map(|e|e.id) { if let Some(event)=self.audit_nonmob_event(super::commands::Target::Frame(id),true) { horizon_client::audit::emit(event); } }
+        if let Some(id) = self.item_frames.last().map(|e| e.id) {
+            if let Some(event) = self.audit_nonmob_event(super::commands::Target::Frame(id), true) {
+                horizon_client::audit::emit(event);
+            }
+        }
         if !self.creative {
             self.consume_held();
         }
@@ -399,7 +403,17 @@ impl Game<'_> {
         let rotation = self.item_frames[i].rotation;
         let at = center(&self.item_frames[i]);
         let mut f = if with_frame {
-            { let audit = self.audit_nonmob_event(super::commands::Target::Frame(self.item_frames[i].id), false); let removed = self.item_frames.remove(i); if let Some(event)=audit { horizon_client::audit::emit(event); } removed }
+            {
+                let audit = self.audit_nonmob_event(
+                    super::commands::Target::Frame(self.item_frames[i].id),
+                    false,
+                );
+                let removed = self.item_frames.remove(i);
+                if let Some(event) = audit {
+                    horizon_client::audit::emit(event);
+                }
+                removed
+            }
         } else {
             self.item_frames[i].clone()
         };
@@ -536,7 +550,17 @@ impl Game<'_> {
                 i += 1;
                 continue;
             }
-            let mut f = { let audit = self.audit_nonmob_event(super::commands::Target::Frame(self.item_frames[i].id), false); let removed = self.item_frames.remove(i); if let Some(event)=audit { horizon_client::audit::emit(event); } removed };
+            let mut f = {
+                let audit = self.audit_nonmob_event(
+                    super::commands::Target::Frame(self.item_frames[i].id),
+                    false,
+                );
+                let removed = self.item_frames.remove(i);
+                if let Some(event) = audit {
+                    horizon_client::audit::emit(event);
+                }
+                removed
+            };
             self.entity_killed_event_by(center(&f), self.explosion_kill_credit());
             self.audio
                 .play(&sound(&f, "break"), Some(center(&f)), 1.0, 1.0);
@@ -567,7 +591,17 @@ impl Game<'_> {
                 let mut f = self.item_frames[i].clone();
                 if !self.frame_survives(&f) && !self.hanging_break_cancelled(f.kind(), f.pos, false)
                 {
-                    { let audit = self.audit_nonmob_event(super::commands::Target::Frame(self.item_frames[i].id), false); let removed = self.item_frames.remove(i); if let Some(event)=audit { horizon_client::audit::emit(event); } removed };
+                    {
+                        let audit = self.audit_nonmob_event(
+                            super::commands::Target::Frame(self.item_frames[i].id),
+                            false,
+                        );
+                        let removed = self.item_frames.remove(i);
+                        if let Some(event) = audit {
+                            horizon_client::audit::emit(event);
+                        }
+                        removed
+                    };
                     // BlockAttachedEntity.tick discards without a death event.
                     self.audio
                         .play(&sound(&f, "break"), Some(center(&f)), 1.0, 1.0);

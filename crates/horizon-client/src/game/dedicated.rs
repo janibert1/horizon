@@ -1870,8 +1870,7 @@ impl Game<'_> {
             command
                 if super::chat_filter::MUTE_COMMANDS.contains(&command)
                     && self.lan.as_ref().is_some_and(|h| {
-                        h.hub.chat_filter_on()
-                            && Self::native_command_level(h, command).is_none()
+                        h.hub.chat_filter_on() && Self::native_command_level(h, command).is_none()
                     }) =>
             {
                 if let Some(mut host) = self.lan.take() {

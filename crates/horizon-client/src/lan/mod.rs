@@ -25,8 +25,8 @@ pub mod entity;
 pub mod far;
 pub mod forwarding;
 pub mod guest;
-pub mod hashed_seed;
 pub mod handoff;
+pub mod hashed_seed;
 pub mod hub;
 pub mod import;
 mod io_pool;
@@ -660,7 +660,10 @@ impl Shared {
                 "version".to_owned(),
                 Json::Object(vec![
                     ("name".to_owned(), Json::String(version_name)),
-                    ("protocol".to_owned(), Json::Number(version_protocol.to_string())),
+                    (
+                        "protocol".to_owned(),
+                        Json::Number(version_protocol.to_string()),
+                    ),
                 ]),
             ),
         ];

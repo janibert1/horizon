@@ -1185,7 +1185,9 @@ impl AttachmentHost for dyn Host + '_ {
 pub trait LevelHost {
     /// Registry name of a state in this level, for read-only protection hooks.
     /// A host without a registry may return None.
-    fn block_name(&self, _state: BlockStateId) -> Option<&str> { None }
+    fn block_name(&self, _state: BlockStateId) -> Option<&str> {
+        None
+    }
 
     /// Read a block through `LevelAccess::block_state`.
     fn block_state(&self, pos: [i32; 3]) -> BlockStateId;

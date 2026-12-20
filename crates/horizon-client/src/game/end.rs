@@ -1279,8 +1279,9 @@ impl Game<'_> {
         };
         let target = glam::DVec3::new(f64::from(nearest.x * 16), 0.0, f64::from(nearest.z * 16));
         // A native mod may point the eye elsewhere for this player (AntiSeedCracker's fake stronghold).
-        let target = horizon_client::lan::hashed_seed::eye_target(acting, [target.x, target.y, target.z])
-            .map_or(target, |t| glam::DVec3::new(t[0], t[1], t[2]));
+        let target =
+            horizon_client::lan::hashed_seed::eye_target(acting, [target.x, target.y, target.z])
+                .map_or(target, |t| glam::DVec3::new(t[0], t[1], t[2]));
         let start = glam::DVec3::new(
             p.position.x,
             p.position.y + f64::from(p.dimensions.height) * 0.5,

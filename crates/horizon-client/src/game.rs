@@ -101,6 +101,8 @@ mod clone_block_ticks_tests;
 #[cfg(test)]
 mod clone_dimensions_tests;
 mod code_of_conduct;
+#[cfg(test)]
+mod column_unload_tests;
 mod combat;
 mod command_blocks;
 mod command_harness;
@@ -110,8 +112,6 @@ mod composter;
 mod consume;
 mod control;
 mod copper_golems;
-#[cfg(test)]
-mod column_unload_tests;
 #[cfg(test)]
 mod core_tests;
 mod cosmetics;
@@ -272,7 +272,6 @@ pub mod native_block_entity_draw;
 mod native_block_sprites;
 mod native_bots;
 mod native_chunk_snapshot;
-mod native_pristine_chunk;
 mod native_chunk_tickets;
 mod native_claimed_items;
 mod native_client_entities;
@@ -324,6 +323,7 @@ mod native_player_break;
 mod native_player_fx;
 mod native_player_reads;
 mod native_player_state;
+mod native_pristine_chunk;
 mod native_profiles;
 mod native_projectiles;
 mod native_quick_move;
@@ -1138,7 +1138,12 @@ impl LevelAccess for GameLevel<'_> {
                     }
                 }
             };
-            horizon_client::audit::hint_from([from.x, from.y, from.z], [to.x, to.y, to.z], name, cause);
+            horizon_client::audit::hint_from(
+                [from.x, from.y, from.z],
+                [to.x, to.y, to.z],
+                name,
+                cause,
+            );
         }
         !canceled
     }
@@ -1155,7 +1160,8 @@ impl LevelAccess for GameLevel<'_> {
         }
         if !cancel {
             horizon_client::audit::hint_from(
-                [pos.x, pos.y, pos.z], [pos.x, pos.y, pos.z],
+                [pos.x, pos.y, pos.z],
+                [pos.x, pos.y, pos.z],
                 if fluid.contains("lava") {
                     "#lava"
                 } else {
@@ -1302,9 +1308,15 @@ impl LevelAccess for GameLevel<'_> {
         if !canceled {
             let step = direction.normal();
             for p in push.iter().chain(destroy) {
-                horizon_client::audit::hint_from([piston.x,piston.y,piston.z], [p.x, p.y, p.z], "#piston", "pistons");
                 horizon_client::audit::hint_from(
-                    [piston.x,piston.y,piston.z], [p.x + step[0], p.y + step[1], p.z + step[2]],
+                    [piston.x, piston.y, piston.z],
+                    [p.x, p.y, p.z],
+                    "#piston",
+                    "pistons",
+                );
+                horizon_client::audit::hint_from(
+                    [piston.x, piston.y, piston.z],
+                    [p.x + step[0], p.y + step[1], p.z + step[2]],
                     "#piston",
                     "pistons",
                 );
@@ -1370,8 +1382,15 @@ impl LevelAccess for GameLevel<'_> {
             }
         }
     }
-    fn feature_observer_scope(&self, pos:BlockPos, name:&str) -> Option<Box<dyn std::any::Any>> {
-        horizon_client::audit::feature_scope([pos.x,pos.y,pos.z], if name.contains("mushroom") { "mushroom-growth" } else { "tree-growth" })
+    fn feature_observer_scope(&self, pos: BlockPos, name: &str) -> Option<Box<dyn std::any::Any>> {
+        horizon_client::audit::feature_scope(
+            [pos.x, pos.y, pos.z],
+            if name.contains("mushroom") {
+                "mushroom-growth"
+            } else {
+                "tree-growth"
+            },
+        )
     }
     fn block_grow(
         &mut self,

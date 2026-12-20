@@ -152,10 +152,12 @@ fn root_level(
     name: &str,
     vanilla: impl Fn(&str) -> bool,
 ) -> Option<u8> {
-    levels
-        .get(name)
-        .copied()
-        .or_else(|| levels.get(&format!("/{name}")).copied().filter(|_| !vanilla(name)))
+    levels.get(name).copied().or_else(|| {
+        levels
+            .get(&format!("/{name}"))
+            .copied()
+            .filter(|_| !vanilla(name))
+    })
 }
 
 /// The literal words a usage starts with (`eco give` for `eco give <player:player>`), its root
@@ -836,9 +838,16 @@ impl Game<'_> {
     /// The list ping's version text and players' hover lines, for a mod (`Shared::set_ping_extras`): `version`
     /// shows where the count is and makes the protocol -1; `sample` replaces the hover list. `None` and an empty
     /// list put the usual ones back. False with no server running. API @API:set_motd@.
-    pub(super) fn native_set_ping_extras(&mut self, version: Option<&str>, sample: &[String]) -> bool {
+    pub(super) fn native_set_ping_extras(
+        &mut self,
+        version: Option<&str>,
+        sample: &[String],
+    ) -> bool {
         let Some(lan) = &self.lan else { return false };
-        lan.hub.lan.shared.set_ping_extras(version.map(str::to_owned), sample.to_vec());
+        lan.hub
+            .lan
+            .shared
+            .set_ping_extras(version.map(str::to_owned), sample.to_vec());
         true
     }
     /// Whether the dedicated server runs in online mode (`online-mode` of server.properties):
@@ -1414,13 +1423,7 @@ impl Game<'_> {
         };
         self.native_item_carrier()
             .map_or(0, |(inventory, offhand, selected)| {
-                add_to(
-                    slots(inventory, offhand),
-                    selected,
-                    item,
-                    max.max(1),
-                    count,
-                )
+                add_to(slots(inventory, offhand), selected, item, max.max(1), count)
             })
     }
     /// Gives `stack` whole (its damage, name, enchantments... kept) to the
@@ -1948,7 +1951,10 @@ mod tests {
         let all: Vec<NativeCommand> = mods.into_iter().chain(extras).collect();
         let (_, levels, problems) = tree(&all);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!((levels["mute"], levels["unmute"], levels["tempmute"]), (2, 2, 3));
+        assert_eq!(
+            (levels["mute"], levels["unmute"], levels["tempmute"]),
+            (2, 2, 3)
+        );
     }
 
     #[test]
@@ -1960,9 +1966,17 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         let vanilla = |name: &str| name == "give";
         assert_eq!(root_level(&levels, "/give", vanilla), Some(0), "//give");
-        assert_eq!(root_level(&levels, "give", vanilla), None, "vanilla's /give");
+        assert_eq!(
+            root_level(&levels, "give", vanilla),
+            None,
+            "vanilla's /give"
+        );
         assert_eq!(root_level(&levels, "/set", vanilla), Some(0));
-        assert_eq!(root_level(&levels, "set", vanilla), Some(0), "no vanilla /set");
+        assert_eq!(
+            root_level(&levels, "set", vanilla),
+            Some(0),
+            "no vanilla /set"
+        );
     }
 
     fn stack(item: &str, count: u32) -> Option<ItemStack> {

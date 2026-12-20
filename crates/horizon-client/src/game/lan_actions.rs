@@ -2837,27 +2837,40 @@ impl Game<'_> {
                     None => drops,
                 };
                 if horizon_client::audit::enabled()
-                    && let (Some(before), Some(after)) = (&before, slots.and_then(|s| s.read(&self.world, &host.hub.guests[gi])))
+                    && let (Some(before), Some(after)) = (
+                        &before,
+                        slots.and_then(|s| s.read(&self.world, &host.hub.guests[gi])),
+                    )
                 {
                     let guest = &host.hub.guests[gi];
                     let _actor = horizon_client::audit::actor_scope(horizon_client::audit::Actor {
-                        uuid: Some(guest.uuid), name: guest.name.clone(), cause: "container".into(),
+                        uuid: Some(guest.uuid),
+                        name: guest.name.clone(),
+                        cause: "container".into(),
                     });
-                    if matches!(slots,Some(Slots::Ender)) {
-                        for (old,new) in before.iter().zip(after.iter()) {
-                            self.audit_ender_slot(guest.position.map(|v|v.floor() as i32),old,new);
+                    if matches!(slots, Some(Slots::Ender)) {
+                        for (old, new) in before.iter().zip(after.iter()) {
+                            self.audit_ender_slot(
+                                guest.position.map(|v| v.floor() as i32),
+                                old,
+                                new,
+                            );
                         }
                     }
                     let parts = match slots {
-                        Some(Slots::Block(key)) if key.1 != super::minecarts::CART_KEY_Y => vec![(key, before.len())],
-                        Some(Slots::Double(a,b)) => vec![(a,27),(b,27)],
+                        Some(Slots::Block(key)) if key.1 != super::minecarts::CART_KEY_Y => {
+                            vec![(key, before.len())]
+                        }
+                        Some(Slots::Double(a, b)) => vec![(a, 27), (b, 27)],
                         _ => Vec::new(),
                     };
                     let mut offset = 0;
-                    for (pos,count) in parts {
+                    for (pos, count) in parts {
                         for slot in 0..count {
-                            if let (Some(old),Some(new)) = (before.get(offset+slot),after.get(offset+slot)) {
-                                self.audit_slot([pos.0,pos.1,pos.2],slot,old,new,"container");
+                            if let (Some(old), Some(new)) =
+                                (before.get(offset + slot), after.get(offset + slot))
+                            {
+                                self.audit_slot([pos.0, pos.1, pos.2], slot, old, new, "container");
                             }
                         }
                         offset += count;
@@ -3691,9 +3704,20 @@ impl Game<'_> {
         if canceled {
             return;
         }
-        if horizon_client::audit::enabled() { if let Some(g)=host.hub.guest(conn) {
-            horizon_client::audit::emit(horizon_client::audit::Event{dimension:g.dimension.clone(),pos:g.position.map(|v|v.floor() as i32),actor:horizon_client::audit::Actor{uuid:Some(g.uuid),name:g.name.clone(),cause:"command".into()},mutation:horizon_client::audit::Mutation::Command(command.into())});
-        }}
+        if horizon_client::audit::enabled() {
+            if let Some(g) = host.hub.guest(conn) {
+                horizon_client::audit::emit(horizon_client::audit::Event {
+                    dimension: g.dimension.clone(),
+                    pos: g.position.map(|v| v.floor() as i32),
+                    actor: horizon_client::audit::Actor {
+                        uuid: Some(g.uuid),
+                        name: g.name.clone(),
+                        cause: "command".into(),
+                    },
+                    mutation: horizon_client::audit::Mutation::Command(command.into()),
+                });
+            }
+        }
         if self.guest_message_command(host, conn, command, signed.as_ref()) {
             return;
         }
@@ -3720,7 +3744,10 @@ impl Game<'_> {
             }
         }
         // Horizon's `/tempban` (game/tempban.rs), on dedicated servers.
-        if super::tempban::TEMPBAN_COMMANDS.contains(&words[0]) && !modded && self.server_lists.is_some() {
+        if super::tempban::TEMPBAN_COMMANDS.contains(&words[0])
+            && !modded
+            && self.server_lists.is_some()
+        {
             self.guest_tempban_command(host, conn, &words);
             return;
         }
@@ -5811,12 +5838,14 @@ impl Game<'_> {
             let stack = self.dropped[i].stack.clone();
             let before = stack.count;
             let thrower = self.dropped[i].thrower;
-            let audit_stack=horizon_client::audit::enabled().then(||stack.clone());
+            let audit_stack = horizon_client::audit::enabled().then(|| stack.clone());
             let rest = self.as_guest(host, conn, |g| g.give(stack)).flatten();
             match rest {
                 None => {
                     let item = self.remove_dropped(i);
-                    if let Some(stack)=&audit_stack {self.as_guest(host,conn,|g|g.audit_item(stack,before,true));}
+                    if let Some(stack) = &audit_stack {
+                        self.as_guest(host, conn, |g| g.audit_item(stack, before, true));
+                    }
                     if let Some(thrower) = thrower {
                         self.as_guest(host, conn, |g| {
                             g.trigger_thrown_picked_up_by_player(&item.stack, thrower);
@@ -5825,7 +5854,11 @@ impl Game<'_> {
                     taken.push((item_id, before));
                 }
                 Some(rest) if rest.count < before => {
-                    if let Some(stack)=&audit_stack {self.as_guest(host,conn,|g|g.audit_item(stack,before-rest.count,true));}
+                    if let Some(stack) = &audit_stack {
+                        self.as_guest(host, conn, |g| {
+                            g.audit_item(stack, before - rest.count, true)
+                        });
+                    }
                     self.dropped[i].stack = rest;
                     if let Some(thrower) = thrower {
                         let left = self.dropped[i].stack.clone();

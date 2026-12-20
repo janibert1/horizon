@@ -2518,7 +2518,9 @@ impl Game<'_> {
             // The commands leave a natural knot out (`without_knots`).
             Target::Knot(_) => {}
         }
-        if let Some(event) = committed_audit { horizon_client::audit::emit(event); }
+        if let Some(event) = committed_audit {
+            horizon_client::audit::emit(event);
+        }
         // The orbs marked for removal are gone (Entity.kill removes them).
         self.orbs.retain(|o| o.age < u32::MAX / 2);
         if let Some(at) = died {

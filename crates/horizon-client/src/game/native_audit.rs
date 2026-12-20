@@ -96,23 +96,52 @@ impl Game<'_> {
             },
         });
     }
-    pub(super) fn audit_ender_slot(&self, pos: [i32;3], before:&Option<ItemStack>, after:&Option<ItemStack>) {
-        if !audit::enabled() || !self.native_authoritative() || before == after { return; }
-        let emit = |stack:&ItemStack, amount:u32, withdrawn:bool| {
-            if amount == 0 { return; }
-            let mut actor=audit::current_actor(); actor.cause="ender".into();
-            audit::emit(Event { dimension:self.dim.id().into(), pos, actor,
-                mutation:Mutation::EnderTransfer { withdrawn, amount, stack:horizon_client::snbt::to_snbt(&save::item_to_nbt(stack)) } });
+    pub(super) fn audit_ender_slot(
+        &self,
+        pos: [i32; 3],
+        before: &Option<ItemStack>,
+        after: &Option<ItemStack>,
+    ) {
+        if !audit::enabled() || !self.native_authoritative() || before == after {
+            return;
+        }
+        let emit = |stack: &ItemStack, amount: u32, withdrawn: bool| {
+            if amount == 0 {
+                return;
+            }
+            let mut actor = audit::current_actor();
+            actor.cause = "ender".into();
+            audit::emit(Event {
+                dimension: self.dim.id().into(),
+                pos,
+                actor,
+                mutation: Mutation::EnderTransfer {
+                    withdrawn,
+                    amount,
+                    stack: horizon_client::snbt::to_snbt(&save::item_to_nbt(stack)),
+                },
+            });
         };
-        if let (Some(a),Some(b))=(before,after) {
-            let mut a_id=a.clone();let mut b_id=b.clone();a_id.count=1;b_id.count=1;
-            if a_id==b_id {
-                if a.count>b.count { emit(a,a.count-b.count,true); } else { emit(b,b.count-a.count,false); }
+        if let (Some(a), Some(b)) = (before, after) {
+            let mut a_id = a.clone();
+            let mut b_id = b.clone();
+            a_id.count = 1;
+            b_id.count = 1;
+            if a_id == b_id {
+                if a.count > b.count {
+                    emit(a, a.count - b.count, true);
+                } else {
+                    emit(b, b.count - a.count, false);
+                }
                 return;
             }
         }
-        if let Some(a)=before { emit(a,a.count,true); }
-        if let Some(b)=after { emit(b,b.count,false); }
+        if let Some(a) = before {
+            emit(a, a.count, true);
+        }
+        if let Some(b) = after {
+            emit(b, b.count, false);
+        }
     }
     pub(super) fn audit_item(&mut self, stack: &ItemStack, amount: u32, picked_up: bool) {
         if !audit::enabled() || !self.native_authoritative() || amount == 0 {
@@ -309,33 +338,72 @@ impl Game<'_> {
         state: Option<&str>,
     ) -> bool {
         if dimension != self.dim.id() {
-            return self.npc_in_level(dimension, |g| g.native_audit_preview_block(player, dimension, pos, state)).unwrap_or(false);
+            return self
+                .npc_in_level(dimension, |g| {
+                    g.native_audit_preview_block(player, dimension, pos, state)
+                })
+                .unwrap_or(false);
         }
         if !self.native_authoritative() || !self.world.loaded(pos[0], pos[2]) {
             return false;
         }
-        let here = self.lan_acting_uuid == Some(player) || self.lan.as_ref().is_some_and(|h| h.hub.guests.iter().any(|g| g.uuid == player && g.dimension == dimension));
-        if !here { return false; }
+        let here = self.lan_acting_uuid == Some(player)
+            || self.lan.as_ref().is_some_and(|h| {
+                h.hub
+                    .guests
+                    .iter()
+                    .any(|g| g.uuid == player && g.dimension == dimension)
+            });
+        if !here {
+            return false;
+        }
         let state = match state {
             None => self.world.block(pos[0], pos[1], pos[2]),
             Some(text) => {
                 let mut reader = horizon_client::command::Reader::new(text);
-                let Ok(input) = horizon_client::command::block::parse(&mut reader, &self.ui.registries, false) else { return false; };
-                if reader.can_read() || input.nbt.is_some() { return false; }
-                let Ok(state) = self.block_state(&input) else { return false; };
+                let Ok(input) =
+                    horizon_client::command::block::parse(&mut reader, &self.ui.registries, false)
+                else {
+                    return false;
+                };
+                if reader.can_read() || input.nbt.is_some() {
+                    return false;
+                }
+                let Ok(state) = self.block_state(&input) else {
+                    return false;
+                };
                 state
             }
         };
-        self.native_send(player, horizon_protocol::packets::play::Clientbound::BlockUpdate(horizon_protocol::packets::play::BlockUpdate { pos, state: state.0 as i32 }))
+        self.native_send(
+            player,
+            horizon_protocol::packets::play::Clientbound::BlockUpdate(
+                horizon_protocol::packets::play::BlockUpdate {
+                    pos,
+                    state: state.0 as i32,
+                },
+            ),
+        )
     }
 }
 
 impl Game<'_> {
-    pub(super) fn audit_nonmob_event(&mut self, target: super::commands::Target, placed: bool) -> Option<audit::Event> {
+    pub(super) fn audit_nonmob_event(
+        &mut self,
+        target: super::commands::Target,
+        placed: bool,
+    ) -> Option<audit::Event> {
         use super::commands::Target;
-        if !audit::active() || !self.native_authoritative() { return None; }
+        if !audit::active() || !self.native_authoritative() {
+            return None;
+        }
         let id = match target {
-            Target::Stand(id) | Target::Frame(id) | Target::Painting(id) | Target::Boat(id) | Target::Cart(id) | Target::Other(id) => id,
+            Target::Stand(id)
+            | Target::Frame(id)
+            | Target::Painting(id)
+            | Target::Boat(id)
+            | Target::Cart(id)
+            | Target::Other(id) => id,
             _ => return None,
         };
         let position = self.target_position(target)?;
@@ -344,33 +412,63 @@ impl Game<'_> {
         let nbt = self.entity_nbt(target)?;
         let uuid = format!("{:032x}", horizon_client::lan::playerdata::ints_uuid(uuid));
         let nbt = horizon_client::snbt::to_snbt(&nbt);
-        Some(Event { dimension:self.dim.id().into(), pos:position.map(|v|v.floor() as i32), actor:audit::current_actor(),
-            mutation:if placed { Mutation::EntityPlaced { kind,uuid,nbt } } else { Mutation::EntityKilled { kind,uuid,nbt } } })
+        Some(Event {
+            dimension: self.dim.id().into(),
+            pos: position.map(|v| v.floor() as i32),
+            actor: audit::current_actor(),
+            mutation: if placed {
+                Mutation::EntityPlaced { kind, uuid, nbt }
+            } else {
+                Mutation::EntityKilled { kind, uuid, nbt }
+            },
+        })
     }
     /// Discards a UUID/type-matched mob or supported non-mob in its loaded dimension, without loot.
     /// @API:audit_remove_entity@.
-    pub(super) fn native_audit_remove_entity(&mut self, dimension:&str, uuid:u128, kind:&str) -> bool {
+    pub(super) fn native_audit_remove_entity(
+        &mut self,
+        dimension: &str,
+        uuid: u128,
+        kind: &str,
+    ) -> bool {
         self.npc_in_level(dimension, |g| {
-            let Some((world,id,actual))=g.native_find_entity_by_uuid(uuid) else { return false; };
-            if world!=dimension || actual!=horizon_client::command::args::normalize(kind) { return false; }
-            if g.native_remove_mob(dimension,id) { return true; }
+            let Some((world, id, actual)) = g.native_find_entity_by_uuid(uuid) else {
+                return false;
+            };
+            if world != dimension || actual != horizon_client::command::args::normalize(kind) {
+                return false;
+            }
+            if g.native_remove_mob(dimension, id) {
+                return true;
+            }
             use super::commands::Target;
-            let Some(target)=g.level_entity(id as i32) else { return false; };
+            let Some(target) = g.level_entity(id as i32) else {
+                return false;
+            };
             match target {
-                Target::Stand(_) => g.armor_stands.retain(|e|e.id!=id),
+                Target::Stand(_) => g.armor_stands.retain(|e| e.id != id),
                 Target::Frame(_) => {
-                    if let Some(frame)=g.item_frames.iter().find(|e|e.id==id).cloned() { g.remove_framed_map(&frame); }
-                    g.item_frames.retain(|e|e.id!=id);
+                    if let Some(frame) = g.item_frames.iter().find(|e| e.id == id).cloned() {
+                        g.remove_framed_map(&frame);
+                    }
+                    g.item_frames.retain(|e| e.id != id);
                 }
-                Target::Painting(_) => g.paintings.retain(|e|e.id!=id),
-                Target::Boat(_) => { g.release_vehicle_container(id); g.boats.retain(|e|e.id!=id); }
-                Target::Cart(_) => { g.release_vehicle_container(id); g.carts.retain(|e|e.id!=id); }
-                Target::Other(_) => g.others.retain(|e|e.id!=id),
+                Target::Painting(_) => g.paintings.retain(|e| e.id != id),
+                Target::Boat(_) => {
+                    g.release_vehicle_container(id);
+                    g.boats.retain(|e| e.id != id);
+                }
+                Target::Cart(_) => {
+                    g.release_vehicle_container(id);
+                    g.carts.retain(|e| e.id != id);
+                }
+                Target::Other(_) => g.others.retain(|e| e.id != id),
                 _ => return false,
             }
             g.persist.raw.remove(&id);
             g.persist.uuids.remove(&id);
             true
-        }).unwrap_or(false)
+        })
+        .unwrap_or(false)
     }
 }
