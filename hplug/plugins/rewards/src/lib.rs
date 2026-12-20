@@ -2,7 +2,7 @@
 //! Shards economy store, playtime rewards, reward packs, votes,
 //! admin commands and cosmetics web shop RCON API.
 
-use hplug::{json, Ctx, Plugin};
+use hplug::{Ctx, Plugin, json};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -16,8 +16,12 @@ pub fn mark_active(uuid: u128) {
 
 pub fn is_afk(uuid: u128, timeout_seconds: u64) -> bool {
     let now = hplug::now_ms();
-    let Ok(map) = LAST_ACTIVE.lock() else { return false };
-    let Some(&last) = map.get(&uuid) else { return false };
+    let Ok(map) = LAST_ACTIVE.lock() else {
+        return false;
+    };
+    let Some(&last) = map.get(&uuid) else {
+        return false;
+    };
     (now.saturating_sub(last)) >= timeout_seconds * 1000
 }
 
@@ -69,9 +73,10 @@ pub fn resolve_player(ctx: &Ctx, name_or_uuid: &str) -> Option<(u128, String)> {
     let names = uuid_names(ctx);
     for (u_str, name) in names {
         if name.eq_ignore_ascii_case(name_or_uuid)
-            && let Some(u) = parse_uuid(&u_str) {
-                return Some((u, name));
-            }
+            && let Some(u) = parse_uuid(&u_str)
+        {
+            return Some((u, name));
+        }
     }
 
     None
@@ -80,10 +85,16 @@ pub fn resolve_player(ctx: &Ctx, name_or_uuid: &str) -> Option<(u128, String)> {
 /// Reads usercache.json then whitelist.json for dashed_uuid -> name mapping.
 pub fn uuid_names(ctx: &Ctx) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    let Some(dir) = ctx.server_dir() else { return out };
+    let Some(dir) = ctx.server_dir() else {
+        return out;
+    };
     for f in ["usercache.json", "whitelist.json"] {
-        let Ok(text) = std::fs::read_to_string(dir.join(f)) else { continue };
-        let Ok(v) = json::from_str::<json::Value>(&text) else { continue };
+        let Ok(text) = std::fs::read_to_string(dir.join(f)) else {
+            continue;
+        };
+        let Ok(v) = json::from_str::<json::Value>(&text) else {
+            continue;
+        };
         for e in v.as_array().into_iter().flatten() {
             if let (Some(u), Some(n)) = (
                 e.get("uuid").and_then(|x| x.as_str()),
@@ -157,7 +168,9 @@ pub fn log_history(
 
 /// One of the store's maps (a copy), empty when it is not there yet.
 fn object(ctx: &Ctx, key: &str) -> json::Map<String, json::Value> {
-    ctx.get(key).and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    ctx.get(key)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 
 fn push_history(
@@ -235,7 +248,18 @@ pub fn format_ts(ts_ms: u64) -> String {
 
     let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
     let days_in_months = [
-        31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
     ];
     let month_names = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -334,7 +358,9 @@ pub fn create_weblink(ctx: &mut Ctx, uuid: u128) -> String {
     let mut seed = hplug::now_ms();
     let mut code = String::with_capacity(8);
     for _ in 0..8 {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let idx = ((seed >> 32) as usize) % CHARS.len();
         code.push(CHARS[idx] as char);
     }
@@ -390,10 +416,16 @@ pub fn fmt_playtime(ticks: u64) -> String {
 }
 
 pub fn ticks_for(ctx: &Ctx, uuid_str: &str) -> u64 {
-    let Some(dir) = ctx.host.world_dir() else { return 0 };
+    let Some(dir) = ctx.host.world_dir() else {
+        return 0;
+    };
     let path = dir.join("players/stats").join(format!("{uuid_str}.json"));
-    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
-    let Ok(v) = json::from_str::<json::Value>(&text) else { return 0 };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return 0;
+    };
+    let Ok(v) = json::from_str::<json::Value>(&text) else {
+        return 0;
+    };
     v["stats"]["minecraft:custom"]["minecraft:play_time"]
         .as_u64()
         .or_else(|| v["stats"]["minecraft:custom"]["minecraft:play_one_minute"].as_u64())
@@ -420,16 +452,16 @@ pub fn accrue_playtime(ctx: &mut Ctx, uuid: u128, elapsed: u64, interval: u64) -
     awards
 }
 
-fn accrue_in(map: &mut json::Map<String, json::Value>, uuid: u128, elapsed: u64, interval: u64) -> u32 {
+fn accrue_in(
+    map: &mut json::Map<String, json::Value>,
+    uuid: u128,
+    elapsed: u64,
+    interval: u64,
+) -> u32 {
     let key = format_uuid(uuid);
     let (mut so_far, mut total) = map
         .get(&key)
-        .and_then(|v| {
-            Some((
-                v.get("so_far")?.as_u64()?,
-                v.get("total")?.as_u64()?,
-            ))
-        })
+        .and_then(|v| Some((v.get("so_far")?.as_u64()?, v.get("total")?.as_u64()?)))
         .unwrap_or((0, 0));
 
     so_far += elapsed;
@@ -470,9 +502,20 @@ fn accrue_round(ctx: &mut Ctx) {
     let mut told = Vec::new();
     for (uuid, shards) in awarded {
         let key = format_uuid(uuid);
-        let updated = balance_after(balances.get(&key).and_then(|b| b.as_u64()).unwrap_or(0), shards);
+        let updated = balance_after(
+            balances.get(&key).and_then(|b| b.as_u64()).unwrap_or(0),
+            shards,
+        );
         balances.insert(key, json::json!(updated));
-        push_history(&mut history, uuid, "PLAYTIME", shards, None, Some("Passive playtime accrual"), None);
+        push_history(
+            &mut history,
+            uuid,
+            "PLAYTIME",
+            shards,
+            None,
+            Some("Passive playtime accrual"),
+            None,
+        );
         told.push((uuid, shards, updated));
     }
     if ctx.set("balances", json::Value::Object(balances)).is_err() {
@@ -480,7 +523,10 @@ fn accrue_round(ctx: &mut Ctx) {
     }
     let _ = ctx.set("history", json::Value::Object(history));
     for (uuid, shards, new_bal) in told {
-        ctx.tell(uuid, format!("§a+{shards} Shards (playtime) - balance {new_bal}"));
+        ctx.tell(
+            uuid,
+            format!("§a+{shards} Shards (playtime) - balance {new_bal}"),
+        );
     }
 }
 
@@ -527,10 +573,7 @@ pub const DEFAULT_PACKS: &[Pack] = &[
         claim: "REPEATABLE",
         price: 800,
         shards: 0,
-        items: &[
-            ("minecraft:iron_ingot", 16),
-            ("minecraft:cooked_beef", 16),
-        ],
+        items: &[("minecraft:iron_ingot", 16), ("minecraft:cooked_beef", 16)],
     },
 ];
 
@@ -558,10 +601,14 @@ fn playtime_cmd(ctx: &mut hplug::Ctx, target: Option<String>) -> Result<(), Stri
         None if ctx.is_player() => ctx.sender_name(),
         None => return Err("Specify a player name.".into()),
     };
-    let (target_uuid, target_name) = resolve_player(ctx, &target).ok_or(format!("Player not found: {target}"))?;
+    let (target_uuid, target_name) =
+        resolve_player(ctx, &target).ok_or(format!("Player not found: {target}"))?;
     let dashed = format_uuid(target_uuid);
     let ticks = ticks_for(ctx, &dashed);
-    ctx.reply(format!("§6{target_name}§7's playtime: §e{}", fmt_playtime(ticks)));
+    ctx.reply(format!(
+        "§6{target_name}§7's playtime: §e{}",
+        fmt_playtime(ticks)
+    ));
     Ok(())
 }
 
@@ -579,7 +626,12 @@ fn playtop_cmd(ctx: &mut hplug::Ctx, count: i64) -> Result<(), String> {
     let n = count.min(board.len());
     ctx.reply(format!("§6Top {n} playtime:"));
     for (i, (name, t)) in board.iter().take(n).enumerate() {
-        ctx.reply(format!("§7#{} §e{} §7- §f{}", i + 1, name, fmt_playtime(*t)));
+        ctx.reply(format!(
+            "§7#{} §e{} §7- §f{}",
+            i + 1,
+            name,
+            fmt_playtime(*t)
+        ));
     }
     Ok(())
 }
