@@ -9,4 +9,9 @@ wait 3
 cmd lp user Mod permission set modspec.bypass true
 wait 1
 cmd tp Mod 80 150 80
+wait 6
+# the same grant counts for an op below guard_exempt_level (5 in the fixture)
+cmd op Mod
+wait 1
+cmd tp Mod 100 150 100
 wait 8

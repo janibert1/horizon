@@ -1852,6 +1852,11 @@ impl Ctx<'_> {
         {
             return true;
         }
+        self.has_node(uuid, name, node)
+    }
+    /// [`Ctx::has_perm`] without the op shortcut: is `node` granted in permissions.json? For nodes ops don't get by
+    /// being ops (Bukkit `default: false`, e.g. an exemption like `modspec.bypass`).
+    pub fn has_node(&self, uuid: u128, name: &str, node: &str) -> bool {
         let v = read_permissions(&*self.host);
         let env = self.perm_env(&v, uuid);
         with_perm_env(env, || perm_matches(&v, uuid, name, node))
@@ -3530,6 +3535,10 @@ impl TeleportCtx<'_> {
         {
             return true;
         }
+        self.has_node(uuid, name, node)
+    }
+    /// [`Ctx::has_node`] here: the permissions.json grant alone, no op shortcut.
+    pub fn has_node(&self, uuid: u128, name: &str, node: &str) -> bool {
         let perms = self.read("permissions");
         let env = PermEnv {
             world: Some(self.dimension.to_owned()),

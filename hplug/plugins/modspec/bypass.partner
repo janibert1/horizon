@@ -2,3 +2,6 @@
 await Moderators can only teleport
 wait 7
 expect-pos 80 150 80 2
+# now an op: still moved by the grant
+wait 6
+expect-pos 100 150 100 2
