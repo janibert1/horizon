@@ -19,13 +19,19 @@ pub fn plugin() -> Plugin {
     Plugin::new("vcnotifier").on_join(|ctx| {
         let (uuid, bedrock) = (ctx.player().uuid, ctx.player().name.starts_with('.'));
         let ticks = if bedrock {
-            ctx.get("bedrock-delay-ticks").and_then(|v| v.as_u64()).unwrap_or(160)
+            ctx.get("bedrock-delay-ticks")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(160)
         } else {
-            ctx.get("java-delay-ticks").and_then(|v| v.as_u64()).unwrap_or(1400)
+            ctx.get("java-delay-ticks")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(1400)
         };
         ctx.run_later(ticks, move |ctx| {
             // `if (!player.isOnline()) return;` : tell() reports an offline player by queueing, so check first
-            if ctx.online().iter().any(|p| p.uuid == uuid) && (bedrock || !hplug_plugin_voicechat::has_voicechat(uuid)) {
+            if ctx.online().iter().any(|p| p.uuid == uuid)
+                && (bedrock || !hplug_plugin_voicechat::has_voicechat(uuid))
+            {
                 ctx.tell(uuid, if bedrock { BEDROCK_MSG } else { JAVA_MSG });
             }
         });
