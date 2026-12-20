@@ -13,3 +13,5 @@ cmd register secret1 secret1
 expect Registered and logged in
 cmd list
 expect commands.list.players
+# back to where Paper left them (pending_locations.json, the overworld entry)
+expect-pos 310.5 130 -210.5 3

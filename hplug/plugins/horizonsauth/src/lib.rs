@@ -7,11 +7,12 @@
 //! Differences from the Paper plugin (on purpose / by gap):
 //!  - passwords are stored salted + hashed (`$h1$salt$sha256^20000`), NOT plaintext. A legacy plaintext `auth.json`
 //!    entry still works and is upgraded to a hash on the first successful login.
+//!  - A player Paper had moved to spawn and not yet moved back (`pending_locations.json`) is sent back after login.
 //!  - NOT ported: moving a pending player to the world spawn and back (no world-spawn API; set `auth_spawn` =
 //!    [x,y,z] in the config for a fixed hub if wanted), drop/pickup blocking (no hooks), the Bukkit
 //!    `PlayerAuthenticatedEvent` (other plugins call `horizonsauth::is_authenticated(uuid)`).
 //!
-//! Files: `config/hplug/horizonsauth/{auth.json,ip_sessions.json}` (or the dir in config key `shared_data_path`).
+//! Files: `config/hplug/horizonsauth/{auth.json,ip_sessions.json,pending_locations.json}` (or the dir in config key `shared_data_path`).
 use hplug::{is_floodgate, is_premium, json, now_ms, Action, ChatVerdict, Ctx, Plugin};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -138,6 +139,24 @@ fn valid_ip_session(ctx: &Ctx, uuid: u128, ip: &str) -> bool {
     s["ts"].as_u64().is_some_and(|t| now_ms().saturating_sub(t) <= IP_SESSION_MS) && s["ip"].as_str() == Some(ip)
 }
 
+/// Paper moved a player who still had to log in to the world spawn and kept where they were in
+/// `pending_locations.json`; the migration brings that file over (`{"<uuid32>": {"dim", "pos", "look"}}`). Once such a
+/// player may act, send them back there. The entry is kept until the player is online to be moved.
+fn restore_location(ctx: &mut Ctx, uuid: u128) {
+    ctx.run_later(2, move |c| {
+        let key = format!("{uuid:032x}");
+        let mut m = read_map(c, "pending_locations.json");
+        let Some(v) = m.get(&key) else { return };
+        let Some(p) = c.online().into_iter().find(|p| p.uuid == uuid) else { return };
+        let num = |k: &str, i: usize| v[k][i].as_f64();
+        let (Some(dim), Some(x), Some(y), Some(z)) = (v["dim"].as_str(), num("pos", 0), num("pos", 1), num("pos", 2)) else { return };
+        let look = num("look", 0).zip(num("look", 1)).map(|(yaw, pitch)| [yaw as f32, pitch as f32]);
+        c.teleport_to(&p.name, dim, [x, y, z], look);
+        m.remove(&key);
+        write_map(c, "pending_locations.json", &m);
+    });
+}
+
 fn freeze(ctx: &mut Ctx, name: &str) {
     ctx.console(format!("effect give {name} minecraft:slowness 120 255 true"));
     ctx.console(format!("effect give {name} minecraft:jump_boost 120 128 true"));
@@ -158,6 +177,7 @@ fn finish(ctx: &mut Ctx, uuid: u128, name: &str, welcome: &str) {
         record_ip(ctx, uuid, &ip);
     }
     unfreeze(ctx, name);
+    restore_location(ctx, uuid);
     ctx.reply(welcome);
 }
 fn bad_password(ctx: &mut Ctx, uuid: u128, name: &str) {
@@ -183,12 +203,14 @@ pub fn plugin() -> Plugin {
             }
             if is_floodgate(p.uuid) || is_premium(p.uuid) || ctx.has_perm(p.uuid, &p.name, "horizonsauth.bypass") {
                 AUTHED.lock().unwrap().get_or_insert_with(Default::default).insert(p.uuid);
+                restore_location(ctx, p.uuid);
                 return;
             }
             let registered = stored(ctx, &p.name).is_some();
             if registered && valid_ip_session(ctx, p.uuid, &p.address) {
                 AUTHED.lock().unwrap().get_or_insert_with(Default::default).insert(p.uuid);
                 ctx.tell(p.uuid, "§aWelcome back! (same IP as your last login, no password needed)");
+                restore_location(ctx, p.uuid);
                 return;
             }
             PENDING.lock().unwrap().get_or_insert_with(Default::default).insert(p.uuid, Pending { since: now_ms(), attempts: 0, name: p.name.clone(), registered });

@@ -3,3 +3,5 @@
 wait 1
 cmd login plainpw
 expect Logged in
+# the other entry is in the Nether
+expect-pos 40.5 100 60.5 3
