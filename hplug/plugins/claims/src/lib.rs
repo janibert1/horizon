@@ -36,7 +36,11 @@ impl Claim {
         (self.x2 - self.x1 + 1) as i64 * (self.z2 - self.z1 + 1) as i64
     }
     fn overlaps(&self, o: &Claim) -> bool {
-        self.dim == o.dim && self.x1 <= o.x2 && o.x1 <= self.x2 && self.z1 <= o.z2 && o.z1 <= self.z2
+        self.dim == o.dim
+            && self.x1 <= o.x2
+            && o.x1 <= self.x2
+            && self.z1 <= o.z2
+            && o.z1 <= self.z2
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -70,12 +74,22 @@ static LAST_POS: Mutex<Option<HashMap<u128, [f64; 3]>>> = Mutex::new(None);
 /// False while the claims state is not loaded yet.
 pub fn has_spawn_access(uuid: u128) -> bool {
     let k = format!("{uuid:032x}");
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.spawn.as_ref()).is_some_and(|sp| sp.members.contains(&k))
+    STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|s| s.spawn.as_ref())
+        .is_some_and(|sp| sp.members.contains(&k))
 }
 
 /// For other plugins: the spawn region `(dimension, x1, z1, x2, z2)` once claims state is loaded and a region is set.
 pub fn spawn_box() -> Option<(String, i32, i32, i32, i32)> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|s| s.spawn.as_ref()).map(|sp| (sp.dim.clone(), sp.x1, sp.z1, sp.x2, sp.z2))
+    STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|s| s.spawn.as_ref())
+        .map(|sp| (sp.dim.clone(), sp.x1, sp.z1, sp.x2, sp.z2))
 }
 
 /// Installed by WorldGuard when linked; claims retains the only /rg registration.
@@ -84,24 +98,59 @@ pub struct RegionBridge {
     pub command: fn(&mut Ctx, &hplug::Args) -> hplug::CmdResult,
 }
 static REGION_BRIDGE: std::sync::OnceLock<RegionBridge> = std::sync::OnceLock::new();
-pub fn install_region_bridge(bridge: RegionBridge) { let _ = REGION_BRIDGE.set(bridge); }
+pub fn install_region_bridge(bridge: RegionBridge) {
+    let _ = REGION_BRIDGE.set(bridge);
+}
 pub fn spawn_members(ctx: &Ctx) -> Vec<String> {
-    with(ctx, |s| s.spawn.as_ref().map(|sp| sp.members.clone()).unwrap_or_default())
+    with(ctx, |s| {
+        s.spawn
+            .as_ref()
+            .map(|sp| sp.members.clone())
+            .unwrap_or_default()
+    })
 }
 pub fn sync_spawn(ctx: &mut Ctx, dim: &str, min: [i32; 3], max: [i32; 3], members: Vec<String>) {
-    with(ctx, |s| { s.spawn = Some(Spawn { dim: dim.into(), x1: min[0], z1: min[2], x2: max[0], z2: max[2], members }); });
+    with(ctx, |s| {
+        s.spawn = Some(Spawn {
+            dim: dim.into(),
+            x1: min[0],
+            z1: min[2],
+            x2: max[0],
+            z2: max[2],
+            members,
+        });
+    });
     save(ctx);
 }
-pub fn clear_spawn(ctx: &mut Ctx) { with(ctx, |s|s.spawn=None); save(ctx); }
+pub fn clear_spawn(ctx: &mut Ctx) {
+    with(ctx, |s| s.spawn = None);
+    save(ctx);
+}
 pub fn set_spawn_member(ctx: &mut Ctx, uuid: u128, add: bool) -> Result<(), String> {
     let k = key(uuid);
-    let ok = with(ctx, |s| s.spawn.as_mut().map(|sp| {sp.members.retain(|u| *u != k); if add { sp.members.push(k); }}).is_some());
-    if !ok { return Err("No spawn region: /claimadmin spawn set first.".into()); }
-    save(ctx); Ok(())
+    let ok = with(ctx, |s| {
+        s.spawn
+            .as_mut()
+            .map(|sp| {
+                sp.members.retain(|u| *u != k);
+                if add {
+                    sp.members.push(k);
+                }
+            })
+            .is_some()
+    });
+    if !ok {
+        return Err("No spawn region: /claimadmin spawn set first.".into());
+    }
+    save(ctx);
+    Ok(())
 }
 /// Bulk editors must obey personal claims as well as WorldGuard regions.
 pub fn may_build(ctx: &Ctx, uuid: u128, dim: &str, pos: [i32; 3]) -> bool {
-    ctx.online().iter().any(|p|p.uuid==uuid && p.permission>=2) || deny_reason(ctx, uuid, dim, pos[0], pos[2]).is_none()
+    ctx.online()
+        .iter()
+        .any(|p| p.uuid == uuid && p.permission >= 2)
+        || deny_reason(ctx, uuid, dim, pos[0], pos[2]).is_none()
 }
 
 fn key(uuid: u128) -> String {
@@ -111,20 +160,40 @@ fn with<R>(ctx: &Ctx, f: impl FnOnce(&mut State) -> R) -> R {
     let mut g = STATE.lock().unwrap();
     if g.is_none() {
         // Read our own store even when called from WorldGuard's Ctx.
-        let data = ctx.host.config_dir().ok().and_then(|d| std::fs::read_to_string(d.join("hplug/claims.json")).ok()).and_then(|t| json::from_str::<json::Value>(&t).ok());
-        *g = Some(data.and_then(|v| v.get("state").cloned()).and_then(|v| json::from_value(v).ok()).unwrap_or_default());
+        let data = ctx
+            .host
+            .config_dir()
+            .ok()
+            .and_then(|d| std::fs::read_to_string(d.join("hplug/claims.json")).ok())
+            .and_then(|t| json::from_str::<json::Value>(&t).ok());
+        *g = Some(
+            data.and_then(|v| v.get("state").cloned())
+                .and_then(|v| json::from_value(v).ok())
+                .unwrap_or_default(),
+        );
     }
     f(g.as_mut().unwrap())
 }
 fn save(ctx: &mut Ctx) {
-    let v = STATE.lock().unwrap().as_ref().map(|s| json::to_value(s).unwrap_or_default());
+    let v = STATE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|s| json::to_value(s).unwrap_or_default());
     if let Some(v) = v {
         // Preserve config keys; a WorldGuard callback must never write claims state into worldguard.json.
         if let Ok(dir) = ctx.host.config_dir() {
             let path = dir.join("hplug/claims.json");
-            let mut data: json::Value = std::fs::read_to_string(&path).ok().and_then(|t| json::from_str(&t).ok()).unwrap_or(json::json!({}));
+            let mut data: json::Value = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| json::from_str(&t).ok())
+                .unwrap_or(json::json!({}));
             data["state"] = v;
-            if let Err(e) = std::fs::create_dir_all(path.parent().unwrap()).and_then(|_| std::fs::write(&path, json::to_vec_pretty(&data).unwrap())) { ctx.log(format!("Could not save claims: {e}")); }
+            if let Err(e) = std::fs::create_dir_all(path.parent().unwrap())
+                .and_then(|_| std::fs::write(&path, json::to_vec_pretty(&data).unwrap()))
+            {
+                ctx.log(format!("Could not save claims: {e}"));
+            }
         }
     }
 }
@@ -134,45 +203,140 @@ fn num(ctx: &Ctx, k: &str, d: u64) -> u64 {
 
 /// None = may build; Some(reason) = refused.
 fn deny_reason(ctx: &Ctx, uuid: u128, dim: &str, x: i32, z: i32) -> Option<String> {
-    if ctx.is_op(uuid) || ctx.try_player().is_some_and(|p| p.uuid == uuid && p.permission >= 2) {
+    if ctx.is_op(uuid)
+        || ctx
+            .try_player()
+            .is_some_and(|p| p.uuid == uuid && p.permission >= 2)
+    {
         return None;
     }
     let me = key(uuid);
     with(ctx, |s| {
-        if REGION_BRIDGE.get().is_none() && let Some(sp) = &s.spawn
-            && sp.dim == dim && x >= sp.x1 && x <= sp.x2 && z >= sp.z1 && z <= sp.z2
+        if REGION_BRIDGE.get().is_none()
+            && let Some(sp) = &s.spawn
+            && sp.dim == dim
+            && x >= sp.x1
+            && x <= sp.x2
+            && z >= sp.z1
+            && z <= sp.z2
         {
-            return if sp.members.contains(&me) { None } else { Some("§c[Spawn] Only members can build at spawn (play 2 hours to unlock).".to_owned()) };
+            return if sp.members.contains(&me) {
+                None
+            } else {
+                Some(
+                    "§c[Spawn] Only members can build at spawn (play 2 hours to unlock)."
+                        .to_owned(),
+                )
+            };
         }
-        s.claims.iter().find(|c| c.contains(dim, x, z)).and_then(|c| {
-            if c.owner == me || c.trusted.contains(&me) { None } else { Some(format!("§c[Claims] This land is claimed by {}.", c.owner_name)) }
-        })
+        s.claims
+            .iter()
+            .find(|c| c.contains(dim, x, z))
+            .and_then(|c| {
+                if c.owner == me || c.trusted.contains(&me) {
+                    None
+                } else {
+                    Some(format!(
+                        "§c[Claims] This land is claimed by {}.",
+                        c.owner_name
+                    ))
+                }
+            })
     })
 }
 fn protected_at(ctx: &Ctx, dim: &str, x: i32, z: i32) -> bool {
-    with(ctx, |s| (REGION_BRIDGE.get().is_none() && s.spawn.as_ref().is_some_and(|sp| sp.dim == dim && x >= sp.x1 && x <= sp.x2 && z >= sp.z1 && z <= sp.z2)) || s.claims.iter().any(|c| c.contains(dim, x, z)))
+    with(ctx, |s| {
+        (REGION_BRIDGE.get().is_none()
+            && s.spawn.as_ref().is_some_and(|sp| {
+                sp.dim == dim && x >= sp.x1 && x <= sp.x2 && z >= sp.z1 && z <= sp.z2
+            }))
+            || s.claims.iter().any(|c| c.contains(dim, x, z))
+    })
 }
 fn total_blocks(ctx: &Ctx, owner: &str) -> i64 {
     let hours = playtime_hours(ctx, owner) as i64;
-    let bonus = ctx.get("bonus").and_then(|b| b.get(owner).and_then(|v| v.as_i64())).unwrap_or(0); // imported GriefPrevention bonus blocks
-    (num(ctx, "initial_blocks", 5000) as i64 + hours * num(ctx, "blocks_per_hour", 100) as i64).min(num(ctx, "max_blocks", 50000) as i64) + bonus
+    let bonus = ctx
+        .get("bonus")
+        .and_then(|b| b.get(owner).and_then(|v| v.as_i64()))
+        .unwrap_or(0); // imported GriefPrevention bonus blocks
+    (num(ctx, "initial_blocks", 5000) as i64 + hours * num(ctx, "blocks_per_hour", 100) as i64)
+        .min(num(ctx, "max_blocks", 50000) as i64)
+        + bonus
 }
 fn used_blocks(ctx: &Ctx, owner: &str) -> i64 {
-    with(ctx, |s| s.claims.iter().filter(|c| c.owner == owner).map(Claim::area).sum())
+    with(ctx, |s| {
+        s.claims
+            .iter()
+            .filter(|c| c.owner == owner)
+            .map(Claim::area)
+            .sum()
+    })
 }
 fn playtime_hours(ctx: &Ctx, uuid32: &str) -> u64 {
-    let dashed = format!("{}-{}-{}-{}-{}", &uuid32[..8], &uuid32[8..12], &uuid32[12..16], &uuid32[16..20], &uuid32[20..]);
-    let Some(dir) = ctx.host.world_dir() else { return 0 };
-    let Ok(t) = std::fs::read_to_string(dir.join("players/stats").join(format!("{dashed}.json"))) else { return 0 };
-    json::from_str::<json::Value>(&t).ok().and_then(|v| v["stats"]["minecraft:custom"]["minecraft:play_time"].as_u64()).unwrap_or(0) / 72_000
+    let dashed = format!(
+        "{}-{}-{}-{}-{}",
+        &uuid32[..8],
+        &uuid32[8..12],
+        &uuid32[12..16],
+        &uuid32[16..20],
+        &uuid32[20..]
+    );
+    let Some(dir) = ctx.host.world_dir() else {
+        return 0;
+    };
+    let Ok(t) = std::fs::read_to_string(dir.join("players/stats").join(format!("{dashed}.json")))
+    else {
+        return 0;
+    };
+    json::from_str::<json::Value>(&t)
+        .ok()
+        .and_then(|v| v["stats"]["minecraft:custom"]["minecraft:play_time"].as_u64())
+        .unwrap_or(0)
+        / 72_000
 }
 fn interactable(block: &str) -> bool {
-    ["door", "button", "lever", "chest", "barrel", "gate", "furnace", "smoker", "crafting_table", "shulker_box", "anvil", "bed", "hopper", "dispenser", "dropper", "lectern", "bell", "enchanting_table", "brewing_stand", "loom", "cartography_table", "grindstone", "smithing_table", "stonecutter", "note_block", "jukebox", "cauldron", "composter", "repeater", "comparator", "daylight_detector", "beacon"]
-        .iter()
-        .any(|k| block.contains(k))
+    [
+        "door",
+        "button",
+        "lever",
+        "chest",
+        "barrel",
+        "gate",
+        "furnace",
+        "smoker",
+        "crafting_table",
+        "shulker_box",
+        "anvil",
+        "bed",
+        "hopper",
+        "dispenser",
+        "dropper",
+        "lectern",
+        "bell",
+        "enchanting_table",
+        "brewing_stand",
+        "loom",
+        "cartography_table",
+        "grindstone",
+        "smithing_table",
+        "stonecutter",
+        "note_block",
+        "jukebox",
+        "cauldron",
+        "composter",
+        "repeater",
+        "comparator",
+        "daylight_detector",
+        "beacon",
+    ]
+    .iter()
+    .any(|k| block.contains(k))
 }
 fn resolve_target(ctx: &Ctx, name: &str) -> Result<(u128, String), String> {
-    ctx.find_online(name).map(|p| (p.uuid, p.name)).or_else(|| ctx.uuid_for_name(name)).ok_or(format!("Unknown player {name}"))
+    ctx.find_online(name)
+        .map(|p| (p.uuid, p.name))
+        .or_else(|| ctx.uuid_for_name(name))
+        .ok_or(format!("Unknown player {name}"))
 }
 
 pub fn plugin() -> Plugin {
@@ -356,8 +520,20 @@ pub fn plugin() -> Plugin {
 fn spawn_member(ctx: &mut Ctx, add: bool, who: &str) -> Result<String, String> {
     let (u, n) = resolve_target(ctx, who)?;
     let k = key(u);
-    let ok = with(ctx, |s| s.spawn.as_mut().map(|sp| { sp.members.retain(|m| *m != k); if add { sp.members.push(k.clone()); } }).is_some());
-    if !ok { return Err("No spawn region: /claimadmin spawn set first.".into()); }
+    let ok = with(ctx, |s| {
+        s.spawn
+            .as_mut()
+            .map(|sp| {
+                sp.members.retain(|m| *m != k);
+                if add {
+                    sp.members.push(k.clone());
+                }
+            })
+            .is_some()
+    });
+    if !ok {
+        return Err("No spawn region: /claimadmin spawn set first.".into());
+    }
     save(ctx);
     Ok(n)
 }
@@ -371,25 +547,50 @@ fn trust(ctx: &mut Ctx, name: String, add: bool) -> Result<(), String> {
         for c in s.claims.iter_mut().filter(|c| c.owner == me) {
             any = true;
             c.trusted.retain(|t| *t != k);
-            if add { c.trusted.push(k.clone()); }
+            if add {
+                c.trusted.push(k.clone());
+            }
         }
         any
     });
-    if !changed { return Err("You have no claims.".into()); }
+    if !changed {
+        return Err("You have no claims.".into());
+    }
     save(ctx);
-    ctx.reply(format!("§a{n} {} trusted in all your claims.", if add { "is now" } else { "is no longer" }));
+    ctx.reply(format!(
+        "§a{n} {} trusted in all your claims.",
+        if add { "is now" } else { "is no longer" }
+    ));
     Ok(())
 }
 
 fn shovel(ctx: &mut Ctx, p: &hplug::Player, x: i32, z: i32) {
     let me = key(p.uuid);
-    let first = CORNERS.lock().unwrap().get_or_insert_with(Default::default).remove(&p.uuid);
+    let first = CORNERS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .remove(&p.uuid);
     let Some((dim, x0, z0)) = first.filter(|(d, ..)| *d == p.dimension) else {
-        CORNERS.lock().unwrap().get_or_insert_with(Default::default).insert(p.uuid, (p.dimension.clone(), x, z));
+        CORNERS
+            .lock()
+            .unwrap()
+            .get_or_insert_with(Default::default)
+            .insert(p.uuid, (p.dimension.clone(), x, z));
         ctx.tell(p.uuid, format!("§eFirst corner set at {x}, {z}. Right-click the opposite corner with the golden shovel."));
         return;
     };
-    let new = Claim { id: 0, owner: me.clone(), owner_name: p.name.clone(), dim, x1: x0.min(x), z1: z0.min(z), x2: x0.max(x), z2: z0.max(z), trusted: vec![] };
+    let new = Claim {
+        id: 0,
+        owner: me.clone(),
+        owner_name: p.name.clone(),
+        dim,
+        x1: x0.min(x),
+        z1: z0.min(z),
+        x2: x0.max(x),
+        z2: z0.max(z),
+        trusted: vec![],
+    };
     let min = num(ctx, "min_size", 5) as i32;
     if new.x2 - new.x1 + 1 < min || new.z2 - new.z1 + 1 < min {
         ctx.tell(p.uuid, format!("§cA claim must be at least {min}x{min}."));
@@ -398,23 +599,52 @@ fn shovel(ctx: &mut Ctx, p: &hplug::Player, x: i32, z: i32) {
     let (total, used) = (total_blocks(ctx, &me), used_blocks(ctx, &me));
     let count = with(ctx, |s| s.claims.iter().filter(|c| c.owner == me).count()) as u64;
     if count >= num(ctx, "max_claims", 3) && !ctx.is_op(p.uuid) {
-        ctx.tell(p.uuid, "§cYou have reached the maximum number of claims. /abandonclaim one first.");
+        ctx.tell(
+            p.uuid,
+            "§cYou have reached the maximum number of claims. /abandonclaim one first.",
+        );
         return;
     }
     if new.area() > total - used && !ctx.is_op(p.uuid) {
-        ctx.tell(p.uuid, format!("§cThat claim needs {} blocks but you only have {} left.", new.area(), total - used));
+        ctx.tell(
+            p.uuid,
+            format!(
+                "§cThat claim needs {} blocks but you only have {} left.",
+                new.area(),
+                total - used
+            ),
+        );
         return;
     }
     let clash = with(ctx, |s| {
-        s.claims.iter().find(|c| c.overlaps(&new)).map(|c| format!("§cThat overlaps {}'s claim.", c.owner_name))
-            .or_else(|| s.spawn.as_ref().filter(|sp| sp.dim == new.dim && new.x1 <= sp.x2 && sp.x1 <= new.x2 && new.z1 <= sp.z2 && sp.z1 <= new.z2).map(|_| "§cThat overlaps the spawn region.".to_owned()))
+        s.claims
+            .iter()
+            .find(|c| c.overlaps(&new))
+            .map(|c| format!("§cThat overlaps {}'s claim.", c.owner_name))
+            .or_else(|| {
+                s.spawn
+                    .as_ref()
+                    .filter(|sp| {
+                        sp.dim == new.dim
+                            && new.x1 <= sp.x2
+                            && sp.x1 <= new.x2
+                            && new.z1 <= sp.z2
+                            && sp.z1 <= new.z2
+                    })
+                    .map(|_| "§cThat overlaps the spawn region.".to_owned())
+            })
     });
     if let Some(m) = clash {
         ctx.tell(p.uuid, m);
         return;
     }
     let area = new.area();
-    with(ctx, |s| { s.next_id += 1; let mut c = new; c.id = s.next_id; s.claims.push(c); });
+    with(ctx, |s| {
+        s.next_id += 1;
+        let mut c = new;
+        c.id = s.next_id;
+        s.claims.push(c);
+    });
     save(ctx);
     ctx.tell(p.uuid, format!("§aClaim created: {area} blocks. {} claim blocks left. /trust <player> lets others build.", total - used - area));
 }
@@ -433,7 +663,10 @@ mod tests {
         assert!(c.contains("minecraft:overworld", 140, 320));
         assert!(!c.contains("minecraft:overworld", 119, 320));
         assert_eq!(c.area(), 41 * 41);
-        assert_eq!(c.trusted, vec!["99999999222233334444555555555555".to_owned()]);
+        assert_eq!(
+            c.trusted,
+            vec!["99999999222233334444555555555555".to_owned()]
+        );
         let sp = state.spawn.unwrap();
         assert_eq!((sp.x1, sp.z1, sp.x2, sp.z2), (-100, -80, 100, 90));
         assert_eq!(sp.members.len(), 2);
