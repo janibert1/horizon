@@ -36,7 +36,9 @@ pub fn type_set(list: &Value) -> Vec<String> {
 }
 /// The spawn time of an item from its scoreboard tags.
 pub fn spawn_time(tags: &[String]) -> Option<u64> {
-    tags.iter().filter_map(|t| t.strip_prefix(TAG_PREFIX)).find_map(|n| n.parse().ok())
+    tags.iter()
+        .filter_map(|t| t.strip_prefix(TAG_PREFIX))
+        .find_map(|n| n.parse().ok())
 }
 /// `cleanupItems`: spawned long enough ago and nobody near.
 pub fn item_expired(now: u64, spawned: Option<u64>, min_age_ms: u64, player_near: bool) -> bool {
@@ -91,14 +93,34 @@ fn ensure_imported(ctx: &mut Ctx) {
         .and_then(|t| serde_yaml::from_str::<Value>(&t).ok());
     let from_live = live.is_some();
     let _ = ctx.set("config", live.unwrap_or_else(defaults));
-    let _ = ctx.set("imported", json::json!(if from_live { "plugins/LoadGuard" } else { "defaults" }));
-    ctx.log(format!("first start: configuration {}", if from_live { "imported from plugins/LoadGuard/config.yml" } else { "created from the jar defaults" }));
+    let _ = ctx.set(
+        "imported",
+        json::json!(if from_live {
+            "plugins/LoadGuard"
+        } else {
+            "defaults"
+        }),
+    );
+    ctx.log(format!(
+        "first start: configuration {}",
+        if from_live {
+            "imported from plugins/LoadGuard/config.yml"
+        } else {
+            "created from the jar defaults"
+        }
+    ));
 }
 fn b(c: &Value, path: &[&str], d: bool) -> bool {
-    path.iter().try_fold(c, |v, k| v.get(*k)).and_then(|v| v.as_bool()).unwrap_or(d)
+    path.iter()
+        .try_fold(c, |v, k| v.get(*k))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(d)
 }
 fn n(c: &Value, path: &[&str], d: i64) -> i64 {
-    path.iter().try_fold(c, |v, k| v.get(*k)).and_then(|v| v.as_i64()).unwrap_or(d)
+    path.iter()
+        .try_fold(c, |v, k| v.get(*k))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(d)
 }
 
 // ---------------- behaviour ----------------
@@ -106,7 +128,10 @@ static LAST_CLEANUP: Mutex<u64> = Mutex::new(0);
 static BREED_WARNED: Mutex<Option<HashMap<u128, u64>>> = Mutex::new(None);
 
 fn entity_tags(ctx: &Ctx, id: u32) -> Vec<String> {
-    ctx.host.entity(id).and_then(|e| ctx.host.entity_tags(e)).unwrap_or_default()
+    ctx.host
+        .entity(id)
+        .and_then(|e| ctx.host.entity_tags(e))
+        .unwrap_or_default()
 }
 fn is_named(ctx: &mut Ctx, dim: &str, id: u32) -> bool {
     hplug::entity_info(ctx, dim, id).is_some_and(|i| i.named)
@@ -115,12 +140,21 @@ fn is_named(ctx: &mut Ctx, dim: &str, id: u32) -> bool {
 /// `onEntitySpawn` for a dropped item: remember when it appeared.
 fn tag_item(ctx: &mut Ctx, id: u32) {
     if let Some(e) = ctx.host.entity(id) {
-        ctx.host.entity_add_tag(e, &format!("{TAG_PREFIX}{}", now_ms()));
+        ctx.host
+            .entity_add_tag(e, &format!("{TAG_PREFIX}{}", now_ms()));
     }
 }
 
 /// The animals/minecarts of `kind` near `centre` in `dim`, except `except`, that count towards a cap.
-fn nearby_of_kind(ctx: &mut Ctx, dim: &str, kind: &str, centre: [f64; 3], r: f64, except: u32, skip_named: bool) -> usize {
+fn nearby_of_kind(
+    ctx: &mut Ctx,
+    dim: &str,
+    kind: &str,
+    centre: [f64; 3],
+    r: f64,
+    except: u32,
+    skip_named: bool,
+) -> usize {
     let same: Vec<u32> = ctx
         .host
         .level_entities(dim)
@@ -128,7 +162,9 @@ fn nearby_of_kind(ctx: &mut Ctx, dim: &str, kind: &str, centre: [f64; 3], r: f64
         .filter(|(id, k, at)| *id != except && k == kind && in_box(centre, *at, r))
         .map(|(id, _, _)| id)
         .collect();
-    same.into_iter().filter(|id| !(skip_named && is_named(ctx, dim, *id))).count()
+    same.into_iter()
+        .filter(|id| !(skip_named && is_named(ctx, dim, *id)))
+        .count()
 }
 
 fn cleanup_items(ctx: &mut Ctx) {
@@ -154,23 +190,37 @@ fn cleanup_items(ctx: &mut Ctx) {
     let players = ctx.online();
     let mut removed = 0;
     for dim in ctx.host.levels() {
-        let items: Vec<(u32, [f64; 3])> =
-            ctx.host.level_entities(&dim).into_iter().filter(|(_, k, _)| k == "minecraft:item").map(|(id, _, at)| (id, at)).collect();
+        let items: Vec<(u32, [f64; 3])> = ctx
+            .host
+            .level_entities(&dim)
+            .into_iter()
+            .filter(|(_, k, _)| k == "minecraft:item")
+            .map(|(id, _, at)| (id, at))
+            .collect();
         for (id, at) in items {
             let spawned = spawn_time(&entity_tags(ctx, id));
-            let near = players.iter().any(|p| p.dimension == dim && dist2(p.position, at) <= range * range);
+            let near = players
+                .iter()
+                .any(|p| p.dimension == dim && dist2(p.position, at) <= range * range);
             if !item_expired(now, spawned, min_age, near) {
                 continue;
             }
             // count 0 removes the item entity (`ItemEntity.setItem(EMPTY)` + discard)
-            let gone = ItemStack { item: "minecraft:air".into(), count: 0, damage: 0, extra: None };
+            let gone = ItemStack {
+                item: "minecraft:air".into(),
+                count: 0,
+                damage: 0,
+                extra: None,
+            };
             if ctx.host.set_item_entity(&dim, id, gone) {
                 removed += 1;
             }
         }
     }
     if removed > 0 {
-        ctx.log(format!("Removed {removed} aged dropped items outside player range."));
+        ctx.log(format!(
+            "Removed {removed} aged dropped items outside player range."
+        ));
     }
 }
 
@@ -186,7 +236,10 @@ fn on_join(ctx: &mut Ctx, e: &EntityJoin) -> bool {
     if !b(&c, &["minecart-limits", "enabled"], true) {
         return false;
     }
-    if !type_set(&c["minecart-limits"]["limit-types"]).iter().any(|t| t == e.kind) {
+    if !type_set(&c["minecart-limits"]["limit-types"])
+        .iter()
+        .any(|t| t == e.kind)
+    {
         return false;
     }
     let r = n(&c, &["minecart-limits", "radius-blocks"], 24) as f64;
@@ -204,7 +257,12 @@ fn on_breed(ctx: &mut Ctx, parent: u32, _partner: u32, child: Option<u32>) {
     // the baby: find it (and its level) among the levels' entities
     let mut found = None;
     for dim in ctx.host.levels() {
-        if let Some((_, kind, at)) = ctx.host.level_entities(&dim).into_iter().find(|(id, _, _)| *id == child) {
+        if let Some((_, kind, at)) = ctx
+            .host
+            .level_entities(&dim)
+            .into_iter()
+            .find(|(id, _, _)| *id == child)
+        {
             found = Some((dim, kind, at));
             break;
         }
@@ -222,7 +280,13 @@ fn on_breed(ctx: &mut Ctx, parent: u32, _partner: u32, child: Option<u32>) {
     }
     ctx.host.remove_mob(&dim, child);
     // Paper tells the breeder; the event here has none, so the nearest player of that level within 8 blocks of the parents
-    let parent_at = ctx.host.level_entities(&dim).into_iter().find(|(id, _, _)| *id == parent).map(|(_, _, p)| p).unwrap_or(at);
+    let parent_at = ctx
+        .host
+        .level_entities(&dim)
+        .into_iter()
+        .find(|(id, _, _)| *id == parent)
+        .map(|(_, _, p)| p)
+        .unwrap_or(at);
     let who = ctx
         .online()
         .into_iter()
@@ -235,7 +299,13 @@ fn on_breed(ctx: &mut Ctx, parent: u32, _partner: u32, child: Option<u32>) {
         if now.saturating_sub(m.get(&p.uuid).copied().unwrap_or(0)) > BREED_WARN_MS {
             m.insert(p.uuid, now);
             drop(g);
-            ctx.tell(p.uuid, format!("Breeding blocked here: too many nearby {}.", kind.trim_start_matches("minecraft:")));
+            ctx.tell(
+                p.uuid,
+                format!(
+                    "Breeding blocked here: too many nearby {}.",
+                    kind.trim_start_matches("minecraft:")
+                ),
+            );
         }
     }
 }
@@ -258,9 +328,13 @@ mod tests {
 
     #[test]
     fn live_config_parses_with_the_live_caps() {
-        let live: Value = serde_yaml::from_str(include_str!("../testdata/live-config.yml")).unwrap();
+        let live: Value =
+            serde_yaml::from_str(include_str!("../testdata/live-config.yml")).unwrap();
         assert_eq!(live["animal-limits"]["soft-cap-per-species"], 64);
-        assert_eq!(type_set(&live["minecart-limits"]["limit-types"]), vec!["minecraft:chest_minecart", "minecraft:hopper_minecart"]);
+        assert_eq!(
+            type_set(&live["minecart-limits"]["limit-types"]),
+            vec!["minecraft:chest_minecart", "minecraft:hopper_minecart"]
+        );
         assert_eq!(type_set(&live["animal-limits"]["limited-types"]).len(), 5);
     }
     #[test]
@@ -273,7 +347,10 @@ mod tests {
     #[test]
     fn merge_lets_the_stored_config_win_key_by_key() {
         let mut base = defaults();
-        merge(&mut base, &json::json!({"animal-limits": {"soft-cap-per-species": 2}}));
+        merge(
+            &mut base,
+            &json::json!({"animal-limits": {"soft-cap-per-species": 2}}),
+        );
         assert_eq!(n(&base, &["animal-limits", "soft-cap-per-species"], 0), 2);
         assert_eq!(n(&base, &["animal-limits", "radius-blocks"], 0), 32);
     }
@@ -286,10 +363,24 @@ mod tests {
     #[test]
     fn items_go_only_when_old_tagged_and_alone() {
         let min = 180_000;
-        assert!(item_expired(1_000_000, Some(1_000_000 - 180_000), min, false));
-        assert!(!item_expired(1_000_000, Some(1_000_000 - 179_999), min, false), "too young");
-        assert!(!item_expired(1_000_000, Some(0), min, true), "a player is near");
-        assert!(!item_expired(1_000_000, None, min, false), "untagged items are left alone");
+        assert!(item_expired(
+            1_000_000,
+            Some(1_000_000 - 180_000),
+            min,
+            false
+        ));
+        assert!(
+            !item_expired(1_000_000, Some(1_000_000 - 179_999), min, false),
+            "too young"
+        );
+        assert!(
+            !item_expired(1_000_000, Some(0), min, true),
+            "a player is near"
+        );
+        assert!(
+            !item_expired(1_000_000, None, min, false),
+            "untagged items are left alone"
+        );
     }
     #[test]
     fn the_box_is_inclusive_on_each_axis() {
