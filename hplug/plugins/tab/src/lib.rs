@@ -19,7 +19,7 @@
 //! `{world}` `{worldonline}` `{group}` `{x}` `{y}` `{z}` `{time}` (HH:MM) `{date}` (YYYY-MM-DD) `{memory_used}` (MB,
 //! this process) `{ping}` (not known to plugins: `?`) `{animation:name}`. Vanished players (vanish plugin) are
 //! left out of the counts. `&` colour codes; TAB's `<#RRGGBB>` gradients are dropped by the migration (cosmetic).
-use hplug::{json, Ctx, Plugin};
+use hplug::{Ctx, Plugin, json};
 use json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -42,12 +42,22 @@ fn st<R>(f: impl FnOnce(&mut State) -> R) -> R {
 fn lines(ctx: &Ctx, key: &str, default: &[&str]) -> Vec<String> {
     ctx.get(key)
         .and_then(|v| v.as_array().cloned())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
         .unwrap_or_else(|| default.iter().map(|s| s.to_string()).collect())
 }
 fn max_players(ctx: &Ctx) -> String {
-    let Some(dir) = ctx.server_dir() else { return "?".into() };
-    for (f, k) in [("server.toml", "max_players"), ("server.toml", "max-players"), ("server.properties", "max-players")] {
+    let Some(dir) = ctx.server_dir() else {
+        return "?".into();
+    };
+    for (f, k) in [
+        ("server.toml", "max_players"),
+        ("server.toml", "max-players"),
+        ("server.properties", "max-players"),
+    ] {
         if let Ok(t) = std::fs::read_to_string(dir.join(f)) {
             for l in t.lines() {
                 let l = l.trim();
@@ -65,7 +75,11 @@ fn max_players(ctx: &Ctx) -> String {
 fn memory_mb() -> u64 {
     std::fs::read_to_string("/proc/self/statm")
         .ok()
-        .and_then(|t| t.split_whitespace().nth(1).and_then(|x| x.parse::<u64>().ok()))
+        .and_then(|t| {
+            t.split_whitespace()
+                .nth(1)
+                .and_then(|x| x.parse::<u64>().ok())
+        })
         .map(|pages| pages * 4096 / 1_048_576)
         .unwrap_or(0)
 }
@@ -86,7 +100,13 @@ fn primary_group(perms: &Value, uuid: u128, name: &str) -> String {
     let groups = hplug::player_groups(perms, uuid, name);
     groups
         .into_iter()
-        .max_by_key(|g| perms["groups"].get(g).and_then(|x| x.get("weight")).and_then(|w| w.as_i64()).unwrap_or(0))
+        .max_by_key(|g| {
+            perms["groups"]
+                .get(g)
+                .and_then(|x| x.get("weight"))
+                .and_then(|w| w.as_i64())
+                .unwrap_or(0)
+        })
         .unwrap_or_else(|| "default".into())
 }
 
@@ -104,8 +124,16 @@ struct Global {
     anim: HashMap<String, String>,
 }
 fn global(ctx: &Ctx, online: &[hplug::Player]) -> Global {
-    let hidden_file = ctx.host.config_dir().ok().and_then(|d| std::fs::read_to_string(d.join("hplug/vanish.json")).ok()).unwrap_or_default();
-    let visible: Vec<&hplug::Player> = online.iter().filter(|p| !hidden_file.contains(&hplug::uuid_dashed(p.uuid))).collect();
+    let hidden_file = ctx
+        .host
+        .config_dir()
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join("hplug/vanish.json")).ok())
+        .unwrap_or_default();
+    let visible: Vec<&hplug::Player> = online
+        .iter()
+        .filter(|p| !hidden_file.contains(&hplug::uuid_dashed(p.uuid)))
+        .collect();
     let (rate, ms) = ctx.host.tick_stats();
     let tps = rate.min(if ms > 0.0 { (1000.0 / ms) as f32 } else { rate });
     let now = hplug::now_ms();
@@ -116,17 +144,32 @@ fn global(ctx: &Ctx, online: &[hplug::Player]) -> Global {
         *per_world.entry(p.dimension.clone()).or_insert(0) += 1;
     }
     let mut anim = HashMap::new();
-    for (name, a) in ctx.get("animations").and_then(|v| v.as_object().cloned()).unwrap_or_default() {
-        let texts: Vec<String> = a["texts"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect();
+    for (name, a) in ctx
+        .get("animations")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+    {
+        let texts: Vec<String> = a["texts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect();
         if texts.is_empty() {
             continue;
         }
         let every = a["interval_ms"].as_u64().unwrap_or(1000).max(50);
-        anim.insert(name, texts[((now / every) % texts.len() as u64) as usize].clone());
+        anim.insert(
+            name,
+            texts[((now / every) % texts.len() as u64) as usize].clone(),
+        );
     }
     Global {
         online: visible.len(),
-        staff: visible.iter().filter(|p| p.permission >= 2 || ctx.has_perm(p.uuid, &p.name, "tab.staff")).count(),
+        staff: visible
+            .iter()
+            .filter(|p| p.permission >= 2 || ctx.has_perm(p.uuid, &p.name, "tab.staff"))
+            .count(),
         max: max_players(ctx),
         tps,
         mspt: ms,
@@ -155,7 +198,11 @@ fn fill(s: &str, g: &Global, p: Option<(&hplug::Player, &str)>) -> String {
             format!("{:.0}", p.position[0]),
             format!("{:.0}", p.position[1]),
             format!("{:.0}", p.position[2]),
-            g.per_world.get(&p.dimension).copied().unwrap_or(0).to_string(),
+            g.per_world
+                .get(&p.dimension)
+                .copied()
+                .unwrap_or(0)
+                .to_string(),
             group.to_owned(),
         ),
         None => Default::default(),
@@ -183,7 +230,10 @@ fn json_text(s: &str) -> String {
 }
 
 fn sort_teams(ctx: &mut Ctx, online: &[hplug::Player], perms: &Value) {
-    let order: Vec<String> = lines(ctx, "sorting_groups", &[]).into_iter().map(|g| g.to_lowercase()).collect();
+    let order: Vec<String> = lines(ctx, "sorting_groups", &[])
+        .into_iter()
+        .map(|g| g.to_lowercase())
+        .collect();
     if order.is_empty() {
         return;
     }
@@ -219,7 +269,13 @@ fn sidebar(ctx: &mut Ctx, g: &Global) {
         return;
     }
     let title = fill(cfg["title"].as_str().unwrap_or("TAB"), g, None);
-    let mut want: Vec<String> = cfg["lines"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(|l| fill(&l.replace("||", " "), g, None)).collect();
+    let mut want: Vec<String> = cfg["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str())
+        .map(|l| fill(&l.replace("||", " "), g, None))
+        .collect();
     want.truncate(15);
     let mut spec = want.clone();
     spec.push(title.clone());
@@ -228,17 +284,26 @@ fn sidebar(ctx: &mut Ctx, g: &Global) {
         return;
     }
     if old.is_empty() {
-        ctx.console(format!("scoreboard objectives add tab_sb dummy {}", json_text(&title)));
+        ctx.console(format!(
+            "scoreboard objectives add tab_sb dummy {}",
+            json_text(&title)
+        ));
         ctx.console("scoreboard objectives setdisplay sidebar tab_sb");
         ctx.console("scoreboard objectives modify tab_sb numberformat blank");
     } else {
-        ctx.console(format!("scoreboard objectives modify tab_sb displayname {}", json_text(&title)));
+        ctx.console(format!(
+            "scoreboard objectives modify tab_sb displayname {}",
+            json_text(&title)
+        ));
     }
     let n = want.len();
     for (i, l) in want.iter().enumerate() {
         let holder = format!("#tab{i:02}");
         ctx.console(format!("scoreboard players set {holder} tab_sb {}", n - i));
-        ctx.console(format!("scoreboard players display name {holder} tab_sb {}", json_text(if l.is_empty() { " " } else { l })));
+        ctx.console(format!(
+            "scoreboard players display name {holder} tab_sb {}",
+            json_text(if l.is_empty() { " " } else { l })
+        ));
     }
     for i in n..old.len().saturating_sub(1).max(n) {
         ctx.console(format!("scoreboard players reset #tab{i:02} tab_sb"));
@@ -249,9 +314,19 @@ fn bossbars(ctx: &mut Ctx, g: &Global, online: &[hplug::Player]) {
     let cfg = ctx.get("bossbar").unwrap_or(Value::Null);
     let enabled = cfg["enabled"].as_bool().unwrap_or(false);
     let bars = cfg["bars"].as_object().cloned().unwrap_or_default();
-    let shown_to: Vec<String> = st(|s| online.iter().filter(|p| !s.bar_hidden.contains(&p.uuid)).map(|p| p.name.clone()).collect());
+    let shown_to: Vec<String> = st(|s| {
+        online
+            .iter()
+            .filter(|p| !s.bar_hidden.contains(&p.uuid))
+            .map(|p| p.name.clone())
+            .collect()
+    });
     for (name, b) in &bars {
-        let id = format!("tab:{}", name.to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_"));
+        let id = format!(
+            "tab:{}",
+            name.to_lowercase()
+                .replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "_")
+        );
         if !enabled {
             if st(|s| s.bars.remove(&id)).is_some() {
                 ctx.console(format!("bossbar remove {id}"));
@@ -260,15 +335,37 @@ fn bossbars(ctx: &mut Ctx, g: &Global, online: &[hplug::Player]) {
         }
         let text = fill(b["text"].as_str().unwrap_or(""), g, None);
         let color = fill(b["color"].as_str().unwrap_or("white"), g, None).to_lowercase();
-        let color = if ["pink", "blue", "red", "green", "yellow", "purple", "white"].contains(&color.as_str()) { color } else { "white".into() };
-        let style = match b["style"].as_str().unwrap_or("PROGRESS").to_uppercase().as_str() {
+        let color = if ["pink", "blue", "red", "green", "yellow", "purple", "white"]
+            .contains(&color.as_str())
+        {
+            color
+        } else {
+            "white".into()
+        };
+        let style = match b["style"]
+            .as_str()
+            .unwrap_or("PROGRESS")
+            .to_uppercase()
+            .as_str()
+        {
             "NOTCHED_6" => "notched_6",
             "NOTCHED_10" => "notched_10",
             "NOTCHED_12" => "notched_12",
             "NOTCHED_20" => "notched_20",
             _ => "progress",
         };
-        let progress = fill(&b["progress"].as_str().map(str::to_owned).unwrap_or_else(|| b["progress"].to_string()), g, None).trim().parse::<f64>().unwrap_or(100.0).clamp(0.0, 100.0) as u32;
+        let progress = fill(
+            &b["progress"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| b["progress"].to_string()),
+            g,
+            None,
+        )
+        .trim()
+        .parse::<f64>()
+        .unwrap_or(100.0)
+        .clamp(0.0, 100.0) as u32;
         let spec = format!("{text}|{color}|{style}|{progress}|{}", shown_to.join(","));
         let old = st(|s| s.bars.insert(id.clone(), spec.clone()));
         if old.as_deref() == Some(&spec) {
@@ -289,15 +386,35 @@ fn bossbars(ctx: &mut Ctx, g: &Global, online: &[hplug::Player]) {
 }
 
 fn refresh(ctx: &mut Ctx) {
-    let header = lines(ctx, "header", &["&b&lHorizons SMP", "&7{online}/{max} online"]);
-    let footer = lines(ctx, "footer", &["&7TPS &a{tps} &8| &7MSPT &a{mspt}", "&8discord.gg/horizons"]);
+    let header = lines(
+        ctx,
+        "header",
+        &["&b&lHorizons SMP", "&7{online}/{max} online"],
+    );
+    let footer = lines(
+        ctx,
+        "footer",
+        &["&7TPS &a{tps} &8| &7MSPT &a{mspt}", "&8discord.gg/horizons"],
+    );
     let online = ctx.online();
     let g = global(ctx, &online);
     let perms = hplug::read_permissions(&*ctx.host);
     for p in &online {
         let group = primary_group(&perms, p.uuid, &p.name);
-        let h = hplug::legacy(&header.iter().map(|l| fill(l, &g, Some((p, &group)))).collect::<Vec<_>>().join("\n"));
-        let f = hplug::legacy(&footer.iter().map(|l| fill(l, &g, Some((p, &group)))).collect::<Vec<_>>().join("\n"));
+        let h = hplug::legacy(
+            &header
+                .iter()
+                .map(|l| fill(l, &g, Some((p, &group))))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let f = hplug::legacy(
+            &footer
+                .iter()
+                .map(|l| fill(l, &g, Some((p, &group))))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
         ctx.host.tab_list(p.uuid, &h, &f);
     }
     sort_teams(ctx, &online, &perms);
@@ -310,7 +427,10 @@ pub fn plugin() -> Plugin {
         .command("tab [sub:word]", 0, |ctx, args| {
             match args.get(0).map(|s| s.to_lowercase()).as_deref() {
                 Some("bossbar") => {
-                    let p = ctx.try_player().cloned().ok_or("§cOnly players can do that.")?;
+                    let p = ctx
+                        .try_player()
+                        .cloned()
+                        .ok_or("§cOnly players can do that.")?;
                     let hidden = st(|s| {
                         let now = !s.bar_hidden.remove(&p.uuid);
                         if now {
@@ -318,8 +438,16 @@ pub fn plugin() -> Plugin {
                         }
                         now
                     });
-                    ctx.console(format!("tag {} {} tab_nobar", p.name, if hidden { "add" } else { "remove" }));
-                    ctx.reply(if hidden { "§7Boss bars hidden." } else { "§aBoss bars shown." });
+                    ctx.console(format!(
+                        "tag {} {} tab_nobar",
+                        p.name,
+                        if hidden { "add" } else { "remove" }
+                    ));
+                    ctx.reply(if hidden {
+                        "§7Boss bars hidden."
+                    } else {
+                        "§aBoss bars shown."
+                    });
                     refresh(ctx);
                 }
                 Some("reload") | None => {
@@ -346,7 +474,11 @@ pub fn plugin() -> Plugin {
                 s.sidebar_hidden = !s.sidebar_hidden;
                 !s.sidebar_hidden
             });
-            ctx.reply(if on { "§aSidebar shown." } else { "§7Sidebar hidden." });
+            ctx.reply(if on {
+                "§aSidebar shown."
+            } else {
+                "§7Sidebar hidden."
+            });
             refresh(ctx);
             Ok(())
         })
@@ -369,7 +501,11 @@ pub fn plugin() -> Plugin {
             }
         })
         .every(20, |ctx| {
-            let every = ctx.get("refresh_ticks").and_then(|v| v.as_u64()).unwrap_or(40).max(20);
+            let every = ctx
+                .get("refresh_ticks")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(40)
+                .max(20);
             if ctx.tick() % every >= 20 {
                 return;
             }
