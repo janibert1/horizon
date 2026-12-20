@@ -21,12 +21,24 @@ pub struct Settings {
     pub debug: bool,
 }
 pub const KEYS: [&str; 14] = [
-    "cooldown", "mustSneak", "delay", "maxChain", "needCorrectTool", "searchRadius", "permissionRestricted",
-    "mergeItemDrops", "decreaseDurability", "hungerPerBlock", "miningSpeedModifier", "separateGroupMining",
-    "minEnchantLevel", "debug",
+    "cooldown",
+    "mustSneak",
+    "delay",
+    "maxChain",
+    "needCorrectTool",
+    "searchRadius",
+    "permissionRestricted",
+    "mergeItemDrops",
+    "decreaseDurability",
+    "hungerPerBlock",
+    "miningSpeedModifier",
+    "separateGroupMining",
+    "minEnchantLevel",
+    "debug",
 ];
 fn num(v: &Value, k: &str) -> Option<i64> {
-    v.get(k).and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)))
+    v.get(k)
+        .and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)))
 }
 fn flt(v: &Value, k: &str) -> Option<f64> {
     v.get(k).and_then(|x| x.as_f64())
@@ -37,9 +49,21 @@ fn boo(v: &Value, k: &str) -> Option<bool> {
 impl Settings {
     /// `settings.json` (missing keys: the values of the live file) then the group's `override` (non-null keys win).
     pub fn from(base: &Value, over: Option<&Value>) -> Settings {
-        let pick_n = |k: &str, d: i64| over.and_then(|o| num(o, k)).or_else(|| num(base, k)).unwrap_or(d);
-        let pick_f = |k: &str, d: f64| over.and_then(|o| flt(o, k)).or_else(|| flt(base, k)).unwrap_or(d);
-        let pick_b = |k: &str, d: bool| over.and_then(|o| boo(o, k)).or_else(|| boo(base, k)).unwrap_or(d);
+        let pick_n = |k: &str, d: i64| {
+            over.and_then(|o| num(o, k))
+                .or_else(|| num(base, k))
+                .unwrap_or(d)
+        };
+        let pick_f = |k: &str, d: f64| {
+            over.and_then(|o| flt(o, k))
+                .or_else(|| flt(base, k))
+                .unwrap_or(d)
+        };
+        let pick_b = |k: &str, d: bool| {
+            over.and_then(|o| boo(o, k))
+                .or_else(|| boo(base, k))
+                .unwrap_or(d)
+        };
         Settings {
             cooldown: pick_n("cooldown", 20),
             must_sneak: pick_b("mustSneak", false),
@@ -78,7 +102,9 @@ pub fn collect(
     let mut out = Vec::new();
     queue.push_back((origin, 0));
     while visited.len() < max_chain {
-        let Some((pos, dist)) = queue.pop_front() else { break };
+        let Some((pos, dist)) = queue.pop_front() else {
+            break;
+        };
         if !visited.insert(pos) {
             continue;
         }
@@ -143,7 +169,12 @@ pub fn remaining(item: &str, damage: u32) -> i64 {
 /// Whether breaking `block` with `item` yields nothing, as `getDrops(item).isEmpty()` does for the blocks that need
 /// a tool: pickaxe-mineable blocks need a pickaxe of a tier the block is not `incorrect_for`. `mineable_pickaxe` is
 /// the block tag `mineable/pickaxe`, `incorrect` the tag `incorrect_for_<tier>_tool` of the held tool's tier.
-pub fn drops_empty(block: &str, item: &str, mineable_pickaxe: &BTreeSet<String>, incorrect: &dyn Fn(&str) -> BTreeSet<String>) -> bool {
+pub fn drops_empty(
+    block: &str,
+    item: &str,
+    mineable_pickaxe: &BTreeSet<String>,
+    incorrect: &dyn Fn(&str) -> BTreeSet<String>,
+) -> bool {
     if !mineable_pickaxe.contains(block) {
         return false;
     }
@@ -160,7 +191,8 @@ pub fn mature(block: &str, age: Option<i32>) -> bool {
         "cocoa" => 2,
         "torchflower_crop" => 1,
         "pitcher_crop" => 4,
-        "kelp" | "kelp_plant" | "twisting_vines" | "weeping_vines" | "cactus" | "sugar_cane" | "bamboo" | "chorus_flower" | "fire" | "scaffolding" => return true,
+        "kelp" | "kelp_plant" | "twisting_vines" | "weeping_vines" | "cactus" | "sugar_cane"
+        | "bamboo" | "chorus_flower" | "fire" | "scaffolding" => return true,
         _ => 7,
     };
     age >= max
@@ -179,12 +211,18 @@ mod tests {
     fn settings_take_overrides_and_live_defaults() {
         let base: Value = hplug::json::from_str(include_str!("../testdata/settings.json")).unwrap();
         let s = Settings::from(&base, None);
-        assert_eq!((s.cooldown, s.max_chain, s.search_radius, s.delay), (20, 100, 1, 0));
+        assert_eq!(
+            (s.cooldown, s.max_chain, s.search_radius, s.delay),
+            (20, 100, 1, 0)
+        );
         assert!(!s.must_sneak && s.need_correct_tool && s.decrease_durability);
         let o = json!({"maxChain": 50, "searchRadius": 3, "mustSneak": null});
         let g = Settings::from(&base, Some(&o));
         assert_eq!((g.max_chain, g.search_radius, g.must_sneak), (50, 3, false));
-        assert_eq!(Settings::from(&json!({"searchRadius": 99}), None).radius(), 5);
+        assert_eq!(
+            Settings::from(&json!({"searchRadius": 99}), None).radius(),
+            5
+        );
     }
     #[test]
     fn vein_is_connected_in_26_neighbourhood_and_layered() {
@@ -209,11 +247,17 @@ mod tests {
     fn immature_blocks_are_walked_but_not_hit() {
         let mut t = grid(&[[0, 0, 0], [1, 0, 0], [2, 0, 0]]);
         let hits = collect([0, 0, 0], 1, 100, &mut t, &mut |p| p != [1, 0, 0]);
-        assert_eq!(hits.iter().map(|h| h.0).collect::<Vec<_>>(), vec![[0, 0, 0], [2, 0, 0]]);
+        assert_eq!(
+            hits.iter().map(|h| h.0).collect::<Vec<_>>(),
+            vec![[0, 0, 0], [2, 0, 0]]
+        );
     }
     #[test]
     fn tools_and_durability() {
-        assert_eq!(tool_info("minecraft:golden_pickaxe"), Some(("pickaxe", "gold", 32)));
+        assert_eq!(
+            tool_info("minecraft:golden_pickaxe"),
+            Some(("pickaxe", "gold", 32))
+        );
         assert_eq!(tool_info("minecraft:stick"), None);
         assert_eq!(remaining("minecraft:iron_pickaxe", 249), 1);
         assert_eq!(remaining("minecraft:stone", 0), i64::MAX);
@@ -221,14 +265,40 @@ mod tests {
     }
     #[test]
     fn correct_tool_rule() {
-        let pick: BTreeSet<String> = ["minecraft:diamond_ore", "minecraft:stone"].iter().map(|s| s.to_string()).collect();
+        let pick: BTreeSet<String> = ["minecraft:diamond_ore", "minecraft:stone"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let inc = |tier: &str| -> BTreeSet<String> {
-            if tier == "stone" { ["minecraft:diamond_ore".to_string()].into() } else { BTreeSet::new() }
+            if tier == "stone" {
+                ["minecraft:diamond_ore".to_string()].into()
+            } else {
+                BTreeSet::new()
+            }
         };
-        assert!(drops_empty("minecraft:diamond_ore", "minecraft:stone_pickaxe", &pick, &inc), "tier too low");
-        assert!(!drops_empty("minecraft:diamond_ore", "minecraft:iron_pickaxe", &pick, &inc));
-        assert!(drops_empty("minecraft:stone", "minecraft:air", &pick, &inc), "bare hand");
-        assert!(!drops_empty("minecraft:dirt", "minecraft:air", &pick, &inc), "not a pickaxe block");
+        assert!(
+            drops_empty(
+                "minecraft:diamond_ore",
+                "minecraft:stone_pickaxe",
+                &pick,
+                &inc
+            ),
+            "tier too low"
+        );
+        assert!(!drops_empty(
+            "minecraft:diamond_ore",
+            "minecraft:iron_pickaxe",
+            &pick,
+            &inc
+        ));
+        assert!(
+            drops_empty("minecraft:stone", "minecraft:air", &pick, &inc),
+            "bare hand"
+        );
+        assert!(
+            !drops_empty("minecraft:dirt", "minecraft:air", &pick, &inc),
+            "not a pickaxe block"
+        );
     }
     #[test]
     fn crops_must_be_ripe() {

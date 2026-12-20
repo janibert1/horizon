@@ -35,7 +35,11 @@ static TAGS: Mutex<Option<HashMap<String, Arc<BTreeSet<String>>>>> = Mutex::new(
 
 // ---------------- config ----------------
 fn read_live(ctx: &Ctx, name: &str) -> Option<Value> {
-    let p = ctx.server_dir()?.join("plugins").join("Veinminer").join(name);
+    let p = ctx
+        .server_dir()?
+        .join("plugins")
+        .join("Veinminer")
+        .join(name);
     json::from_str(&std::fs::read_to_string(p).ok()?).ok()
 }
 fn ensure_imported(ctx: &mut Ctx) {
@@ -46,24 +50,61 @@ fn ensure_imported(ctx: &mut Ctx) {
     let live_g = read_live(ctx, "groups.json");
     let live_b = read_live(ctx, "blocks.json");
     let from_live = live_s.is_some() || live_g.is_some() || live_b.is_some();
-    let _ = ctx.set("settings", live_s.unwrap_or_else(|| json::from_str(DEFAULT_SETTINGS).unwrap()));
-    let _ = ctx.set("groups", live_g.unwrap_or_else(|| json::from_str(DEFAULT_GROUPS).unwrap()));
-    let _ = ctx.set("blocks", live_b.filter(|v| v.is_array()).unwrap_or_else(|| j!([])));
+    let _ = ctx.set(
+        "settings",
+        live_s.unwrap_or_else(|| json::from_str(DEFAULT_SETTINGS).unwrap()),
+    );
+    let _ = ctx.set(
+        "groups",
+        live_g.unwrap_or_else(|| json::from_str(DEFAULT_GROUPS).unwrap()),
+    );
+    let _ = ctx.set(
+        "blocks",
+        live_b.filter(|v| v.is_array()).unwrap_or_else(|| j!([])),
+    );
     let _ = ctx.set("enabled", j!(true));
-    let _ = ctx.set("imported", j!(if from_live { "plugins/Veinminer" } else { "defaults" }));
-    ctx.log(format!("first start: configuration {}", if from_live { "imported from plugins/Veinminer" } else { "created from the defaults" }));
+    let _ = ctx.set(
+        "imported",
+        j!(if from_live {
+            "plugins/Veinminer"
+        } else {
+            "defaults"
+        }),
+    );
+    ctx.log(format!(
+        "first start: configuration {}",
+        if from_live {
+            "imported from plugins/Veinminer"
+        } else {
+            "created from the defaults"
+        }
+    ));
 }
 fn settings_json(ctx: &Ctx) -> Value {
-    ctx.get("settings").unwrap_or_else(|| json::from_str(DEFAULT_SETTINGS).unwrap())
+    ctx.get("settings")
+        .unwrap_or_else(|| json::from_str(DEFAULT_SETTINGS).unwrap())
 }
 fn groups(ctx: &Ctx) -> Vec<Value> {
-    ctx.get("groups").and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    ctx.get("groups")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
 }
 fn block_list(ctx: &Ctx) -> Vec<String> {
-    ctx.get("blocks").and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+    ctx.get("blocks")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
 fn strings(v: &Value) -> Vec<String> {
-    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 fn enabled(ctx: &Ctx) -> bool {
     ctx.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true)
@@ -72,11 +113,21 @@ fn enabled(ctx: &Ctx) -> bool {
 // ---------------- tags ----------------
 fn tag_set(ctx: &Ctx, kind: &str, tag: &str) -> Arc<BTreeSet<String>> {
     let key = format!("{kind}|{}", tag.trim_start_matches('#'));
-    if let Some(s) = TAGS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&key)) {
+    if let Some(s) = TAGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&key))
+    {
         return s.clone();
     }
-    let set = Arc::new(tags::resolve(kind, tag, &|p| ctx.host.data(p).and_then(|b| String::from_utf8(b).ok())));
-    TAGS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(key, set.clone());
+    let set = Arc::new(tags::resolve(kind, tag, &|p| {
+        ctx.host.data(p).and_then(|b| String::from_utf8(b).ok())
+    }));
+    TAGS.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(key, set.clone());
     set
 }
 fn expand(ctx: &Ctx, kind: &str, entries: &[String]) -> BTreeSet<String> {
@@ -85,7 +136,11 @@ fn expand(ctx: &Ctx, kind: &str, entries: &[String]) -> BTreeSet<String> {
         if e.starts_with('#') {
             out.extend(tag_set(ctx, kind, e).iter().cloned());
         } else {
-            out.insert(if e.contains(':') { e.clone() } else { format!("minecraft:{e}") });
+            out.insert(if e.contains(':') {
+                e.clone()
+            } else {
+                format!("minecraft:{e}")
+            });
         }
     }
     out
@@ -97,13 +152,25 @@ struct Plan {
     targets: BTreeSet<String>,
 }
 fn held(ctx: &Ctx, uuid: u128) -> (String, u32) {
-    ctx.main_hand_item(uuid).map(|s| (s.item.to_string(), s.damage)).unwrap_or_else(|| ("minecraft:air".to_owned(), 0))
+    ctx.main_hand_item(uuid)
+        .map(|s| (s.item.to_string(), s.damage))
+        .unwrap_or_else(|| ("minecraft:air".to_owned(), 0))
 }
 fn age_of(ctx: &Ctx, pos: [i32; 3]) -> Option<i32> {
-    ctx.host.block_property(pos, "age").and_then(|a| a.parse().ok())
+    ctx.host
+        .block_property(pos, "age")
+        .and_then(|a| a.parse().ok())
 }
 /// `allowedToVeinmine`: the plan for breaking `block` at `pos`, or None.
-fn allowed(ctx: &Ctx, uuid: u128, name: &str, sneaking: bool, game_mode: i32, pos: [i32; 3], block: &str) -> Option<Plan> {
+fn allowed(
+    ctx: &Ctx,
+    uuid: u128,
+    name: &str,
+    sneaking: bool,
+    game_mode: i32,
+    pos: [i32; 3],
+    block: &str,
+) -> Option<Plan> {
     if game_mode == 1 {
         return None;
     }
@@ -140,13 +207,26 @@ fn allowed(ctx: &Ctx, uuid: u128, name: &str, sneaking: bool, game_mode: i32, po
         return None;
     }
     let now = now_ms();
-    if COOLDOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(&uuid)).is_some_and(|until| *until > now) {
+    if COOLDOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|m| m.get(&uuid))
+        .is_some_and(|until| *until > now)
+    {
         return None;
     }
     let (tool, damage) = held(ctx, uuid);
     if settings.need_correct_tool {
         let pick = tag_set(ctx, "block", "minecraft:mineable/pickaxe");
-        let inc = |tier: &str| (*tag_set(ctx, "block", &format!("minecraft:incorrect_for_{tier}_tool"))).clone();
+        let inc = |tier: &str| {
+            (*tag_set(
+                ctx,
+                "block",
+                &format!("minecraft:incorrect_for_{tier}_tool"),
+            ))
+            .clone()
+        };
         if vein::drops_empty(block, &tool, &pick, &inc) {
             return None;
         }
@@ -157,17 +237,31 @@ fn allowed(ctx: &Ctx, uuid: u128, name: &str, sneaking: bool, game_mode: i32, po
     if settings.decrease_durability && vein::remaining(&tool, damage) <= 1 {
         return None;
     }
-    let targets = if is_group && !settings.separate_group_mining { group_blocks } else { std::iter::once(block.to_owned()).collect() };
+    let targets = if is_group && !settings.separate_group_mining {
+        group_blocks
+    } else {
+        std::iter::once(block.to_owned()).collect()
+    };
     Some(Plan { settings, targets })
 }
 
 fn try_vein(ctx: &mut Ctx, pos: [i32; 3]) {
-    let Some(p) = ctx.try_player().cloned() else { return };
-    if !enabled(ctx) || IN_VEIN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.contains(&p.uuid)) {
+    let Some(p) = ctx.try_player().cloned() else {
+        return;
+    };
+    if !enabled(ctx)
+        || IN_VEIN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|s| s.contains(&p.uuid))
+    {
         return;
     }
     let block = ctx.host.block(pos);
-    let Some(plan) = allowed(ctx, p.uuid, &p.name, p.sneaking, p.game_mode, pos, &block) else { return };
+    let Some(plan) = allowed(ctx, p.uuid, &p.name, p.sneaking, p.game_mode, pos, &block) else {
+        return;
+    };
     let targets = plan.targets.clone();
     let s = plan.settings.clone();
     let hits = {
@@ -181,32 +275,59 @@ fn try_vein(ctx: &mut Ctx, pos: [i32; 3]) {
         )
     };
     if s.cooldown > 0 {
-        COOLDOWN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(p.uuid, now_ms() + s.cooldown as u64 * 50);
+        COOLDOWN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert_with(HashMap::new)
+            .insert(p.uuid, now_ms() + s.cooldown as u64 * 50);
     }
     if s.debug {
-        ctx.tell(p.uuid, format!("Veinmining {} blocks of {block}", hits.len()));
+        ctx.tell(
+            p.uuid,
+            format!("Veinmining {} blocks of {block}", hits.len()),
+        );
     }
     for (q, layer) in hits.into_iter().filter(|(q, _)| *q != pos) {
         let (uuid, targets, s) = (p.uuid, plan.targets.clone(), plan.settings.clone());
-        ctx.run_later(1 + (s.delay.max(0) as u64) * layer as u64, move |c| break_one(c, uuid, q, &targets, &s));
+        ctx.run_later(1 + (s.delay.max(0) as u64) * layer as u64, move |c| {
+            break_one(c, uuid, q, &targets, &s)
+        });
     }
 }
 /// `triggerBreaking`: the block must still be a target, ripe, and the tool must have durability left.
 fn break_one(ctx: &mut Ctx, uuid: u128, q: [i32; 3], targets: &BTreeSet<String>, s: &Settings) {
-    let Some(p) = ctx.online().into_iter().find(|p| p.uuid == uuid) else { return };
-    if p.game_mode == 1 || !targets.contains(&ctx.host.block(q)) || !vein::mature(&ctx.host.block(q), age_of(ctx, q)) {
+    let Some(p) = ctx.online().into_iter().find(|p| p.uuid == uuid) else {
+        return;
+    };
+    if p.game_mode == 1
+        || !targets.contains(&ctx.host.block(q))
+        || !vein::mature(&ctx.host.block(q), age_of(ctx, q))
+    {
         return;
     }
     let (tool, damage) = held(ctx, uuid);
     if s.decrease_durability && vein::remaining(&tool, damage) <= 1 {
         return;
     }
-    if s.hunger_per_block > 0.0 && ctx.host.player_food(uuid).is_some_and(|(food, sat, _)| food == 0 && sat == 0.0) {
+    if s.hunger_per_block > 0.0
+        && ctx
+            .host
+            .player_food(uuid)
+            .is_some_and(|(food, sat, _)| food == 0 && sat == 0.0)
+    {
         return;
     }
-    IN_VEIN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).insert(uuid);
+    IN_VEIN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashSet::new)
+        .insert(uuid);
     ctx.host.player_break_block(uuid, q, false);
-    IN_VEIN.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashSet::new).remove(&uuid);
+    IN_VEIN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashSet::new)
+        .remove(&uuid);
 }
 
 // ---------------- commands ----------------
@@ -230,7 +351,12 @@ fn parse_value(old: &Value, text: &str) -> Option<Value> {
         Value::Bool(_) => text.parse::<bool>().ok().map(Value::Bool),
         Value::Number(n) if n.is_i64() => text.parse::<i64>().ok().map(|v| j!(v)),
         Value::Number(_) => text.parse::<f64>().ok().map(|v| j!(v)),
-        _ => text.parse::<bool>().map(Value::Bool).ok().or_else(|| text.parse::<i64>().map(|v| j!(v)).ok()).or_else(|| text.parse::<f64>().map(|v| j!(v)).ok()),
+        _ => text
+            .parse::<bool>()
+            .map(Value::Bool)
+            .ok()
+            .or_else(|| text.parse::<i64>().map(|v| j!(v)).ok())
+            .or_else(|| text.parse::<f64>().map(|v| j!(v)).ok()),
     }
 }
 fn show(v: &Value) -> String {
@@ -241,7 +367,13 @@ fn show(v: &Value) -> String {
     }
 }
 /// `settings <key> [value]` on `obj` (settings.json, its `client` object or a group's `override`).
-fn setting_cmd(ctx: &mut Ctx, store: &str, path: &[&str], name: &str, value: Option<&str>) -> CmdResult {
+fn setting_cmd(
+    ctx: &mut Ctx,
+    store: &str,
+    path: &[&str],
+    name: &str,
+    value: Option<&str>,
+) -> CmdResult {
     let mut root = ctx.get(store).unwrap_or(Value::Null);
     let mut cur = &mut root;
     for k in path {
@@ -253,14 +385,19 @@ fn setting_cmd(ctx: &mut Ctx, store: &str, path: &[&str], name: &str, value: Opt
     match value {
         None => {
             let v = cur.get(name).cloned().unwrap_or(Value::Null);
-            let line = if v.is_null() { format!("{}{}{}", "§a", name, err(" is not set")) } else { format!("§a{name} is currently set to §a{}", show(&v)) };
+            let line = if v.is_null() {
+                format!("{}{}{}", "§a", name, err(" is not set"))
+            } else {
+                format!("§a{name} is currently set to §a{}", show(&v))
+            };
             ctx.reply(line);
         }
         Some(text) => {
             let new = if text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("null") {
                 Value::Null
             } else {
-                parse_value(cur.get(name).unwrap_or(&Value::Null), text).ok_or_else(|| format!("'{text}' is not a valid value for {name}"))?
+                parse_value(cur.get(name).unwrap_or(&Value::Null), text)
+                    .ok_or_else(|| format!("'{text}' is not a valid value for {name}"))?
             };
             cur[name] = new.clone();
             ctx.set(store, root)?;
@@ -271,14 +408,64 @@ fn setting_cmd(ctx: &mut Ctx, store: &str, path: &[&str], name: &str, value: Opt
 }
 fn presets() -> Vec<(&'static str, Vec<&'static str>, Vec<&'static str>, Value)> {
     vec![
-        ("Logs", vec!["#minecraft:logs", "minecraft:mushroom_stem", "minecraft:brown_mushroom_block", "minecraft:red_mushroom_block"], vec!["#minecraft:axes"], Value::Null),
-        ("Leaves", vec!["#minecraft:leaves"], vec!["#minecraft:hoes", "minecraft:shears"], Value::Null),
+        (
+            "Logs",
+            vec![
+                "#minecraft:logs",
+                "minecraft:mushroom_stem",
+                "minecraft:brown_mushroom_block",
+                "minecraft:red_mushroom_block",
+            ],
+            vec!["#minecraft:axes"],
+            Value::Null,
+        ),
+        (
+            "Leaves",
+            vec!["#minecraft:leaves"],
+            vec!["#minecraft:hoes", "minecraft:shears"],
+            Value::Null,
+        ),
         ("Crops", vec!["#minecraft:crops"], vec![], Value::Null),
-        ("ConcretePowder", vec!["#minecraft:concrete_powder"], vec!["#minecraft:shovels"], Value::Null),
-        ("Terracotta", vec!["#minecraft:terracotta"], vec!["#minecraft:pickaxes"], Value::Null),
-        ("Grassy", vec!["#minecraft:edible_for_sheep", "minecraft:tall_grass", "minecraft:large_fern", "minecraft:bush", "minecraft:dead_bush"], vec![], j!({"maxChain": 50, "searchRadius": 3})),
-        ("Stones", vec!["#minecraft:base_stone_overworld", "minecraft:cobblestone", "minecraft:cobbled_deepslate"], vec!["#minecraft:pickaxes"], Value::Null),
-        ("NetherStones", vec!["#minecraft:base_stone_nether", "minecraft:smooth_basalt"], vec!["#minecraft:pickaxes"], Value::Null),
+        (
+            "ConcretePowder",
+            vec!["#minecraft:concrete_powder"],
+            vec!["#minecraft:shovels"],
+            Value::Null,
+        ),
+        (
+            "Terracotta",
+            vec!["#minecraft:terracotta"],
+            vec!["#minecraft:pickaxes"],
+            Value::Null,
+        ),
+        (
+            "Grassy",
+            vec![
+                "#minecraft:edible_for_sheep",
+                "minecraft:tall_grass",
+                "minecraft:large_fern",
+                "minecraft:bush",
+                "minecraft:dead_bush",
+            ],
+            vec![],
+            j!({"maxChain": 50, "searchRadius": 3}),
+        ),
+        (
+            "Stones",
+            vec![
+                "#minecraft:base_stone_overworld",
+                "minecraft:cobblestone",
+                "minecraft:cobbled_deepslate",
+            ],
+            vec!["#minecraft:pickaxes"],
+            Value::Null,
+        ),
+        (
+            "NetherStones",
+            vec!["#minecraft:base_stone_nether", "minecraft:smooth_basalt"],
+            vec!["#minecraft:pickaxes"],
+            Value::Null,
+        ),
     ]
 }
 fn new_group(name: &str, blocks: &[&str], tools: &[&str], over: Value) -> Value {
@@ -295,7 +482,13 @@ fn new_group(name: &str, blocks: &[&str], tools: &[&str], over: Value) -> Value 
 }
 fn groups_cmd(ctx: &mut Ctx, a: &[&str]) -> CmdResult {
     let mut gs = groups(ctx);
-    let find = |gs: &Vec<Value>, n: &str| gs.iter().position(|g| g["name"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(n)));
+    let find = |gs: &Vec<Value>, n: &str| {
+        gs.iter().position(|g| {
+            g["name"]
+                .as_str()
+                .is_some_and(|x| x.eq_ignore_ascii_case(n))
+        })
+    };
     match a.first().copied() {
         None | Some("list") => {
             if gs.is_empty() {
