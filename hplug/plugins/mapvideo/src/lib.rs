@@ -1,4 +1,4 @@
-use hplug::{json, Action, Args, CmdResult, Ctx, Damage, Plugin};
+use hplug::{Action, Args, CmdResult, Ctx, Damage, Plugin, json};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -82,7 +82,10 @@ impl WallConfig {
             cfg.intro_skip_slot = v as u32;
         }
         if let Some(arr) = ctx.get("map_ids").and_then(|v| v.as_array().cloned()) {
-            let ids: Vec<i32> = arr.iter().filter_map(|x| x.as_i64().map(|n| n as i32)).collect();
+            let ids: Vec<i32> = arr
+                .iter()
+                .filter_map(|x| x.as_i64().map(|n| n as i32))
+                .collect();
             if !ids.is_empty() {
                 cfg.map_ids = ids;
             }
@@ -92,9 +95,10 @@ impl WallConfig {
         }
         if let Some(cam) = ctx.get("intro_camera").and_then(|v| v.as_array().cloned())
             && cam.len() >= 3
-                && let (Some(x), Some(y), Some(z)) = (cam[0].as_f64(), cam[1].as_f64(), cam[2].as_f64()) {
-                    cfg.intro_camera = [x, y, z];
-                }
+            && let (Some(x), Some(y), Some(z)) = (cam[0].as_f64(), cam[1].as_f64(), cam[2].as_f64())
+        {
+            cfg.intro_camera = [x, y, z];
+        }
         if let Some(v) = ctx.get("intro_yaw").and_then(|v| v.as_f64()) {
             cfg.intro_yaw = v as f32;
         }
@@ -103,13 +107,21 @@ impl WallConfig {
         }
         if let Some(orig) = ctx.get("wall_origin").and_then(|v| v.as_array().cloned())
             && orig.len() >= 3
-                && let (Some(x), Some(y), Some(z)) = (orig[0].as_f64(), orig[1].as_f64(), orig[2].as_f64()) {
-                    cfg.wall_origin = [x, y, z];
-                }
-        if let Some(s) = ctx.get("frame_cache_dir").and_then(|v| v.as_str().map(str::to_string)) {
+            && let (Some(x), Some(y), Some(z)) =
+                (orig[0].as_f64(), orig[1].as_f64(), orig[2].as_f64())
+        {
+            cfg.wall_origin = [x, y, z];
+        }
+        if let Some(s) = ctx
+            .get("frame_cache_dir")
+            .and_then(|v| v.as_str().map(str::to_string))
+        {
             cfg.frame_cache_dir = s;
         }
-        if let Some(s) = ctx.get("wall_dimension").and_then(|v| v.as_str().map(str::to_string)) {
+        if let Some(s) = ctx
+            .get("wall_dimension")
+            .and_then(|v| v.as_str().map(str::to_string))
+        {
             cfg.wall_dimension = s;
         }
         if let Some(v) = ctx.get("view_distance").and_then(|v| v.as_f64()) {
@@ -151,7 +163,12 @@ impl WallConfig {
             candidates.push(dir.join("hplug").join("mapvideo").join(&raw));
             candidates.push(dir.join("hplug").join(&raw));
         }
-        candidates.iter().find(|c| c.is_dir()).cloned().or_else(|| candidates.into_iter().next()).unwrap_or(raw)
+        candidates
+            .iter()
+            .find(|c| c.is_dir())
+            .cloned()
+            .or_else(|| candidates.into_iter().next())
+            .unwrap_or(raw)
     }
 }
 
@@ -163,7 +180,6 @@ pub struct FrameStore {
     position_data: Vec<Vec<u8>>,
     frame_counts: Vec<usize>,
 }
-
 
 impl FrameStore {
     pub fn load_all(&mut self, cache_dir: &std::path::Path, positions: usize) {
@@ -224,7 +240,14 @@ impl FrameStore {
         Some(out)
     }
 
-    pub fn pixel(&self, position: usize, frame_index: usize, x: usize, y: usize, rotation: u8) -> u8 {
+    pub fn pixel(
+        &self,
+        position: usize,
+        frame_index: usize,
+        x: usize,
+        y: usize,
+        rotation: u8,
+    ) -> u8 {
         if !self.has_data(position) {
             return 0;
         }
@@ -373,8 +396,12 @@ fn lock_player(ctx: &mut Ctx, uuid: u128, name: &str, duration_ticks: u64, cfg: 
     });
 
     // Freeze motion via Slowness 255 & Jump Boost 128 (proven HorizonsAuth pattern)
-    ctx.console(format!("effect give {name} minecraft:slowness 120 255 true"));
-    ctx.console(format!("effect give {name} minecraft:jump_boost 120 128 true"));
+    ctx.console(format!(
+        "effect give {name} minecraft:slowness 120 255 true"
+    ));
+    ctx.console(format!(
+        "effect give {name} minecraft:jump_boost 120 128 true"
+    ));
     ctx.console(format!("gamemode spectator {name}"));
 
     let cam = cfg.intro_camera;
@@ -388,7 +415,10 @@ fn lock_player(ctx: &mut Ctx, uuid: u128, name: &str, duration_ticks: u64, cfg: 
         "item replace entity {name} hotbar.{} with minecraft:paper[minecraft:custom_name={{text:\"Skip Intro\",color:\"yellow\",italic:false}},minecraft:custom_data={{mapvideo_skip:1b}}] 1",
         cfg.intro_skip_slot.min(8)
     ));
-    ctx.tell(uuid, "§eViewing intro video. Select skip item or type /mapvideo skip to skip.");
+    ctx.tell(
+        uuid,
+        "§eViewing intro video. Select skip item or type /mapvideo skip to skip.",
+    );
 }
 
 fn unlock_player(ctx: &mut Ctx, uuid: u128, name: &str, skipped: bool) {
@@ -401,7 +431,9 @@ fn unlock_player(ctx: &mut Ctx, uuid: u128, name: &str, skipped: bool) {
     ctx.console(format!("effect clear {name} minecraft:jump_boost"));
     ctx.console(format!("gamemode survival {name}"));
     ctx.console(format!("title {name} clear"));
-    ctx.console(format!("clear {name} minecraft:paper[minecraft:custom_data={{mapvideo_skip:1b}}]"));
+    ctx.console(format!(
+        "clear {name} minecraft:paper[minecraft:custom_data={{mapvideo_skip:1b}}]"
+    ));
 
     if skipped {
         ctx.tell(uuid, "§7Intro skipped.");
@@ -454,7 +486,10 @@ fn handle_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
         // `/mapvideo maptest <map_id> [colour 0-255]`: sends one solid 128x128 frame to the sender through Host::send_map
         // (horizon-rust/horizon#9592, merged); playback uses the same call through HostMapSink.
         "maptest" => {
-            let id: i32 = args.get(1).and_then(|s| s.parse().ok()).ok_or("Usage: /mapvideo maptest <map_id> [colour]")?;
+            let id: i32 = args
+                .get(1)
+                .and_then(|s| s.parse().ok())
+                .ok_or("Usage: /mapvideo maptest <map_id> [colour]")?;
             let colour: u8 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(36);
             let uuid = ctx.player_uuid().ok_or("Players only.")?;
             let ok = ctx.host.send_map(uuid, id, &vec![colour; 128 * 128]);
@@ -464,7 +499,10 @@ fn handle_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
         }
         "viewdistance" => {
             let mut cfg = WallConfig::from_ctx(ctx);
-            let v: f64 = args.get(1).and_then(|s| s.parse().ok()).ok_or("Usage: /mapvideo viewdistance <blocks, 0 = whole dimension>")?;
+            let v: f64 = args
+                .get(1)
+                .and_then(|s| s.parse().ok())
+                .ok_or("Usage: /mapvideo viewdistance <blocks, 0 = whole dimension>")?;
             cfg.view_distance = v.max(0.0);
             cfg.save(ctx);
             with_state(|s| s.sent.clear());
@@ -476,7 +514,10 @@ fn handle_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
             cfg.wall_dimension = match args.get(1) {
                 Some(d) if d.contains(':') => d.clone(),
                 Some(d) => format!("minecraft:{d}"),
-                None => ctx.try_player().map(|p| p.dimension.clone()).ok_or("Usage: /mapvideo dimension <id>")?,
+                None => ctx
+                    .try_player()
+                    .map(|p| p.dimension.clone())
+                    .ok_or("Usage: /mapvideo dimension <id>")?,
             };
             cfg.save(ctx);
             ctx.reply(format!("§aWall dimension set to {}.", cfg.wall_dimension));
@@ -485,10 +526,17 @@ fn handle_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
         "setorigin" => {
             let mut cfg = WallConfig::from_ctx(ctx);
             let p = ctx.try_player().ok_or("Players only.")?;
-            cfg.wall_origin = [p.position[0].floor(), p.position[1].floor(), p.position[2].floor()];
+            cfg.wall_origin = [
+                p.position[0].floor(),
+                p.position[1].floor(),
+                p.position[2].floor(),
+            ];
             cfg.wall_dimension = p.dimension.clone();
             cfg.save(ctx);
-            ctx.reply(format!("§aWall origin set to {:?} in {}.", cfg.wall_origin, cfg.wall_dimension));
+            ctx.reply(format!(
+                "§aWall origin set to {:?} in {}.",
+                cfg.wall_origin, cfg.wall_dimension
+            ));
             Ok(())
         }
         "rotate" => cmd_rotate(ctx, args),
@@ -519,8 +567,16 @@ fn handle_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
 fn cmd_status(ctx: &mut Ctx) -> CmdResult {
     let cfg = WallConfig::from_ctx(ctx);
     let (playing, frame, blits, loaded_positions, locked_count) = with_state(|s| {
-        let loaded = (0..cfg.positions()).filter(|&p| s.store.has_data(p)).count();
-        (s.clock.playing, s.clock.current_frame, s.clock.blit_count, loaded, s.locked.len())
+        let loaded = (0..cfg.positions())
+            .filter(|&p| s.store.has_data(p))
+            .count();
+        (
+            s.clock.playing,
+            s.clock.current_frame,
+            s.clock.blit_count,
+            loaded,
+            s.locked.len(),
+        )
     });
     let assigned_count = cfg.map_ids.iter().filter(|&&id| id >= 0).count();
 
@@ -580,7 +636,12 @@ fn cmd_assign(ctx: &mut Ctx, args: &Args) -> CmdResult {
     let mut cfg = WallConfig::from_ctx(ctx);
     let pos_idx = match args.get(1).and_then(|s| s.parse::<usize>().ok()) {
         Some(p) if p < cfg.positions() => p,
-        _ => return Err(format!("Position must be 0 to {}.", cfg.positions().saturating_sub(1))),
+        _ => {
+            return Err(format!(
+                "Position must be 0 to {}.",
+                cfg.positions().saturating_sub(1)
+            ));
+        }
     };
 
     let map_id = match args.get(2).and_then(|s| s.parse::<i32>().ok()) {
@@ -596,7 +657,9 @@ fn cmd_assign(ctx: &mut Ctx, args: &Args) -> CmdResult {
     }
     cfg.map_ids[pos_idx] = map_id;
     cfg.save(ctx);
-    ctx.reply(format!("§aAssigned map #{map_id} to wall position {pos_idx}."));
+    ctx.reply(format!(
+        "§aAssigned map #{map_id} to wall position {pos_idx}."
+    ));
     Ok(())
 }
 
@@ -665,7 +728,11 @@ fn cmd_preprocess(ctx: &mut Ctx) -> CmdResult {
         s.loaded = true;
         s.sent.clear();
     });
-    let loaded = with_state(|s| (0..cfg.positions()).filter(|&p| s.store.has_data(p)).count());
+    let loaded = with_state(|s| {
+        (0..cfg.positions())
+            .filter(|&p| s.store.has_data(p))
+            .count()
+    });
     ctx.reply(format!(
         "§aChecked frame cache in '{}': {}/{} positions loaded.",
         cache_path.display(),
@@ -687,8 +754,17 @@ fn cmd_lock(ctx: &mut Ctx, args: &Args) -> CmdResult {
     let max_frames = with_state(|s| s.store.max_frame_count()).max(380);
     let duration_ticks = ((max_frames as f64 / cfg.target_fps as f64) * 20.0).round() as u64;
 
-    lock_player(ctx, target_uuid, &target_name, duration_ticks.max(100), &cfg);
-    ctx.reply(format!("§aLocked {} into intro ({} ticks).", target_name, duration_ticks));
+    lock_player(
+        ctx,
+        target_uuid,
+        &target_name,
+        duration_ticks.max(100),
+        &cfg,
+    );
+    ctx.reply(format!(
+        "§aLocked {} into intro ({} ticks).",
+        target_name, duration_ticks
+    ));
     Ok(())
 }
 
@@ -710,9 +786,11 @@ fn cmd_unlock(ctx: &mut Ctx, args: &Args) -> CmdResult {
 // ---------------------------------------------------------------------------
 pub fn plugin() -> Plugin {
     Plugin::new("mapvideo")
-        .command("mapvideo [sub:word] [arg:word] [val:word]", 0, |ctx, args| {
-            handle_command(ctx, args)
-        })
+        .command(
+            "mapvideo [sub:word] [arg:word] [val:word]",
+            0,
+            |ctx, args| handle_command(ctx, args),
+        )
         // no `/mv` alias: that is Multiverse's (the worlds plugin) on the live server
         .on_join(|ctx| {
             let cfg = WallConfig::from_ctx(ctx);
@@ -723,7 +801,8 @@ pub fn plugin() -> Plugin {
                 let uuid = p.uuid;
                 let name = p.name.clone();
                 let max_frames = with_state(|s| s.store.max_frame_count()).max(380);
-                let duration_ticks = ((max_frames as f64 / cfg.target_fps as f64) * 20.0).round() as u64;
+                let duration_ticks =
+                    ((max_frames as f64 / cfg.target_fps as f64) * 20.0).round() as u64;
                 lock_player(ctx, uuid, &name, duration_ticks.max(100), &cfg);
             }
         })
@@ -738,28 +817,27 @@ pub fn plugin() -> Plugin {
         // Movement & action gating while locked
         .on_action(|ctx, a: &Action| {
             if let Some(u) = ctx.player_uuid()
-                && is_locked(u) {
-                    // Using the skip paper ends the intro (Paper: the PDC-tagged skip item).
-                    if let Action::UseItem { item } = a
-                        && item == "minecraft:paper" {
-                            let name = ctx.sender_name();
-                            unlock_player(ctx, u, &name, true);
-                        }
-                    return true; // Cancel action while locked
+                && is_locked(u)
+            {
+                // Using the skip paper ends the intro (Paper: the PDC-tagged skip item).
+                if let Action::UseItem { item } = a
+                    && item == "minecraft:paper"
+                {
+                    let name = ctx.sender_name();
+                    unlock_player(ctx, u, &name, true);
                 }
+                return true; // Cancel action while locked
+            }
             // Protect wall frames from interaction
             if let Action::InteractEntity { kind, .. } = a
-                && (kind == "minecraft:item_frame" || kind == "minecraft:glow_item_frame") {
-                    return true;
-                }
+                && (kind == "minecraft:item_frame" || kind == "minecraft:glow_item_frame")
+            {
+                return true;
+            }
             false
         })
-        .on_block_break(|ctx, _| {
-            ctx.player_uuid().is_some_and(is_locked)
-        })
-        .on_interact(|ctx, _, _| {
-            ctx.player_uuid().is_some_and(is_locked)
-        })
+        .on_block_break(|ctx, _| ctx.player_uuid().is_some_and(is_locked))
+        .on_interact(|ctx, _, _| ctx.player_uuid().is_some_and(is_locked))
         .on_attack(|ctx, _entity_id, kind| {
             if ctx.player_uuid().is_some_and(is_locked) {
                 return true;
@@ -770,9 +848,7 @@ pub fn plugin() -> Plugin {
             }
             false
         })
-        .on_damage(|d: &Damage| {
-            d.victim_player.is_some_and(is_locked)
-        })
+        .on_damage(|d: &Damage| d.victim_player.is_some_and(is_locked))
         // Periodic ticker: advances wall clock and checks intro timeouts
         .every(1, |ctx| {
             let cfg = WallConfig::from_ctx(ctx);
@@ -805,8 +881,17 @@ pub fn plugin() -> Plugin {
                     s.store.load_all(&path, cfg.positions());
                     s.loaded = true;
                 });
-                let n = with_state(|s| (0..cfg.positions()).filter(|&p| s.store.has_data(p)).count());
-                ctx.log(format!("frame cache {}: {}/{} positions loaded", path.display(), n, cfg.positions()));
+                let n = with_state(|s| {
+                    (0..cfg.positions())
+                        .filter(|&p| s.store.has_data(p))
+                        .count()
+                });
+                ctx.log(format!(
+                    "frame cache {}: {}/{} positions loaded",
+                    path.display(),
+                    n,
+                    cfg.positions()
+                ));
             }
 
             // Advance wall playback
@@ -827,7 +912,11 @@ pub fn plugin() -> Plugin {
                     .into_iter()
                     .filter(|p| p.dimension == cfg.wall_dimension)
                     .filter(|p| {
-                        let d = [p.position[0] - o[0], p.position[1] - o[1], p.position[2] - o[2]];
+                        let d = [
+                            p.position[0] - o[0],
+                            p.position[1] - o[1],
+                            p.position[2] - o[2],
+                        ];
                         cfg.view_distance <= 0.0 || d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= r2
                     })
                     .map(|p| p.uuid)
@@ -847,17 +936,22 @@ pub fn plugin() -> Plugin {
                             return None;
                         }
                         let key = (frame_idx % count, cfg.rotation);
-                        s.store.frame(pos, frame_idx, cfg.rotation).map(|c| (key, c))
+                        s.store
+                            .frame(pos, frame_idx, cfg.rotation)
+                            .map(|c| (key, c))
                     }) else {
                         continue;
                     };
                     for &viewer in &viewers {
-                        let fresh = with_state(|s| s.sent.get(&viewer).and_then(|m| m.get(&map_id)) != Some(&key));
+                        let fresh = with_state(|s| {
+                            s.sent.get(&viewer).and_then(|m| m.get(&map_id)) != Some(&key)
+                        });
                         if !fresh {
                             continue;
                         }
                         // take the sink out so the state lock is not held while the Host sends
-                        let sink = with_state(|s| std::mem::replace(&mut s.sink, Box::new(NoOpMapSink)));
+                        let sink =
+                            with_state(|s| std::mem::replace(&mut s.sink, Box::new(NoOpMapSink)));
                         let ok = sink.write_frame(ctx, viewer, map_id, &colors);
                         with_state(|s| {
                             s.sink = sink;
