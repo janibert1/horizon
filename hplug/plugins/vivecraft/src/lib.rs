@@ -64,7 +64,15 @@ fn st<T>(f: impl FnOnce(&mut St) -> T) -> T {
     f(g.get_or_insert_with(|| {
         let mut lang = parse_lang(EN_US);
         lang.extend(parse_lang(SPIGOT_EN_US));
-        St { cfg: Config::defaults(), min_version: ViveVersion::unknown(), lang, players: HashMap::new(), pending: HashMap::new(), nopvp: HashMap::new(), loaded: false }
+        St {
+            cfg: Config::defaults(),
+            min_version: ViveVersion::unknown(),
+            lang,
+            players: HashMap::new(),
+            pending: HashMap::new(),
+            nopvp: HashMap::new(),
+            loaded: false,
+        }
     }))
 }
 
@@ -72,7 +80,11 @@ fn parse_lang(text: &str) -> HashMap<String, String> {
     json::from_str::<Value>(text)
         .ok()
         .and_then(|v| v.as_object().cloned())
-        .map(|o| o.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_owned()))).collect())
+        .map(|o| {
+            o.into_iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_owned())))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -126,7 +138,13 @@ pub fn format_message(message: &str, player: &str, other: &[(&str, &str)]) -> St
 
 /// `NetworkUtils.kickIfNotAllowed`: the kick message, or None when the player may stay. `vive` is
 /// `(is VR, version)` for a Vivecraft player.
-pub fn kick_reason(cfg: &Config, min: &ViveVersion, is_op: bool, player: &str, vive: Option<(bool, &ViveVersion)>) -> Option<String> {
+pub fn kick_reason(
+    cfg: &Config,
+    min: &ViveVersion,
+    is_op: bool,
+    player: &str,
+    vive: Option<(bool, &ViveVersion)>,
+) -> Option<String> {
     let op_ok = cfg.b("general.allow_op") && is_op;
     if op_ok {
         return None;
@@ -139,7 +157,14 @@ pub fn kick_reason(cfg: &Config, min: &ViveVersion, is_op: bool, player: &str, v
     }
     if let Some((_, v)) = vive {
         if min.is_valid() && v.older_than(min) {
-            return Some(format_message(&cfg.s("messages.KickOutdatedViveVersion"), player, &[("&minVersion", &min.version_string()), ("&userVersion", &v.version_string())]));
+            return Some(format_message(
+                &cfg.s("messages.KickOutdatedViveVersion"),
+                player,
+                &[
+                    ("&minVersion", &min.version_string()),
+                    ("&userVersion", &v.version_string()),
+                ],
+            ));
         }
     }
     None
@@ -158,10 +183,19 @@ pub const NOPVP_NODES: [&str; 5] = [
 ];
 
 /// `DamageEvents.onPvP`: the two mode labels when this attack is cancelled, in the order the Java message names them.
-pub fn pvp_blocked(cfg: &Config, attacker: Mode, victim: Mode, perm_bits: u8) -> Option<(&'static str, &'static str)> {
+pub fn pvp_blocked(
+    cfg: &Config,
+    attacker: Mode,
+    victim: Mode,
+    perm_bits: u8,
+) -> Option<(&'static str, &'static str)> {
     let (a, v) = (attacker, victim);
     let has = |bit: u8| perm_bits & (1 << bit) != 0;
-    let (nonvr, seated, standing) = ("vivecraft.mode.nonVR", "vivecraft.mode.seatedVR", "vivecraft.mode.standingVR");
+    let (nonvr, seated, standing) = (
+        "vivecraft.mode.nonVR",
+        "vivecraft.mode.seatedVR",
+        "vivecraft.mode.standingVR",
+    );
     if (!a.0 && v.0 && v.1) || (!v.0 && a.0 && a.1) {
         return (!cfg.b("pvp.SEATEDVRvsNONVR") || has(4)).then_some((nonvr, seated));
     }
@@ -208,18 +242,27 @@ pub fn edit_group(doc: &mut Value, uuid: u128, name: &str, group: &str, add: boo
     }
     let players = doc["players"].as_object_mut().unwrap();
     // an existing entry (under the dashed uuid, the lowercase name or the compact uuid) is edited in place
-    let k = [key.clone(), name.to_lowercase(), format!("{uuid:032x}")].into_iter().find(|k| players.contains_key(k)).unwrap_or(key);
+    let k = [key.clone(), name.to_lowercase(), format!("{uuid:032x}")]
+        .into_iter()
+        .find(|k| players.contains_key(k))
+        .unwrap_or(key);
     let entry = players.entry(k).or_insert_with(|| json!({}));
     if entry.is_array() {
         // the old shape: a list of nodes
         *entry = json!({"nodes": entry.clone()});
     }
-    let groups = entry.as_object_mut().unwrap().entry("groups").or_insert_with(|| json!([]));
+    let groups = entry
+        .as_object_mut()
+        .unwrap()
+        .entry("groups")
+        .or_insert_with(|| json!([]));
     let mut list: Vec<Value> = groups.as_array().cloned().unwrap_or_default();
     if add {
         list.push(json!(group));
     } else {
-        list.retain(|g| g.as_str() != Some(group) && g.get("group").and_then(|x| x.as_str()) != Some(group));
+        list.retain(|g| {
+            g.as_str() != Some(group) && g.get("group").and_then(|x| x.as_str()) != Some(group)
+        });
     }
     *groups = Value::Array(list);
     true
@@ -238,7 +281,9 @@ fn mc_minor(version: &str) -> i32 {
 // ------------------------------------------------------------------------------------------------ sending
 
 fn send(ctx: &mut Ctx, to: u128, bytes: &[u8]) {
-    let _ = ctx.host.send_custom_payload_to_player(to, proto::CHANNEL, bytes);
+    let _ = ctx
+        .host
+        .send_custom_payload_to_player(to, proto::CHANNEL, bytes);
 }
 
 fn p_for(uuid: u128) -> Option<Vp> {
@@ -265,21 +310,33 @@ fn handshake_packets(cfg: &Config, vp: &Vp, groups_climb_ok: bool) -> Vec<Vec<u8
         out.push(worldscale_packet(cfg));
     }
     if cfg.b("settingOverrides.thirdPersonItems") {
-        out.push(proto::setting_override(&[("thirdPersonItems", "true".into())], false));
+        out.push(proto::setting_override(
+            &[("thirdPersonItems", "true".into())],
+            false,
+        ));
     }
     if cfg.b("settingOverrides.thirdPersonItemsCustom") {
-        out.push(proto::setting_override(&[("thirdPersonItemsCustom", "true".into())], false));
+        out.push(proto::setting_override(
+            &[("thirdPersonItemsCustom", "true".into())],
+            false,
+        ));
     }
     // crawling: Horizon has the crawl pose, so the packet is sent when the setting is on
     if cfg.b("crawling.enabled") {
         out.push(proto::toggle(id::CRAWL, true, net));
     }
     if proto::accepts(proto::OPTION_TOGGLE, net) {
-        out.push(proto::flag(id::ATTACK_WHILE_BLOCKING, cfg.b("vrChanges.allowAttacksWhileBlocking")));
+        out.push(proto::flag(
+            id::ATTACK_WHILE_BLOCKING,
+            cfg.b("vrChanges.allowAttacksWhileBlocking"),
+        ));
     }
     out.push(vr_switching_packet(cfg));
     if proto::accepts(proto::DUAL_WIELDING, net) {
-        out.push(proto::flag(id::DUAL_WIELDING, cfg.b("vrChanges.dualWielding")));
+        out.push(proto::flag(
+            id::DUAL_WIELDING,
+            cfg.b("vrChanges.dualWielding"),
+        ));
     }
     if proto::accepts(proto::SERVER_VR_CHANGES, net) {
         let ch = cfg.vr_changes();
@@ -306,7 +363,11 @@ fn climbey_packet(cfg: &Config, has_climb_perm: bool) -> Vec<u8> {
         mode = "DISABLED".into();
     }
     let blocks = (mode != "DISABLED").then(|| cfg.list("climbey.blocklist"));
-    proto::climbing(cfg.b("climbey.enabled"), blockmode_ordinal(&mode), blocks.as_deref())
+    proto::climbing(
+        cfg.b("climbey.enabled"),
+        blockmode_ordinal(&mode),
+        blocks.as_deref(),
+    )
 }
 fn survival_teleport_packet(cfg: &Config) -> Vec<u8> {
     proto::setting_override(
@@ -314,16 +375,28 @@ fn survival_teleport_packet(cfg: &Config) -> Vec<u8> {
             ("limitedTeleport", "true".into()),
             ("teleportLimitUp", cfg.i("teleport.upLimit").to_string()),
             ("teleportLimitDown", cfg.i("teleport.downLimit").to_string()),
-            ("teleportLimitHoriz", cfg.i("teleport.horizontalLimit").to_string()),
+            (
+                "teleportLimitHoriz",
+                cfg.i("teleport.horizontalLimit").to_string(),
+            ),
         ],
         !cfg.b("teleport.limitedSurvival"),
     )
 }
 fn worldscale_packet(cfg: &Config) -> Vec<u8> {
-    proto::setting_override(&[("worldScale.min", display(&cfg.get("worldScale.min"))), ("worldScale.max", display(&cfg.get("worldScale.max")))], !cfg.b("worldScale.limitRange"))
+    proto::setting_override(
+        &[
+            ("worldScale.min", display(&cfg.get("worldScale.min"))),
+            ("worldScale.max", display(&cfg.get("worldScale.max"))),
+        ],
+        !cfg.b("worldScale.limitRange"),
+    )
 }
 fn vr_switching_packet(cfg: &Config) -> Vec<u8> {
-    proto::flag(id::VR_SWITCHING, cfg.b("vrSwitching.enabled") && !cfg.b("general.vr_only"))
+    proto::flag(
+        id::VR_SWITCHING,
+        cfg.b("vrSwitching.enabled") && !cfg.b("general.vr_only"),
+    )
 }
 
 /// What a changed setting sends to every Vivecraft client (`ConfigValue.setPacketFunction`); None for the settings
@@ -331,16 +404,31 @@ fn vr_switching_packet(cfg: &Config) -> Vec<u8> {
 fn update_packet(cfg: &Config, path: &str, vp: &Vp, climb_perm: bool) -> Option<Vec<u8>> {
     let net = vp.net;
     match path {
-        "climbey.enabled" | "climbey.blockmode" | "climbey.blocklist" | "permissions.climbperm" => Some(climbey_packet(cfg, climb_perm)),
+        "climbey.enabled" | "climbey.blockmode" | "climbey.blocklist" | "permissions.climbperm" => {
+            Some(climbey_packet(cfg, climb_perm))
+        }
         "crawling.enabled" => Some(proto::toggle(id::CRAWL, cfg.b(path), net)),
         "teleport.enabled" => Some(proto::toggle(id::TELEPORT, cfg.b(path), net)),
-        "teleport.limitedSurvival" | "teleport.upLimit" | "teleport.downLimit" | "teleport.horizontalLimit" => Some(survival_teleport_packet(cfg)),
-        "worldScale.limitRange" | "worldScale.min" | "worldScale.max" => Some(worldscale_packet(cfg)),
-        "settingOverrides.thirdPersonItems" => Some(proto::setting_override(&[("thirdPersonItems", "true".into())], !cfg.b(path))),
-        "settingOverrides.thirdPersonItemsCustom" => Some(proto::setting_override(&[("thirdPersonItemsCustom", "true".into())], !cfg.b(path))),
+        "teleport.limitedSurvival"
+        | "teleport.upLimit"
+        | "teleport.downLimit"
+        | "teleport.horizontalLimit" => Some(survival_teleport_packet(cfg)),
+        "worldScale.limitRange" | "worldScale.min" | "worldScale.max" => {
+            Some(worldscale_packet(cfg))
+        }
+        "settingOverrides.thirdPersonItems" => Some(proto::setting_override(
+            &[("thirdPersonItems", "true".into())],
+            !cfg.b(path),
+        )),
+        "settingOverrides.thirdPersonItemsCustom" => Some(proto::setting_override(
+            &[("thirdPersonItemsCustom", "true".into())],
+            !cfg.b(path),
+        )),
         "vrSwitching.enabled" => Some(vr_switching_packet(cfg)),
         "vrChanges.dualWielding" => Some(proto::flag(id::DUAL_WIELDING, cfg.b(path))),
-        "vrChanges.allowAttacksWhileBlocking" => Some(proto::flag(id::ATTACK_WHILE_BLOCKING, cfg.b(path))),
+        "vrChanges.allowAttacksWhileBlocking" => {
+            Some(proto::flag(id::ATTACK_WHILE_BLOCKING, cfg.b(path)))
+        }
         _ => None,
     }
 }
@@ -366,7 +454,10 @@ fn load_config(ctx: &mut Ctx) {
         pairs = obj.into_iter().collect();
         from = "store";
     } else if let Some(dir) = ctx.server_dir() {
-        let p = dir.join("plugins").join("Vivecraft-Spigot-Extension").join("config.yml");
+        let p = dir
+            .join("plugins")
+            .join("Vivecraft-Spigot-Extension")
+            .join("config.yml");
         if let Ok(text) = std::fs::read_to_string(&p) {
             match config::yaml_pairs(&text) {
                 Ok(m) => {
@@ -392,7 +483,11 @@ fn load_config(ctx: &mut Ctx) {
 
 fn min_version_of(cfg: &Config) -> ViveVersion {
     let m = cfg.s("general.minViveVersion");
-    if m.is_empty() { ViveVersion::unknown() } else { ViveVersion::parse(&m) }
+    if m.is_empty() {
+        ViveVersion::unknown()
+    } else {
+        ViveVersion::parse(&m)
+    }
 }
 
 fn save_config(ctx: &mut Ctx) {
@@ -403,7 +498,11 @@ fn save_config(ctx: &mut Ctx) {
 // ------------------------------------------------------------------------------------------------ handlers
 
 fn is_op(ctx: &Ctx, uuid: u128) -> bool {
-    ctx.is_op(uuid) || ctx.online().iter().any(|p| p.uuid == uuid && p.permission >= 2)
+    ctx.is_op(uuid)
+        || ctx
+            .online()
+            .iter()
+            .any(|p| p.uuid == uuid && p.permission >= 2)
 }
 
 fn climb_perm(ctx: &Ctx, uuid: u128, name: &str) -> bool {
@@ -412,13 +511,25 @@ fn climb_perm(ctx: &Ctx, uuid: u128, name: &str) -> bool {
     !node.is_empty() && ctx.has_perm(uuid, name, node)
 }
 
-fn on_version(ctx: &mut Ctx, uuid: u128, name: String, version: String, vr: bool, max: i32, min: i32, legacy: bool) {
+fn on_version(
+    ctx: &mut Ctx,
+    uuid: u128,
+    name: String,
+    version: String,
+    vr: bool,
+    max: i32,
+    min: i32,
+    legacy: bool,
+) {
     let net = if legacy {
         proto::LEGACY
     } else if proto::MIN_SUPPORTED <= max && min <= proto::MAX_SUPPORTED {
         max.min(proto::MAX_SUPPORTED)
     } else {
-        ctx.tell(uuid, "Unsupported vivecraft version, VR features will not work");
+        ctx.tell(
+            uuid,
+            "Unsupported vivecraft version, VR features will not work",
+        );
         return;
     };
     let vp = Vp {
@@ -438,7 +549,9 @@ fn on_version(ctx: &mut Ctx, uuid: u128, name: String, version: String, vr: bool
         legacy: [None, None, None],
     };
     if st(|s| s.cfg.b("debug.debugLogging")) {
-        ctx.log(format!("player '{name}' joined with vivecraft '{version}' (network version {net}, VR {vr})"));
+        ctx.log(format!(
+            "player '{name}' joined with vivecraft '{version}' (network version {net}, VR {vr})"
+        ));
     }
     st(|s| s.players.insert(uuid, vp.clone()));
     let cp = climb_perm(ctx, uuid, &name);
@@ -450,18 +563,34 @@ fn on_version(ctx: &mut Ctx, uuid: u128, name: String, version: String, vr: bool
 }
 
 fn update_groups(ctx: &mut Ctx, uuid: u128, name: &str) {
-    let (enabled, vr_group, non_vr_group, vp) = st(|s| (s.cfg.b("permissions.groupsEnabled"), s.cfg.s("permissions.VRgroup"), s.cfg.s("permissions.NonVRgroup"), s.players.get(&uuid).map(|v| v.vr)));
+    let (enabled, vr_group, non_vr_group, vp) = st(|s| {
+        (
+            s.cfg.b("permissions.groupsEnabled"),
+            s.cfg.s("permissions.VRgroup"),
+            s.cfg.s("permissions.NonVRgroup"),
+            s.players.get(&uuid).map(|v| v.vr),
+        )
+    });
     if !enabled {
         return;
     }
     let mut doc = hplug::read_permissions(&*ctx.host);
     let mut changed = false;
-    for (group, want) in [(vr_group, vp == Some(true)), (non_vr_group, vp == Some(false))] {
+    for (group, want) in [
+        (vr_group, vp == Some(true)),
+        (non_vr_group, vp == Some(false)),
+    ] {
         if group.trim().is_empty() {
             continue;
         }
-        if doc.get("groups").and_then(|g| g.get(group.as_str())).is_none() {
-            ctx.log(format!("Couldn't change {name} in group {group}. Group may not exist!"));
+        if doc
+            .get("groups")
+            .and_then(|g| g.get(group.as_str()))
+            .is_none()
+        {
+            ctx.log(format!(
+                "Couldn't change {name} in group {group}. Group may not exist!"
+            ));
             continue;
         }
         changed |= edit_group(&mut doc, uuid, name, &group, want);
@@ -475,10 +604,26 @@ fn on_message(ctx: &mut Ctx, channel: &str, data: &[u8]) {
     if channel != proto::CHANNEL {
         return;
     }
-    let Some(uuid) = ctx.player_uuid() else { return };
-    let Some(msg) = proto::parse_c2s(data) else { return };
-    let name = ctx.online().into_iter().find(|p| p.uuid == uuid).map(|p| p.name).unwrap_or_default();
-    if let C2s::Version { version, vr, max, min, legacy } = msg {
+    let Some(uuid) = ctx.player_uuid() else {
+        return;
+    };
+    let Some(msg) = proto::parse_c2s(data) else {
+        return;
+    };
+    let name = ctx
+        .online()
+        .into_iter()
+        .find(|p| p.uuid == uuid)
+        .map(|p| p.name)
+        .unwrap_or_default();
+    if let C2s::Version {
+        version,
+        vr,
+        max,
+        min,
+        legacy,
+    } = msg
+    {
         return on_version(ctx, uuid, name, version, vr, max, min, legacy);
     }
     if !st(|s| s.players.contains_key(&uuid)) {
@@ -530,10 +675,20 @@ fn on_message(ctx: &mut Ctx, channel: &str, data: &[u8]) {
         }
         C2s::DamageDirection => set(uuid, |p| p.wants_damage_direction = true),
         C2s::LegacyHead { seated, pose } => legacy_data(ctx, uuid, 0, seated, pose),
-        C2s::LegacyController0 { left_handed, pose } => legacy_data(ctx, uuid, 1, left_handed, pose),
-        C2s::LegacyController1 { left_handed, pose } => legacy_data(ctx, uuid, 2, left_handed, pose),
+        C2s::LegacyController0 { left_handed, pose } => {
+            legacy_data(ctx, uuid, 1, left_handed, pose)
+        }
+        C2s::LegacyController1 { left_handed, pose } => {
+            legacy_data(ctx, uuid, 2, left_handed, pose)
+        }
         // climbing/jumping: the Java handler only resets fall distance and adds hunger; neither has an engine API
-        C2s::Climbing | C2s::Jumping | C2s::AimReset(_) | C2s::AimDir(_) | C2s::AimPos(_) | C2s::Unknown(_) | C2s::Version { .. } => {}
+        C2s::Climbing
+        | C2s::Jumping
+        | C2s::AimReset(_)
+        | C2s::AimDir(_)
+        | C2s::AimPos(_)
+        | C2s::Unknown(_)
+        | C2s::Version { .. } => {}
     }
 }
 
@@ -547,15 +702,32 @@ fn set(uuid: u128, f: impl FnOnce(&mut Vp)) {
 
 /// `handleLegacyData`: the three legacy packets make one state.
 fn legacy_data(ctx: &mut Ctx, uuid: u128, slot: usize, flag: bool, pose: proto::Pose) {
-    let pos = ctx.online().into_iter().find(|p| p.uuid == uuid).map(|p| p.position);
+    let pos = ctx
+        .online()
+        .into_iter()
+        .find(|p| p.uuid == uuid)
+        .map(|p| p.position);
     set(uuid, |p| {
         p.legacy[slot] = Some((flag, pose));
         if let [Some((seated, head)), Some((lh, main)), Some((_, off))] = p.legacy {
-            let mut state = VrState { seated, hmd: head, left_handed: lh, main, off, fbt: 0, trackers: vec![] };
+            let mut state = VrState {
+                seated,
+                hmd: head,
+                left_handed: lh,
+                main,
+                off,
+                fbt: 0,
+                trackers: vec![],
+            };
             if p.mc_minor < 16 {
                 if let Some(pos) = pos {
                     let neg = [-pos[0], -pos[1], -pos[2]];
-                    state = VrState { hmd: head.offset(neg), main: main.offset(neg), off: off.offset(neg), ..state };
+                    state = VrState {
+                        hmd: head.offset(neg),
+                        main: main.offset(neg),
+                        off: off.offset(neg),
+                        ..state
+                    };
                 }
             }
             p.state = Some(state);
@@ -567,14 +739,22 @@ fn legacy_data(ctx: &mut Ctx, uuid: u128, slot: usize, flag: bool, pose: proto::
 /// Vivecraft players in the same dimension within the tracking distance of `uuid` (not `uuid` itself).
 fn nearby(ctx: &Ctx, uuid: u128) -> Vec<u128> {
     let online = ctx.online();
-    let Some(me) = online.iter().find(|p| p.uuid == uuid) else { return vec![] };
+    let Some(me) = online.iter().find(|p| p.uuid == uuid) else {
+        return vec![];
+    };
     let dist = view_distance(ctx);
     st(|s| {
         online
             .iter()
-            .filter(|o| o.uuid != uuid && s.players.contains_key(&o.uuid) && o.dimension == me.dimension)
             .filter(|o| {
-                let d = [o.position[0] - me.position[0], o.position[1] - me.position[1], o.position[2] - me.position[2]];
+                o.uuid != uuid && s.players.contains_key(&o.uuid) && o.dimension == me.dimension
+            })
+            .filter(|o| {
+                let d = [
+                    o.position[0] - me.position[0],
+                    o.position[1] - me.position[1],
+                    o.position[2] - me.position[2],
+                ];
                 d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < dist * dist
             })
             .map(|o| o.uuid)
@@ -587,7 +767,12 @@ fn view_distance(ctx: &Ctx) -> f64 {
     let vd = ctx
         .server_dir()
         .and_then(|d| std::fs::read_to_string(d.join("server.properties")).ok())
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("view-distance=").and_then(|v| v.trim().parse::<f64>().ok())))
+        .and_then(|t| {
+            t.lines().find_map(|l| {
+                l.strip_prefix("view-distance=")
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+            })
+        })
         .unwrap_or(10.0);
     (vd + 1.0) * 16.0
 }
@@ -599,17 +784,33 @@ fn tick(ctx: &mut Ctx) {
     }
     let now = ctx.tick();
     // joins whose Vivecraft info had `messageAndKickDelay` ticks to arrive
-    let due: Vec<u128> = st(|s| s.pending.iter().filter(|(_, t)| now >= **t).map(|(u, _)| *u).collect());
+    let due: Vec<u128> = st(|s| {
+        s.pending
+            .iter()
+            .filter(|(_, t)| now >= **t)
+            .map(|(u, _)| *u)
+            .collect()
+    });
     for u in due {
         st(|s| s.pending.remove(&u));
         join_check(ctx, u);
     }
     // the state of each VR player to the Vivecraft players around it
     if st(|s| s.cfg.b("general.sendData")) {
-        let senders: Vec<(u128, Vp)> = st(|s| s.players.iter().filter(|(_, p)| p.vr && p.state.is_some()).map(|(u, p)| (*u, p.clone())).collect());
+        let senders: Vec<(u128, Vp)> = st(|s| {
+            s.players
+                .iter()
+                .filter(|(_, p)| p.vr && p.state.is_some())
+                .map(|(u, p)| (*u, p.clone()))
+                .collect()
+        });
         if !senders.is_empty() {
             let to_owner = st(|s| s.cfg.b("general.sendDataToOwner"));
-            let pos: HashMap<u128, [f64; 3]> = ctx.online().into_iter().map(|p| (p.uuid, p.position)).collect();
+            let pos: HashMap<u128, [f64; 3]> = ctx
+                .online()
+                .into_iter()
+                .map(|p| (p.uuid, p.position))
+                .collect();
             for (u, vp) in senders {
                 let Some(state) = &vp.state else { continue };
                 let mut targets = nearby(ctx, u);
@@ -618,9 +819,17 @@ fn tick(ctx: &mut Ctx) {
                 }
                 for t in targets {
                     let Some(rx) = p_for(t) else { continue };
-                    let (shown, offset) = if rx.net == proto::LEGACY && rx.mc_minor < 16 { (state.for_client(rx.net, pos.get(&u).copied()), true) } else { (state.for_client(rx.net, None), false) };
+                    let (shown, offset) = if rx.net == proto::LEGACY && rx.mc_minor < 16 {
+                        (state.for_client(rx.net, pos.get(&u).copied()), true)
+                    } else {
+                        (state.for_client(rx.net, None), false)
+                    };
                     let _ = offset;
-                    send(ctx, t, &proto::uber(u, &shown, vp.world_scale, vp.height_scale));
+                    send(
+                        ctx,
+                        t,
+                        &proto::uber(u, &shown, vp.world_scale, vp.height_scale),
+                    );
                 }
             }
         }
@@ -631,7 +840,12 @@ fn tick(ctx: &mut Ctx) {
 }
 
 fn refresh_pvp_perms(ctx: &mut Ctx) {
-    let vive: Vec<(u128, String)> = st(|s| s.players.iter().map(|(u, p)| (*u, p.name.clone())).collect());
+    let vive: Vec<(u128, String)> = st(|s| {
+        s.players
+            .iter()
+            .map(|(u, p)| (*u, p.name.clone()))
+            .collect()
+    });
     // every online player can be attacked, so cache all of them
     let online = ctx.online();
     let _ = vive;
@@ -640,7 +854,13 @@ fn refresh_pvp_perms(ctx: &mut Ctx) {
     for p in &online {
         let env = hplug::perm_env_for(&*ctx.host, &doc, p.uuid);
         let b = hplug::with_perm_env(env, || {
-            NOPVP_NODES.iter().enumerate().fold(0u8, |acc, (i, n)| if hplug::permission_matches(&doc, p.uuid, &p.name, n) { acc | (1 << i) } else { acc })
+            NOPVP_NODES.iter().enumerate().fold(0u8, |acc, (i, n)| {
+                if hplug::permission_matches(&doc, p.uuid, &p.name, n) {
+                    acc | (1 << i)
+                } else {
+                    acc
+                }
+            })
         });
         bits.insert(p.uuid, b);
     }
@@ -648,11 +868,19 @@ fn refresh_pvp_perms(ctx: &mut Ctx) {
 }
 
 fn join_check(ctx: &mut Ctx, uuid: u128) {
-    let Some(rec) = ctx.online().into_iter().find(|p| p.uuid == uuid) else { return };
+    let Some(rec) = ctx.online().into_iter().find(|p| p.uuid == uuid) else {
+        return;
+    };
     let vp = p_for(uuid);
     let (cfg, min) = st(|s| (s.cfg.clone(), s.min_version.clone()));
     let op = is_op(ctx, uuid);
-    if let Some(reason) = kick_reason(&cfg, &min, op, &rec.name, vp.as_ref().map(|v| (v.vr, &v.version))) {
+    if let Some(reason) = kick_reason(
+        &cfg,
+        &min,
+        op,
+        &rec.name,
+        vp.as_ref().map(|v| (v.vr, &v.version)),
+    ) {
         ctx.kick(&rec.name, &reason);
         if cfg.b("debug.debugLogging") {
             ctx.log(format!("{} got kicked: {reason}", rec.name));
@@ -663,7 +891,10 @@ fn join_check(ctx: &mut Ctx, uuid: u128) {
         ctx.log(format!("{} joined without vivecraft", rec.name));
     }
     if cfg.b("messages.enabled") {
-        let m = cfg.s(&message_path("welcome", vp.as_ref().map(|v| (v.vr, v.seated()))));
+        let m = cfg.s(&message_path(
+            "welcome",
+            vp.as_ref().map(|v| (v.vr, v.seated())),
+        ));
         if !m.is_empty() {
             ctx.broadcast(format_message(&m, &rec.name, &[]));
         }
@@ -672,19 +903,28 @@ fn join_check(ctx: &mut Ctx, uuid: u128) {
 }
 
 fn pvp(d: &hplug::Damage) -> bool {
-    let (Some(a), Some(v)) = (d.attacker_player, d.victim_player) else { return false };
+    let (Some(a), Some(v)) = (d.attacker_player, d.victim_player) else {
+        return false;
+    };
     if a == v {
         return false;
     }
     st(|s| {
-        let mode = |u: u128| s.players.get(&u).map(|p| (p.vr, p.seated())).unwrap_or((false, false));
+        let mode = |u: u128| {
+            s.players
+                .get(&u)
+                .map(|p| (p.vr, p.seated()))
+                .unwrap_or((false, false))
+        };
         let bits = s.nopvp.get(&a).copied().unwrap_or(0) | s.nopvp.get(&v).copied().unwrap_or(0);
         match pvp_blocked(&s.cfg, mode(a), mode(v), bits) {
             Some((l1, l2)) => {
                 if s.cfg.b("pvp.notifyBlockedDamage") {
                     let text = {
                         let t = |k: &str| s.lang.get(k).cloned().unwrap_or_else(|| k.to_owned());
-                        t("vivecraft.pvp.canceled").replacen("%s", &t(l1), 1).replacen("%s", &t(l2), 1)
+                        t("vivecraft.pvp.canceled")
+                            .replacen("%s", &t(l1), 1)
+                            .replacen("%s", &t(l2), 1)
                     };
                     d.tell(a, text);
                 }
@@ -707,13 +947,34 @@ fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
     let line = args.rest(0);
     let w: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
     if w.is_empty() {
-        return Err("Usage: /vivecraft-server-config <option>  (help, list, reload or a config path)".into());
+        return Err(
+            "Usage: /vivecraft-server-config <option>  (help, list, reload or a config path)"
+                .into(),
+        );
     }
     let label = "vivecraft-server-config";
     match w[0].as_str() {
         "help" => {
-            say(ctx, &tr("vivecraft.command.usage", &[label.into(), gold("help"), gold("list"), gold("reload")]));
-            say(ctx, &tr("vivecraft.command.usage.config", &[label.into(), gold("get"), gold("set"), gold("reset"), gold("add/remove")]));
+            say(
+                ctx,
+                &tr(
+                    "vivecraft.command.usage",
+                    &[label.into(), gold("help"), gold("list"), gold("reload")],
+                ),
+            );
+            say(
+                ctx,
+                &tr(
+                    "vivecraft.command.usage.config",
+                    &[
+                        label.into(),
+                        gold("get"),
+                        gold("set"),
+                        gold("reset"),
+                        gold("add/remove"),
+                    ],
+                ),
+            );
             if let Some(path) = w.get(1) {
                 if st(|s| s.cfg.entry(path).is_some()) {
                     let base = format!("vivecraft.serverSettings.{path}");
@@ -730,14 +991,43 @@ fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
         }
         "list" => {
             let online = ctx.online();
-            ctx.reply(if online.len() == 1 { tr("vivecraft.command.listOnePlayer", &[]) } else { tr("vivecraft.command.listPlayers", &[online.len().to_string()]) });
-            let vive: Vec<(u128, Vp)> = st(|s| s.players.iter().map(|(u, p)| (*u, p.clone())).collect());
-            ctx.reply(if vive.len() == 1 { tr("vivecraft.command.listOneVivePlayer", &[]) } else { tr("vivecraft.command.listVivePlayers", &[vive.len().to_string()]) });
+            ctx.reply(if online.len() == 1 {
+                tr("vivecraft.command.listOnePlayer", &[])
+            } else {
+                tr("vivecraft.command.listPlayers", &[online.len().to_string()])
+            });
+            let vive: Vec<(u128, Vp)> =
+                st(|s| s.players.iter().map(|(u, p)| (*u, p.clone())).collect());
+            ctx.reply(if vive.len() == 1 {
+                tr("vivecraft.command.listOneVivePlayer", &[])
+            } else {
+                tr(
+                    "vivecraft.command.listVivePlayers",
+                    &[vive.len().to_string()],
+                )
+            });
             for (_, p) in vive {
-                let mode = tr(if !p.vr { "vivecraft.mode.nonVR" } else if p.seated() { "vivecraft.mode.seatedVR" } else { "vivecraft.mode.standingVR" }, &[]);
+                let mode = tr(
+                    if !p.vr {
+                        "vivecraft.mode.nonVR"
+                    } else if p.seated() {
+                        "vivecraft.mode.seatedVR"
+                    } else {
+                        "vivecraft.mode.standingVR"
+                    },
+                    &[],
+                );
                 let mut l = format!("{}: {mode}", p.name);
                 if w.get(1).map(String::as_str) == Some("withVersion") {
-                    l.push_str(&format!(", {}({})", p.version.full, if p.version.is_valid() { p.version.version_string() } else { "unknown format".into() }));
+                    l.push_str(&format!(
+                        ", {}({})",
+                        p.version.full,
+                        if p.version.is_valid() {
+                            p.version.version_string()
+                        } else {
+                            "unknown format".into()
+                        }
+                    ));
                 }
                 ctx.reply(l);
             }
@@ -751,7 +1041,14 @@ fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
             for (k, v) in &after {
                 if before.get(k) != Some(v) {
                     changes += 1;
-                    ctx.reply(tr("vivecraft.command.reload.changed", &[k.clone(), green(display(&before.get(k).cloned().unwrap_or(Value::Null))), green(display(v))]));
+                    ctx.reply(tr(
+                        "vivecraft.command.reload.changed",
+                        &[
+                            k.clone(),
+                            green(display(&before.get(k).cloned().unwrap_or(Value::Null))),
+                            green(display(v)),
+                        ],
+                    ));
                     apply_change(ctx, k);
                 }
             }
@@ -771,12 +1068,18 @@ fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
             let cur = |p: &str| st(|s| display(&s.cfg.get(p)));
             match action.as_str() {
                 "get" => {
-                    ctx.reply(tr("vivecraft.command.configGet", &[path.clone(), green(cur(&path))]));
+                    ctx.reply(tr(
+                        "vivecraft.command.configGet",
+                        &[path.clone(), green(cur(&path))],
+                    ));
                     return Ok(());
                 }
                 "reset" => {
                     st(|s| s.cfg.reset(&path));
-                    ctx.reply(tr("vivecraft.command.configReset", &[path.clone(), green(cur(&path))]));
+                    ctx.reply(tr(
+                        "vivecraft.command.configReset",
+                        &[path.clone(), green(cur(&path))],
+                    ));
                 }
                 "add" | "remove" | "set" => {
                     let Some(value) = w.get(2).cloned() else {
@@ -786,7 +1089,10 @@ fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
                     if action == "set" {
                         let r = st(|s| s.cfg.set_text(&path, &value));
                         match r {
-                            Ok(_) => ctx.reply(tr("vivecraft.command.configSet", &[path.clone(), green(cur(&path))])),
+                            Ok(_) => ctx.reply(tr(
+                                "vivecraft.command.configSet",
+                                &[path.clone(), green(cur(&path))],
+                            )),
                             Err(SetError::ListSet) => {
                                 ctx.reply(red(tr("vivecraft.command.list.set", &[])));
                                 return Err("list".into());
@@ -796,7 +1102,10 @@ fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
                                 return Err("number".into());
                             }
                             Err(SetError::OutOfRange(v, lo, hi)) => {
-                                ctx.reply(tr("vivecraft.command.number.outOfRange", &[red(v), green(lo), green(hi), path.clone()]));
+                                ctx.reply(tr(
+                                    "vivecraft.command.number.outOfRange",
+                                    &[red(v), green(lo), green(hi), path.clone()],
+                                ));
                                 return Err("range".into());
                             }
                             Err(SetError::Invalid(v)) => {
@@ -805,21 +1114,32 @@ fn config_command(ctx: &mut Ctx, args: &Args) -> CmdResult {
                             }
                         }
                     } else {
-                        let is_list = st(|s| s.cfg.entry(&path).is_some_and(|e| e.kind == config::Kind::List));
+                        let is_list = st(|s| {
+                            s.cfg
+                                .entry(&path)
+                                .is_some_and(|e| e.kind == config::Kind::List)
+                        });
                         if !is_list {
                             ctx.reply(red(tr("vivecraft.command.nonList", &[action.clone()])));
                             return Err("not a list".into());
                         }
-                        let changed = st(|s| s.cfg.list_edit(&path, action == "add", &value)).unwrap_or(false);
+                        let changed = st(|s| s.cfg.list_edit(&path, action == "add", &value))
+                            .unwrap_or(false);
                         if action == "add" && !changed {
                             ctx.reply(tr("vivecraft.command.list.alreadyIn", &[value.clone()]));
                             return Ok(());
                         }
-                        ctx.reply(tr("vivecraft.command.configSet", &[path.clone(), green(cur(&path))]));
+                        ctx.reply(tr(
+                            "vivecraft.command.configSet",
+                            &[path.clone(), green(cur(&path))],
+                        ));
                     }
                 }
                 other => {
-                    ctx.reply(red(tr("vivecraft.command.notValidAction", &[other.to_owned()])));
+                    ctx.reply(red(tr(
+                        "vivecraft.command.notValidAction",
+                        &[other.to_owned()],
+                    )));
                     return Err("action".into());
                 }
             }
@@ -843,7 +1163,10 @@ fn apply_change(ctx: &mut Ctx, path: &str) {
         }
         st(|s| s.min_version = m);
     }
-    if matches!(path, "general.vr_only" | "general.vive_only" | "general.minViveVersion" | "general.allow_op") {
+    if matches!(
+        path,
+        "general.vr_only" | "general.vive_only" | "general.minViveVersion" | "general.allow_op"
+    ) {
         // updateViveVROnly: kick whoever is no longer allowed, tell the clients whether switching is allowed
         for p in ctx.online() {
             join_check_kick_only(ctx, p.uuid);
@@ -861,7 +1184,9 @@ fn apply_change(ctx: &mut Ctx, path: &str) {
     let mut unsupported = false;
     for (u, vp) in players {
         let cp = climb_perm(ctx, u, &vp.name);
-        let Some(pkt) = update_packet(&cfg, path, &vp, cp) else { continue };
+        let Some(pkt) = update_packet(&cfg, path, &vp, cp) else {
+            continue;
+        };
         if needs_rejoin(&pkt, vp.net) {
             if kick {
                 ctx.kick(&vp.name, &tr("vivecraft.setting.kick", &[]));
@@ -873,7 +1198,10 @@ fn apply_change(ctx: &mut Ctx, path: &str) {
         send(ctx, u, &pkt);
     }
     if unsupported {
-        ctx.reply(gold(tr("vivecraft.command.unsupportedClient", &[green("general.kickPlayersOnSettingUpdate")])));
+        ctx.reply(gold(tr(
+            "vivecraft.command.unsupportedClient",
+            &[green("general.kickPlayersOnSettingUpdate")],
+        )));
     }
     if path == "crawling.enabled" && !cfg.b(path) {
         st(|s| s.players.values_mut().for_each(|p| p.crawling = false));
@@ -881,11 +1209,19 @@ fn apply_change(ctx: &mut Ctx, path: &str) {
 }
 
 fn join_check_kick_only(ctx: &mut Ctx, uuid: u128) {
-    let Some(rec) = ctx.online().into_iter().find(|p| p.uuid == uuid) else { return };
+    let Some(rec) = ctx.online().into_iter().find(|p| p.uuid == uuid) else {
+        return;
+    };
     let vp = p_for(uuid);
     let (cfg, min) = st(|s| (s.cfg.clone(), s.min_version.clone()));
     let op = is_op(ctx, uuid);
-    if let Some(reason) = kick_reason(&cfg, &min, op, &rec.name, vp.as_ref().map(|v| (v.vr, &v.version))) {
+    if let Some(reason) = kick_reason(
+        &cfg,
+        &min,
+        op,
+        &rec.name,
+        vp.as_ref().map(|v| (v.vr, &v.version)),
+    ) {
         ctx.kick(&rec.name, &reason);
     }
 }
@@ -916,10 +1252,22 @@ pub fn is_vr_player(uuid: u128) -> bool {
 
 /// `VRAPI.triggerHapticPulse`: `part` is the `VRBodyPart` ordinal (0 main hand, 1 off hand ...). Only VR players on a
 /// client that knows haptic packets feel it.
-pub fn send_haptic(ctx: &mut Ctx, uuid: u128, part: u8, duration: f32, frequency: f32, amplitude: f32, delay: f32) -> bool {
+pub fn send_haptic(
+    ctx: &mut Ctx,
+    uuid: u128,
+    part: u8,
+    duration: f32,
+    frequency: f32,
+    amplitude: f32,
+    delay: f32,
+) -> bool {
     match p_for(uuid) {
         Some(p) if p.vr && proto::accepts(proto::HAPTIC_PACKET, p.net) => {
-            send(ctx, uuid, &proto::haptic(part, duration, frequency, amplitude, delay));
+            send(
+                ctx,
+                uuid,
+                &proto::haptic(part, duration, frequency, amplitude, delay),
+            );
             true
         }
         _ => false,
@@ -940,7 +1288,11 @@ pub fn plugin() -> Plugin {
             st(|s| s.pending.insert(u, now + delay));
             // announce the channel so a Fabric/NeoForge client sends on it (as the voicechat plugin does)
             let _ = ctx.run_later(1, move |c| {
-                let _ = c.host.send_custom_payload_to_player(u, "minecraft:register", proto::CHANNEL.as_bytes());
+                let _ = c.host.send_custom_payload_to_player(
+                    u,
+                    "minecraft:register",
+                    proto::CHANNEL.as_bytes(),
+                );
             });
         })
         .on_quit(|ctx| {
@@ -952,7 +1304,12 @@ pub fn plugin() -> Plugin {
                 s.players.remove(&u).is_some()
             });
             let _ = had;
-            let (on, msg) = st(|s| (s.cfg.b("messages.enabled"), s.cfg.s("messages.leaveMessage")));
+            let (on, msg) = st(|s| {
+                (
+                    s.cfg.b("messages.enabled"),
+                    s.cfg.s("messages.leaveMessage"),
+                )
+            });
             if on && !msg.is_empty() {
                 ctx.broadcast(format_message(&msg, &name, &[]));
             }
@@ -960,7 +1317,12 @@ pub fn plugin() -> Plugin {
         .on_death(|ctx, cause| {
             let Some(u) = ctx.player_uuid() else { return };
             let name = ctx.try_player().map(|p| p.name.clone()).unwrap_or_default();
-            let (on, vp) = st(|s| (s.cfg.b("messages.enabled"), s.players.get(&u).map(|p| (p.vr, p.seated()))));
+            let (on, vp) = st(|s| {
+                (
+                    s.cfg.b("messages.enabled"),
+                    s.players.get(&u).map(|p| (p.vr, p.seated())),
+                )
+            });
             if !on {
                 return;
             }
@@ -991,23 +1353,49 @@ mod tests {
         let v = ViveVersion::parse("Vivecraft MC1.21.5 jrbudda-VR 1.3.4");
         let unknown = ViveVersion::unknown();
         let c = cfg_with(&[("general.vr_only", "true")]);
-        assert_eq!(kick_reason(&c, &unknown, false, "Bob", None).as_deref(), Some("This server is configured for VR players only."));
-        assert_eq!(kick_reason(&c, &unknown, false, "Bob", Some((false, &v))).as_deref(), Some("This server is configured for VR players only."));
-        assert_eq!(kick_reason(&c, &unknown, false, "Bob", Some((true, &v))), None);
+        assert_eq!(
+            kick_reason(&c, &unknown, false, "Bob", None).as_deref(),
+            Some("This server is configured for VR players only.")
+        );
+        assert_eq!(
+            kick_reason(&c, &unknown, false, "Bob", Some((false, &v))).as_deref(),
+            Some("This server is configured for VR players only.")
+        );
+        assert_eq!(
+            kick_reason(&c, &unknown, false, "Bob", Some((true, &v))),
+            None
+        );
         // an op is let in while allow_op is true
         assert_eq!(kick_reason(&c, &unknown, true, "Bob", None), None);
         let c2 = cfg_with(&[("general.vr_only", "true"), ("general.allow_op", "false")]);
         assert!(kick_reason(&c2, &unknown, true, "Bob", None).is_some());
         let c = cfg_with(&[("general.vive_only", "true")]);
-        assert_eq!(kick_reason(&c, &unknown, false, "Bob", None).as_deref(), Some("This server is configured for Vivecraft players only."));
-        assert_eq!(kick_reason(&c, &unknown, false, "Bob", Some((false, &v))), None);
+        assert_eq!(
+            kick_reason(&c, &unknown, false, "Bob", None).as_deref(),
+            Some("This server is configured for Vivecraft players only.")
+        );
+        assert_eq!(
+            kick_reason(&c, &unknown, false, "Bob", Some((false, &v))),
+            None
+        );
         let min = ViveVersion::parse("1.4.0");
         let c = Config::defaults();
         assert_eq!(
             kick_reason(&c, &min, false, "Bob", Some((true, &v))).as_deref(),
-            Some("This server is configured to only allow Vivecraft '1.4.0' and newer. You are using Vivecraft '1.3.4'")
+            Some(
+                "This server is configured to only allow Vivecraft '1.4.0' and newer. You are using Vivecraft '1.3.4'"
+            )
         );
-        assert_eq!(kick_reason(&c, &ViveVersion::parse("1.3.0"), false, "Bob", Some((true, &v))), None);
+        assert_eq!(
+            kick_reason(
+                &c,
+                &ViveVersion::parse("1.3.0"),
+                false,
+                "Bob",
+                Some((true, &v))
+            ),
+            None
+        );
         // a player without Vivecraft is not "outdated"
         assert_eq!(kick_reason(&c, &min, false, "Bob", None), None);
     }
@@ -1020,22 +1408,43 @@ mod tests {
         let non: Mode = (false, false);
         for a in [standing, seated, non] {
             for v in [standing, seated, non] {
-                assert_eq!(pvp_blocked(&on, a, v, 0), None, "{a:?} vs {v:?} is allowed by default");
+                assert_eq!(
+                    pvp_blocked(&on, a, v, 0),
+                    None,
+                    "{a:?} vs {v:?} is allowed by default"
+                );
             }
         }
         let c = cfg_with(&[("pvp.VRvsVR", "false")]);
-        assert_eq!(pvp_blocked(&c, standing, standing, 0), Some(("vivecraft.mode.standingVR", "vivecraft.mode.standingVR")));
+        assert_eq!(
+            pvp_blocked(&c, standing, standing, 0),
+            Some(("vivecraft.mode.standingVR", "vivecraft.mode.standingVR"))
+        );
         assert_eq!(pvp_blocked(&c, seated, standing, 0), None);
         let c = cfg_with(&[("pvp.VRvsNONVR", "false")]);
-        assert_eq!(pvp_blocked(&c, non, standing, 0), Some(("vivecraft.mode.nonVR", "vivecraft.mode.standingVR")));
-        assert_eq!(pvp_blocked(&c, standing, non, 0), Some(("vivecraft.mode.nonVR", "vivecraft.mode.standingVR")));
+        assert_eq!(
+            pvp_blocked(&c, non, standing, 0),
+            Some(("vivecraft.mode.nonVR", "vivecraft.mode.standingVR"))
+        );
+        assert_eq!(
+            pvp_blocked(&c, standing, non, 0),
+            Some(("vivecraft.mode.nonVR", "vivecraft.mode.standingVR"))
+        );
         assert_eq!(pvp_blocked(&c, seated, non, 0), None);
         let c = cfg_with(&[("pvp.SEATEDVRvsNONVR", "false")]);
-        assert!(pvp_blocked(&c, seated, non, 0).is_some() && pvp_blocked(&c, non, seated, 0).is_some());
+        assert!(
+            pvp_blocked(&c, seated, non, 0).is_some() && pvp_blocked(&c, non, seated, 0).is_some()
+        );
         let c = cfg_with(&[("pvp.VRvsSEATEDVR", "false")]);
-        assert_eq!(pvp_blocked(&c, seated, standing, 0), Some(("vivecraft.mode.seatedVR", "vivecraft.mode.standingVR")));
+        assert_eq!(
+            pvp_blocked(&c, seated, standing, 0),
+            Some(("vivecraft.mode.seatedVR", "vivecraft.mode.standingVR"))
+        );
         let c = cfg_with(&[("pvp.SEATEDVRvsSEATEDVR", "false")]);
-        assert_eq!(pvp_blocked(&c, seated, seated, 0), Some(("vivecraft.mode.seatedVR", "vivecraft.mode.seatedVR")));
+        assert_eq!(
+            pvp_blocked(&c, seated, seated, 0),
+            Some(("vivecraft.mode.seatedVR", "vivecraft.mode.seatedVR"))
+        );
         // the permission nodes block even when the config allows it
         assert!(pvp_blocked(&on, standing, standing, 1 << 0).is_some());
         assert!(pvp_blocked(&on, seated, standing, 1 << 1).is_some());
@@ -1047,14 +1456,35 @@ mod tests {
 
     #[test]
     fn messages_and_paths() {
-        assert_eq!(format_message("&player was slain by &cause in standing VR!", "Anna", &[("&cause", "Zombie")]), "Anna was slain by Zombie in standing VR!");
+        assert_eq!(
+            format_message(
+                "&player was slain by &cause in standing VR!",
+                "Anna",
+                &[("&cause", "Zombie")]
+            ),
+            "Anna was slain by Zombie in standing VR!"
+        );
         assert_eq!(message_path("welcome", None), "messages.welcomeVanilla");
-        assert_eq!(message_path("welcome", Some((true, false))), "messages.welcomeVR");
-        assert_eq!(message_path("death", Some((true, true))), "messages.deathSeated");
-        assert_eq!(message_path("death", Some((false, false))), "messages.deathNonVR");
+        assert_eq!(
+            message_path("welcome", Some((true, false))),
+            "messages.welcomeVR"
+        );
+        assert_eq!(
+            message_path("death", Some((true, true))),
+            "messages.deathSeated"
+        );
+        assert_eq!(
+            message_path("death", Some((false, false))),
+            "messages.deathNonVR"
+        );
         let c = Config::defaults();
         for kind in ["welcome", "death"] {
-            for m in [None, Some((true, false)), Some((true, true)), Some((false, false))] {
+            for m in [
+                None,
+                Some((true, false)),
+                Some((true, true)),
+                Some((false, false)),
+            ] {
                 assert!(c.entry(&message_path(kind, m)).is_some(), "{kind} {m:?}");
             }
         }
@@ -1090,15 +1520,38 @@ mod tests {
         // defaults: version, requestData, teleport, crawl, attack-while-blocking, vr switching, dual wielding,
         // server vr changes (the bow multipliers differ from the client's), network version
         let p = handshake_packets(&c, &vp, false);
-        assert_eq!(ids(&p), [id::VERSION, id::REQUESTDATA, id::TELEPORT, id::CRAWL, id::ATTACK_WHILE_BLOCKING, id::VR_SWITCHING, id::DUAL_WIELDING, id::SERVER_VR_CHANGES, id::NETWORK_VERSION]);
-        assert_eq!(p[0], proto::version_s2c("Vivecraft-Spigot-Extension 1.3.15-1"));
+        assert_eq!(
+            ids(&p),
+            [
+                id::VERSION,
+                id::REQUESTDATA,
+                id::TELEPORT,
+                id::CRAWL,
+                id::ATTACK_WHILE_BLOCKING,
+                id::VR_SWITCHING,
+                id::DUAL_WIELDING,
+                id::SERVER_VR_CHANGES,
+                id::NETWORK_VERSION
+            ]
+        );
+        assert_eq!(
+            p[0],
+            proto::version_s2c("Vivecraft-Spigot-Extension 1.3.15-1")
+        );
         assert_eq!(p.last().unwrap(), &[id::NETWORK_VERSION, 8]);
         c.set_text("climbey.enabled", "true").unwrap();
         c.set_text("climbey.blockmode", "blacklist").unwrap();
         c.set_text("teleport.limitedSurvival", "true").unwrap();
         c.set_text("worldScale.limitRange", "true").unwrap();
         let p = handshake_packets(&c, &vp, false);
-        assert!(ids(&p).contains(&id::CLIMBING) && ids(&p).iter().filter(|i| **i == id::SETTING_OVERRIDE).count() == 2);
+        assert!(
+            ids(&p).contains(&id::CLIMBING)
+                && ids(&p)
+                    .iter()
+                    .filter(|i| **i == id::SETTING_OVERRIDE)
+                    .count()
+                    == 2
+        );
         // the climb permission lifts the block list
         let climb = |perm| climbey_packet(&c, perm);
         assert_eq!(climb(false)[2], 2);
@@ -1107,8 +1560,13 @@ mod tests {
         let mut old = vp.clone();
         old.net = proto::LEGACY;
         let p = handshake_packets(&Config::defaults(), &old, false);
-        assert!(!ids(&p).contains(&id::ATTACK_WHILE_BLOCKING) && !ids(&p).contains(&id::DUAL_WIELDING));
-        assert_eq!(p.iter().find(|b| b[0] == id::TELEPORT).unwrap(), &[id::TELEPORT]);
+        assert!(
+            !ids(&p).contains(&id::ATTACK_WHILE_BLOCKING) && !ids(&p).contains(&id::DUAL_WIELDING)
+        );
+        assert_eq!(
+            p.iter().find(|b| b[0] == id::TELEPORT).unwrap(),
+            &[id::TELEPORT]
+        );
     }
 
     #[test]
@@ -1130,13 +1588,22 @@ mod tests {
             wants_damage_direction: false,
             legacy: [None, None, None],
         };
-        assert_eq!(update_packet(&c, "teleport.enabled", &vp, false), Some(vec![id::TELEPORT, 1]));
+        assert_eq!(
+            update_packet(&c, "teleport.enabled", &vp, false),
+            Some(vec![id::TELEPORT, 1])
+        );
         assert_eq!(update_packet(&c, "general.vr_only", &vp, false), None);
         assert!(!needs_rejoin(&[id::TELEPORT], vp.net));
         vp.net = proto::DAMAGE_DIRECTION;
         let off = proto::toggle(id::TELEPORT, false, vp.net);
-        assert!(needs_rejoin(&off, vp.net), "switching teleport off needs a rejoin before OPTION_TOGGLE");
-        assert!(!needs_rejoin(&proto::toggle(id::TELEPORT, true, vp.net), vp.net) || proto::toggle(id::TELEPORT, true, vp.net).len() == 1);
+        assert!(
+            needs_rejoin(&off, vp.net),
+            "switching teleport off needs a rejoin before OPTION_TOGGLE"
+        );
+        assert!(
+            !needs_rejoin(&proto::toggle(id::TELEPORT, true, vp.net), vp.net)
+                || proto::toggle(id::TELEPORT, true, vp.net).len() == 1
+        );
     }
 
     #[test]
@@ -1144,24 +1611,53 @@ mod tests {
         let uuid = 0x1234_5678_9abc_def0_1234_5678_9abc_def0u128;
         let mut doc = json!({"groups": {"default": {"nodes": []}, "vive.vivegroup": {"nodes": ["a"]}}, "players": {}});
         assert!(edit_group(&mut doc, uuid, "Anna", "vive.vivegroup", true));
-        assert!(!edit_group(&mut doc, uuid, "Anna", "vive.vivegroup", true), "already in it");
-        assert!(hplug::player_groups(&doc, uuid, "Anna").iter().any(|g| g == "vive.vivegroup"));
+        assert!(
+            !edit_group(&mut doc, uuid, "Anna", "vive.vivegroup", true),
+            "already in it"
+        );
+        assert!(
+            hplug::player_groups(&doc, uuid, "Anna")
+                .iter()
+                .any(|g| g == "vive.vivegroup")
+        );
         assert!(edit_group(&mut doc, uuid, "Anna", "vive.vivegroup", false));
-        assert!(!hplug::player_groups(&doc, uuid, "Anna").iter().any(|g| g == "vive.vivegroup"));
+        assert!(
+            !hplug::player_groups(&doc, uuid, "Anna")
+                .iter()
+                .any(|g| g == "vive.vivegroup")
+        );
         // a group the file does not have is left alone ("Group may not exist")
-        assert!(!edit_group(&mut doc, uuid, "Anna", "vive.non-vivegroup", true));
+        assert!(!edit_group(
+            &mut doc,
+            uuid,
+            "Anna",
+            "vive.non-vivegroup",
+            true
+        ));
     }
 
     #[test]
     fn language_and_command_texts() {
-        let usage = tr("vivecraft.command.configSet", &["teleport.upLimit".into(), "7".into()]);
+        let usage = tr(
+            "vivecraft.command.configSet",
+            &["teleport.upLimit".into(), "7".into()],
+        );
         assert_eq!(usage, "teleport.upLimit is now set to: '7'");
-        assert_eq!(tr("vivecraft.pvp.canceled", &["a".into(), "b".into()]), "canceled a vs b damage");
+        assert_eq!(
+            tr("vivecraft.pvp.canceled", &["a".into(), "b".into()]),
+            "canceled a vs b damage"
+        );
         assert_eq!(tr("vivecraft.no.such.key", &[]), "vivecraft.no.such.key");
         assert!(tr("vivecraft.serverSettings.teleport.upLimit", &[]).len() > 3);
         // every tooltip key the help command reads belongs to a real setting
         for e in Config::defaults().entries() {
-            assert!(st(|s| s.lang.contains_key(&format!("vivecraft.serverSettings.{}", e.path))), "no help name for {}", e.path);
+            assert!(
+                st(|s| s
+                    .lang
+                    .contains_key(&format!("vivecraft.serverSettings.{}", e.path))),
+                "no help name for {}",
+                e.path
+            );
         }
     }
 }
