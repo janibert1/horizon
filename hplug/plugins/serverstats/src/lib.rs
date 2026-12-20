@@ -12,7 +12,11 @@ struct Samples {
     tps: VecDeque<f64>, // one per second, at most 900 (15 minutes)
     ticks: u64,
 }
-static S: Mutex<Samples> = Mutex::new(Samples { ms: VecDeque::new(), tps: VecDeque::new(), ticks: 0 });
+static S: Mutex<Samples> = Mutex::new(Samples {
+    ms: VecDeque::new(),
+    tps: VecDeque::new(),
+    ticks: 0,
+});
 
 fn mean(v: impl Iterator<Item = f64>) -> f64 {
     let (mut n, mut s) = (0usize, 0.0);
@@ -31,7 +35,11 @@ fn window(q: &VecDeque<f64>, n: usize) -> (f64, f64, f64) {
     if v.is_empty() {
         return (0.0, 0.0, 0.0);
     }
-    (mean(v.iter().copied()), v.iter().copied().fold(f64::MAX, f64::min), v.iter().copied().fold(0.0, f64::max))
+    (
+        mean(v.iter().copied()),
+        v.iter().copied().fold(f64::MAX, f64::min),
+        v.iter().copied().fold(0.0, f64::max),
+    )
 }
 
 pub fn plugin() -> Plugin {
