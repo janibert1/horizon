@@ -5,13 +5,13 @@
 //! Guarantees the invariant: an ID can exist in at most one place in the world at a time.
 //! If seen twice, it is direct proof of item duplication.
 
-use hplug::{json, Args, CmdResult, Ctx, Plugin};
 use horizon_items::items::ItemStack as HItemStack;
 use horizon_world::nbt::{Compound, JavaString, Tag};
+use hplug::{Args, CmdResult, Ctx, Plugin, json};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -37,16 +37,29 @@ pub mod id_tag {
     /// the world) the Bukkit PersistentDataContainer copy, `custom_data.PublicBukkitValues."<plugin>:<key>"` whose key
     /// names provenance ids. The next write moves them to Horizon's key.
     pub fn read(stack: &HItemStack) -> Vec<String> {
-        let Some(data) = stack.data() else { return Vec::new() };
-        let Some(Tag::Compound(map)) = data.other(CUSTOM_DATA_KEY) else { return Vec::new() };
-        let pdc = || -> Option<&Tag> {
-            let Some(Tag::Compound(bukkit)) = map.get(&JavaString::from("PublicBukkitValues")) else { return None };
-            bukkit.iter().find(|(k, _)| {
-                let k = k.to_string_lossy().to_lowercase();
-                k.contains("provenance") && (k.ends_with("ids") || k.ends_with("id") || k.ends_with("_ids"))
-            }).map(|(_, v)| v)
+        let Some(data) = stack.data() else {
+            return Vec::new();
         };
-        let Some(Tag::String(s)) = map.get(&JavaString::from(PROV_KEY)).or_else(pdc) else { return Vec::new() };
+        let Some(Tag::Compound(map)) = data.other(CUSTOM_DATA_KEY) else {
+            return Vec::new();
+        };
+        let pdc = || -> Option<&Tag> {
+            let Some(Tag::Compound(bukkit)) = map.get(&JavaString::from("PublicBukkitValues"))
+            else {
+                return None;
+            };
+            bukkit
+                .iter()
+                .find(|(k, _)| {
+                    let k = k.to_string_lossy().to_lowercase();
+                    k.contains("provenance")
+                        && (k.ends_with("ids") || k.ends_with("id") || k.ends_with("_ids"))
+                })
+                .map(|(_, v)| v)
+        };
+        let Some(Tag::String(s)) = map.get(&JavaString::from(PROV_KEY)).or_else(pdc) else {
+            return Vec::new();
+        };
         let val = s.to_string_lossy();
         if val.is_empty() {
             return Vec::new();
@@ -68,12 +81,19 @@ pub mod id_tag {
             if map.is_empty() {
                 stack.data_mut().set_other(CUSTOM_DATA_KEY, None);
             } else {
-                stack.data_mut().set_other(CUSTOM_DATA_KEY, Some(Tag::Compound(map)));
+                stack
+                    .data_mut()
+                    .set_other(CUSTOM_DATA_KEY, Some(Tag::Compound(map)));
             }
         } else {
             let joined = ids.join(DELIMITER);
-            map.insert(JavaString::from(PROV_KEY), Tag::String(JavaString::from(joined.as_str())));
-            stack.data_mut().set_other(CUSTOM_DATA_KEY, Some(Tag::Compound(map)));
+            map.insert(
+                JavaString::from(PROV_KEY),
+                Tag::String(JavaString::from(joined.as_str())),
+            );
+            stack
+                .data_mut()
+                .set_other(CUSTOM_DATA_KEY, Some(Tag::Compound(map)));
         }
     }
 
@@ -93,8 +113,13 @@ pub mod id_tag {
             _ => Compound::new(),
         };
         let kept: Vec<&str> = parents.iter().take(32).map(String::as_str).collect();
-        map.insert(JavaString::from("provenance_parents"), Tag::String(JavaString::from(kept.join(DELIMITER).as_str())));
-        stack.data_mut().set_other(CUSTOM_DATA_KEY, Some(Tag::Compound(map)));
+        map.insert(
+            JavaString::from("provenance_parents"),
+            Tag::String(JavaString::from(kept.join(DELIMITER).as_str())),
+        );
+        stack
+            .data_mut()
+            .set_other(CUSTOM_DATA_KEY, Some(Tag::Compound(map)));
     }
 
     pub fn is_consistent(ids: &[String], amount: u32) -> bool {
@@ -343,7 +368,10 @@ fn handle_violations(ctx: &mut Ctx, config: &Config, report: &ScanReport) {
                 ));
                 ctx.tell(
                     dup.player_uuid,
-                    format!("§c[Provenance] Confiscated duplicated item {} (ID: {})", dup.material, id),
+                    format!(
+                        "§c[Provenance] Confiscated duplicated item {} (ID: {})",
+                        dup.material, id
+                    ),
                 );
             }
         }
