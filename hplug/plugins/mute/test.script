@@ -22,6 +22,6 @@ clear-chat
 cmd unmute Tester
 expect Unmuted Tester
 wait 2
-expect-none is not muted
+expect-unseen is not muted
 chat free again
 expect free again

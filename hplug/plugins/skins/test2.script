@@ -1,6 +1,6 @@
 # Mojang unreachable (the fixture's mojang_url): the lookup at join says nothing, as SkinsRestorer does
 wait 6
-expect-none Could not get the skin
+expect-unseen Could not get the skin
 # asked for, the failure is said
 cmd skin Notch
 expect Could not get the skin 'notch'
