@@ -177,7 +177,7 @@ struct State {
     /// open container window id (0 = none) and its last state id (for `trade`)
     container: i32,
     state_id: i32,
-    block_updates: std::collections::HashMap<[i32;3],i32>,
+    block_updates: std::collections::HashMap<[i32; 3], i32>,
     /// position of the last sign whose editor the server opened (for `expect-sign-editor` / `sign`)
     sign_editor: Option<[i32; 3]>,
     /// the hashed world seed of every login / respawn packet seen: (packet, seed)
@@ -294,11 +294,17 @@ fn pump(
                     _ => None,
                 };
                 if let Some((kind, t)) = text {
-                    println!("{kind}: {}", horizon_protocol::text::plain(&t.text, chat_language()));
+                    println!(
+                        "{kind}: {}",
+                        horizon_protocol::text::plain(&t.text, chat_language())
+                    );
                 }
             }
             cb::BLOCK_UPDATE => {
-                if let Ok(play::Clientbound::BlockUpdate(p))=play::Clientbound::decode(id,&body) { st.block_updates.insert(p.pos,p.state); }
+                if let Ok(play::Clientbound::BlockUpdate(p)) = play::Clientbound::decode(id, &body)
+                {
+                    st.block_updates.insert(p.pos, p.state);
+                }
             }
             cb::PLAYER_POSITION => {
                 if let Ok(play::Clientbound::PlayerPosition(p)) =
@@ -501,7 +507,7 @@ fn main() {
                 sign_editor: None,
                 seeds: vec![],
                 payloads: vec![],
-        mark: 0,
+                mark: 0,
             };
             let r = pump(&mut c, &mut st, Duration::from_secs(8), &|_| false);
             let ok = matches!(&r, Err(m) if m.contains(t.as_str()));
@@ -539,7 +545,7 @@ fn main() {
         last_player: None,
         container: 0,
         state_id: 0,
-                block_updates: Default::default(),
+        block_updates: Default::default(),
         sign_editor: None,
         seeds: vec![],
         payloads: vec![],
@@ -558,7 +564,11 @@ fn main() {
     let _ = pump(&mut c, &mut st, Duration::from_secs(3), &|_| false);
     // `\;` is a literal semicolon (SNBT int arrays such as a UUID)
     let script = script.replace("\\;", "\u{1}");
-    for op in script.split(';').map(|s| s.trim().replace('\u{1}', ";")).filter(|s| !s.is_empty()) {
+    for op in script
+        .split(';')
+        .map(|s| s.trim().replace('\u{1}', ";"))
+        .filter(|s| !s.is_empty())
+    {
         let op = op.as_str();
         let (verb, rest) = op.split_once(' ').unwrap_or((op, ""));
         let res: Result<(), String> = match verb {
@@ -572,20 +582,49 @@ fn main() {
                 Duration::from_secs_f64(rest.parse().unwrap_or(1.0)),
                 &|_| false,
             ),
-            "clear-blocks" => { st.block_updates.clear(); Ok(()) }
+            "clear-blocks" => {
+                st.block_updates.clear();
+                Ok(())
+            }
             "expect-block" | "expect-block-not" => {
-                let values=rest.split_whitespace().map(str::parse::<i32>).collect::<Result<Vec<_>,_>>().unwrap_or_default();
-                if values.len()!=4 { Err("expect-block X Y Z STATE_ID".into()) } else {
-                    let at=[values[0],values[1],values[2]];
-                    let expected=values[3];let equal=verb=="expect-block";
-                    let found=|s:&State| s.block_updates.get(&at).is_some_and(|state|(*state==expected)==equal);
-                    let r=pump(&mut c,&mut st,Duration::from_secs(10),&found);
-                    if found(&st) { println!("PASS {verb} {rest}");Ok(()) } else {println!("FAIL {verb} {rest}");failed+=1;r}
+                let values = rest
+                    .split_whitespace()
+                    .map(str::parse::<i32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap_or_default();
+                if values.len() != 4 {
+                    Err("expect-block X Y Z STATE_ID".into())
+                } else {
+                    let at = [values[0], values[1], values[2]];
+                    let expected = values[3];
+                    let equal = verb == "expect-block";
+                    let found = |s: &State| {
+                        s.block_updates
+                            .get(&at)
+                            .is_some_and(|state| (*state == expected) == equal)
+                    };
+                    let r = pump(&mut c, &mut st, Duration::from_secs(10), &found);
+                    if found(&st) {
+                        println!("PASS {verb} {rest}");
+                        Ok(())
+                    } else {
+                        println!("FAIL {verb} {rest}");
+                        failed += 1;
+                        r
+                    }
                 }
             }
-            "drop" => {
-                c.send(&play::Serverbound::PlayerAction(play::PlayerAction { action:4,pos:[0,0,0],direction:0,sequence:1 }).encode()).map_err(e)
-            }
+            "drop" => c
+                .send(
+                    &play::Serverbound::PlayerAction(play::PlayerAction {
+                        action: 4,
+                        pos: [0, 0, 0],
+                        direction: 0,
+                        sequence: 1,
+                    })
+                    .encode(),
+                )
+                .map_err(e),
             "cmd" => {
                 println!("> /{rest}");
                 st.mark = st.payloads.len();
@@ -950,7 +989,10 @@ fn main() {
             "payload" => {
                 let (channel, hex) = rest.split_once(' ').unwrap_or((rest, ""));
                 let hex = hex.trim();
-                let data: Result<Vec<u8>, String> = if !hex.is_ascii() || hex.len() % 2 != 0 || hex.len() > 65536 {
+                let data: Result<Vec<u8>, String> = if !hex.is_ascii()
+                    || hex.len() % 2 != 0
+                    || hex.len() > 65536
+                {
                     Err("payload: invalid hex".to_owned())
                 } else {
                     (0..hex.len())
@@ -962,7 +1004,7 @@ fn main() {
                     Err(m) => Err(m),
                     Ok(data) => {
                         println!("> payload {channel} ({} bytes)", data.len());
-                st.mark = st.payloads.len();
+                        st.mark = st.payloads.len();
                         c.send(&raw(ids::play::serverbound::CUSTOM_PAYLOAD, |w| {
                             w.string(channel);
                             w.data.extend_from_slice(&data);
@@ -977,14 +1019,25 @@ fn main() {
                 let (channel, prefix) = rest.split_once(' ').unwrap_or((rest, ""));
                 let (channel, prefix) = (channel.to_owned(), prefix.trim().to_lowercase());
                 let start = st.mark.min(st.payloads.len());
-                let found = |s: &State| s.payloads[start..].iter().any(|(c, h)| *c == channel && h.starts_with(&prefix));
+                let found = |s: &State| {
+                    s.payloads[start..]
+                        .iter()
+                        .any(|(c, h)| *c == channel && h.starts_with(&prefix))
+                };
                 let want = verb == "expect-payload";
-                let wait = if want { Duration::from_secs(10) } else { Duration::from_secs(3) };
+                let wait = if want {
+                    Duration::from_secs(10)
+                } else {
+                    Duration::from_secs(3)
+                };
                 let _ = pump(&mut c, &mut st, wait, &|s| want && found(s));
                 if found(&st) == want {
                     println!("PASS {verb} {rest}");
                 } else {
-                    let seen: Vec<String> = st.payloads[start..].iter().map(|(c, h)| format!("{c}:{}", &h[..h.len().min(40)])).collect();
+                    let seen: Vec<String> = st.payloads[start..]
+                        .iter()
+                        .map(|(c, h)| format!("{c}:{}", &h[..h.len().min(40)]))
+                        .collect();
                     println!("FAIL {verb} {rest} (saw {seen:?})");
                     failed += 1;
                 }
@@ -1010,7 +1063,11 @@ fn main() {
             "await" => {
                 // wait up to 90 s for a chat line containing TEXT, however long ago it came: two scripts keep in step
                 let found = |s: &State| s.chat.iter().any(|l| l.contains(rest));
-                let r = if found(&st) { Ok(()) } else { pump(&mut c, &mut st, Duration::from_secs(90), &found) };
+                let r = if found(&st) {
+                    Ok(())
+                } else {
+                    pump(&mut c, &mut st, Duration::from_secs(90), &found)
+                };
                 if found(&st) {
                     println!("PASS await {rest:?}");
                     Ok(())
