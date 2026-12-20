@@ -97,15 +97,29 @@ impl Cfg {
         }
     }
     pub fn list(&self, key: &str) -> Vec<String> {
-        self.map.get(key).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+        self.map
+            .get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
     /// `material_map.<block>` (global map; defaults when the file has no `material_map` at all).
     pub fn mapped_material(&self, block: &str) -> Option<String> {
         let has_map = self.map.keys().any(|k| k.starts_with("material_map."));
         if has_map {
-            self.map.get(&format!("material_map.{block}")).and_then(|v| v.as_str()).map(str::to_owned)
+            self.map
+                .get(&format!("material_map.{block}"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
         } else {
-            default_material_map().into_iter().find(|(k, _)| *k == block).map(|(_, v)| v.to_owned())
+            default_material_map()
+                .into_iter()
+                .find(|(k, _)| *k == block)
+                .map(|(_, v)| v.to_owned())
         }
     }
     pub fn set(&mut self, key: &str, v: &str) {
@@ -133,8 +147,20 @@ pub fn yaml_pairs(text: &str) -> Result<BTreeMap<String, Value>, String> {
         match y {
             Yaml::Hash(h) => {
                 for (k, v) in h {
-                    let key = k.as_str().map(str::to_owned).or_else(|| k.as_i64().map(|i| i.to_string())).unwrap_or_default();
-                    walk(&if prefix.is_empty() { key } else { format!("{prefix}.{key}") }, v, out);
+                    let key = k
+                        .as_str()
+                        .map(str::to_owned)
+                        .or_else(|| k.as_i64().map(|i| i.to_string()))
+                        .unwrap_or_default();
+                    walk(
+                        &if prefix.is_empty() {
+                            key
+                        } else {
+                            format!("{prefix}.{key}")
+                        },
+                        v,
+                        out,
+                    );
                 }
             }
             other => {
@@ -167,8 +193,14 @@ mod tests {
         assert!(!c.bool(None, "generate_new_chunks"));
         assert!(c.bool(None, "distant_generation_enabled"));
         // per-world: overworld uses the fast builder, the nether a shorter render distance
-        assert_eq!(c.string(Some("world"), "builder_type").as_deref(), Some("FastOverworldBuilder"));
-        assert_eq!(c.string(Some("world_nether"), "builder_type").as_deref(), Some("FullBuilder"));
+        assert_eq!(
+            c.string(Some("world"), "builder_type").as_deref(),
+            Some("FastOverworldBuilder")
+        );
+        assert_eq!(
+            c.string(Some("world_nether"), "builder_type").as_deref(),
+            Some("FullBuilder")
+        );
         assert_eq!(c.int(Some("world_nether"), "render_distance"), Some(64));
         assert_eq!(c.int(Some("world"), "render_distance"), Some(256));
         assert_eq!(c.mapped_material("iron_ore").as_deref(), Some("stone"));

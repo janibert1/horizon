@@ -19,8 +19,8 @@ use lod::{BuildOptions, Builder, BuilderKind, Lod, WorldView};
 use rusqlite::Connection;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
 use std::sync::Mutex;
+use std::sync::mpsc::{Sender, channel};
 use wire::{In, RemoteConfig, SectionPos, ServerLimits};
 
 type Task = Box<dyn FnOnce(&mut Ctx) + Send>;
@@ -165,7 +165,9 @@ pub fn world_name(dim: &str) -> String {
 
 /// `BukkitWorldInterface.getKey`: the name without anything outside `[a-zA-Z0-9_-]`.
 pub fn level_key_of(name: &str) -> String {
-    name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect()
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect()
 }
 
 /// A stable UUID for a dimension without a configured one (FNV-1a, 128 bit, as a version-8 style UUID).
@@ -185,7 +187,10 @@ fn world_id(dim: &str) -> String {
 }
 
 fn dim_of_name(ctx: &Ctx, name: &str) -> Option<String> {
-    ctx.host.levels().into_iter().find(|d| world_name(d).replace(' ', "_") == name)
+    ctx.host
+        .levels()
+        .into_iter()
+        .find(|d| world_name(d).replace(' ', "_") == name)
 }
 
 fn dim_of_key(ctx: &Ctx, key: &str) -> Option<String> {
@@ -221,8 +226,14 @@ fn border_of(cfg: &Cfg, world: &str) -> Option<(i32, i32, i32)> {
 // ------------------------------------------------------------------------------------------------ database
 
 fn db_path(ctx: &Ctx, cfg: &Cfg) -> PathBuf {
-    let datadir = ctx.host.config_dir().map(|d| d.join("hplug").join("dhsupport")).unwrap_or_else(|_| PathBuf::from("dhsupport"));
-    let raw = cfg.string(None, "database_path").unwrap_or_else(|| "{datadir}/data.sqlite".into());
+    let datadir = ctx
+        .host
+        .config_dir()
+        .map(|d| d.join("hplug").join("dhsupport"))
+        .unwrap_or_else(|_| PathBuf::from("dhsupport"));
+    let raw = cfg
+        .string(None, "database_path")
+        .unwrap_or_else(|| "{datadir}/data.sqlite".into());
     PathBuf::from(raw.replace("{datadir}", &datadir.to_string_lossy()))
 }
 
@@ -235,18 +246,23 @@ fn db_sender(path: &PathBuf) -> Option<Sender<DbJob>> {
         }
         let (tx, rx) = channel::<DbJob>();
         let p = path.clone();
-        let started = std::thread::Builder::new().name("dhsupport-db".into()).spawn(move || {
-            let conn = match repo::open(&p) {
-                Ok(c) => c,
-                Err(e) => {
-                    println!("[dhsupport] Failed to initialize database {}: {e}", p.display());
-                    return;
+        let started = std::thread::Builder::new()
+            .name("dhsupport-db".into())
+            .spawn(move || {
+                let conn = match repo::open(&p) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        println!(
+                            "[dhsupport] Failed to initialize database {}: {e}",
+                            p.display()
+                        );
+                        return;
+                    }
+                };
+                for job in rx {
+                    job(&conn);
                 }
-            };
-            for job in rx {
-                job(&conn);
-            }
-        });
+            });
         started.ok()?;
         s.db = Some((path.clone(), tx.clone()));
         Some(tx)
@@ -265,7 +281,10 @@ fn db(f: impl FnOnce(&Connection) + Send + 'static) {
 // ------------------------------------------------------------------------------------------------ sending
 
 fn queue_send(player: u128, bytes: Vec<u8>) {
-    st(|s| s.outbox.push_back((player, wire::CHANNEL.to_owned(), bytes)));
+    st(|s| {
+        s.outbox
+            .push_back((player, wire::CHANNEL.to_owned(), bytes))
+    });
 }
 
 /// `FullDataChunkMessage`s then the response, as `LodHandler` does.
@@ -279,7 +298,10 @@ fn send_lod(player: u128, tracker: i32, lod: &repo::StoredLod) {
     for (piece, first) in wire::pieces(&lod.data) {
         queue_send(player, wire::data_chunk(buffer, piece, first));
     }
-    queue_send(player, wire::full_data_response(tracker, Some((buffer, &lod.beacons))));
+    queue_send(
+        player,
+        wire::full_data_response(tracker, Some((buffer, &lod.beacons))),
+    );
 }
 
 fn reject(player: u128, tracker: i32, kind: i32, message: &str) {
@@ -288,7 +310,9 @@ fn reject(player: u128, tracker: i32, kind: i32, message: &str) {
 
 fn flush_outbox(ctx: &mut Ctx) {
     for _ in 0..OUTBOX_PER_TICK {
-        let Some((to, ch, bytes)) = st(|s| s.outbox.pop_front()) else { break };
+        let Some((to, ch, bytes)) = st(|s| s.outbox.pop_front()) else {
+            break;
+        };
         let _ = ctx.host.send_custom_payload_to_player(to, &ch, &bytes);
     }
 }
@@ -296,24 +320,42 @@ fn flush_outbox(ctx: &mut Ctx) {
 // ------------------------------------------------------------------------------------------------ requests
 
 fn player_dim(ctx: &Ctx, uuid: u128) -> Option<String> {
-    ctx.online().into_iter().find(|p| p.uuid == uuid).map(|p| p.dimension)
+    ctx.online()
+        .into_iter()
+        .find(|p| p.uuid == uuid)
+        .map(|p| p.dimension)
 }
 
 fn on_message(ctx: &mut Ctx, channel: &str, data: &[u8]) {
     if channel != wire::CHANNEL {
         return;
     }
-    let Some(player) = ctx.player_uuid() else { return };
+    let Some(player) = ctx.player_uuid() else {
+        return;
+    };
     let msg = match wire::parse(data) {
         Ok(m) => m,
         Err(wire::ParseError::Version { client }) => {
-            let reason = format!("{} is outdated.", if client > wire::PROTOCOL { "Server" } else { "Client" });
+            let reason = format!(
+                "{} is outdated.",
+                if client > wire::PROTOCOL {
+                    "Server"
+                } else {
+                    "Client"
+                }
+            );
             queue_send(player, wire::close_reason(&reason));
             ctx.tell(player, format!("§cDistant Horizons: {reason}"));
             return;
         }
         Err(wire::ParseError::Malformed) => {
-            println!("[dhsupport] Error while parsing incoming plugin message: {}", data.iter().take(32).map(|b| format!("{b:02x}")).collect::<String>());
+            println!(
+                "[dhsupport] Error while parsing incoming plugin message: {}",
+                data.iter()
+                    .take(32)
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
             return;
         }
     };
@@ -323,18 +365,40 @@ fn on_message(ctx: &mut Ctx, channel: &str, data: &[u8]) {
         }
         In::LevelInitRequest(key) => {
             let Some(dim) = dim_of_key(ctx, &key) else {
-                println!("[dhsupport] Player {} requested init for unknown world {key}.", ctx.sender_name());
+                println!(
+                    "[dhsupport] Player {} requested init for unknown world {key}.",
+                    ctx.sender_name()
+                );
                 return;
             };
-            let (server_key, prefix) = st(|s| (s.cfg.string(Some(&world_name(&dim)), "server_key").unwrap_or_default(), s.cfg.string(Some(&world_name(&dim)), "level_key_prefix")));
-            let level = format!("{}{}", prefix.unwrap_or_default(), level_key_of(&world_name(&dim)));
-            queue_send(player, wire::level_init(&key, &server_key, &level, hplug::now_ms() as i64));
+            let (server_key, prefix) = st(|s| {
+                (
+                    s.cfg
+                        .string(Some(&world_name(&dim)), "server_key")
+                        .unwrap_or_default(),
+                    s.cfg.string(Some(&world_name(&dim)), "level_key_prefix"),
+                )
+            });
+            let level = format!(
+                "{}{}",
+                prefix.unwrap_or_default(),
+                level_key_of(&world_name(&dim))
+            );
+            queue_send(
+                player,
+                wire::level_init(&key, &server_key, &level, hplug::now_ms() as i64),
+            );
         }
         In::Config(client) => {
-            let Some(dim) = player_dim(ctx, player) else { return };
+            let Some(dim) = player_dim(ctx, player) else {
+                return;
+            };
             let name = ctx.sender_name();
             let node = format!("distant_horizons.worlds.{}", world_name(&dim));
-            let allowed = ctx.try_player().is_none_or(|p| !is_permission_set(ctx, p.uuid, &p.name, &node) || ctx.has_perm(p.uuid, &p.name, &node));
+            let allowed = ctx.try_player().is_none_or(|p| {
+                !is_permission_set(ctx, p.uuid, &p.name, &node)
+                    || ctx.has_perm(p.uuid, &p.name, &node)
+            });
             let lim = st(|s| limits(&s.cfg, &dim));
             let (merged, notes) = wire::merge_config(&lim, &client, allowed);
             for n in notes {
@@ -342,17 +406,30 @@ fn on_message(ctx: &mut Ctx, channel: &str, data: &[u8]) {
                     wire::Notice::ClientDisabledGeneration => {
                         ctx.tell(player, "§6This server supports Distant Horizons, but you have disabled Distant Generation in your DH settings.");
                     }
-                    wire::Notice::Denied => println!("[dhsupport] Player {name} has been denied the use of Distant Horizons through permissions."),
+                    wire::Notice::Denied => println!(
+                        "[dhsupport] Player {name} has been denied the use of Distant Horizons through permissions."
+                    ),
                 }
             }
             st(|s| {
                 let buffer = s.players.get(&player).map(|p| p.buffer_id).unwrap_or(0);
-                s.players.insert(player, Pl { cfg: merged.clone(), buffer_id: buffer });
+                s.players.insert(
+                    player,
+                    Pl {
+                        cfg: merged.clone(),
+                        buffer_id: buffer,
+                    },
+                );
             });
             queue_send(player, wire::remote_config(&merged));
         }
         In::Cancel { .. } | In::Other(_) => {}
-        In::FullDataRequest { tracker, pos, timestamp, .. } => full_data_request(ctx, player, tracker, pos, timestamp),
+        In::FullDataRequest {
+            tracker,
+            pos,
+            timestamp,
+            ..
+        } => full_data_request(ctx, player, tracker, pos, timestamp),
     }
 }
 
@@ -363,17 +440,35 @@ fn is_permission_set(ctx: &Ctx, uuid: u128, name: &str, node: &str) -> bool {
     hplug::with_perm_env(env, || hplug::perm_verdict(&doc, uuid, name, node)).is_some()
 }
 
-fn full_data_request(ctx: &mut Ctx, player: u128, tracker: i32, pos: SectionPos, timestamp: Option<i64>) {
+fn full_data_request(
+    ctx: &mut Ctx,
+    player: u128,
+    tracker: i32,
+    pos: SectionPos,
+    timestamp: Option<i64>,
+) {
     if pos.detail() != 6 {
-        return reject(player, tracker, wire::EX_SECTION_REQUIRES_SPLITTING, "Only detail level 6 is supported");
+        return reject(
+            player,
+            tracker,
+            wire::EX_SECTION_REQUIRES_SPLITTING,
+            "Only detail level 6 is supported",
+        );
     }
-    let Some(dim) = player_dim(ctx, player) else { return };
+    let Some(dim) = player_dim(ctx, player) else {
+        return;
+    };
     let wname = world_name(&dim);
     let (generation, builder, paused, border, has_player) = st(|s| {
         let w = Some(wname.as_str());
         (
-            s.cfg.bool(w, "distant_generation_enabled") && s.players.get(&player).is_some_and(|p| p.cfg.distant_generation_enabled),
-            s.cfg.string(w, "builder_type").unwrap_or_else(|| "FullBuilder".into()),
+            s.cfg.bool(w, "distant_generation_enabled")
+                && s.players
+                    .get(&player)
+                    .is_some_and(|p| p.cfg.distant_generation_enabled),
+            s.cfg
+                .string(w, "builder_type")
+                .unwrap_or_else(|| "FullBuilder".into()),
             s.paused,
             border_of(&s.cfg, &wname),
             s.players.contains_key(&player),
@@ -383,7 +478,12 @@ fn full_data_request(ctx: &mut Ctx, player: u128, tracker: i32, pos: SectionPos,
         return reject(player, tracker, wire::EX_REQUEST_REJECTED, "Internal error");
     }
     if !generation {
-        return reject(player, tracker, wire::EX_SECTION_REQUIRES_SPLITTING, "Server has disabled distant generation");
+        return reject(
+            player,
+            tracker,
+            wire::EX_SECTION_REQUIRES_SPLITTING,
+            "Server has disabled distant generation",
+        );
     }
     let (sx, sz) = (pos.x(), pos.z());
     if let Some((cx, cz, r)) = border {
@@ -397,15 +497,36 @@ fn full_data_request(ctx: &mut Ctx, player: u128, tracker: i32, pos: SectionPos,
     db(move |c| {
         let exists = repo::exists(c, &wid, sx, sz).unwrap_or(false);
         if (builder_none || paused) && !exists {
-            let msg = if builder_none { "Server has disabled LOD builder" } else { "Server has paused Distant Horizons" };
+            let msg = if builder_none {
+                "Server has disabled LOD builder"
+            } else {
+                "Server has paused Distant Horizons"
+            };
             return push_task(move |_| reject(player, tracker, wire::EX_REQUEST_REJECTED, msg));
         }
         match repo::load(c, &wid, sx, sz) {
             Ok(Some(found)) => push_task(move |_| answer_with(player, tracker, timestamp, &found)),
-            Ok(None) => push_task(move |ctx| enqueue_job(ctx, dim, wid, sx, sz, Some(Waiter { player, tracker, timestamp }), false, JobKind::Request)),
+            Ok(None) => push_task(move |ctx| {
+                enqueue_job(
+                    ctx,
+                    dim,
+                    wid,
+                    sx,
+                    sz,
+                    Some(Waiter {
+                        player,
+                        tracker,
+                        timestamp,
+                    }),
+                    false,
+                    JobKind::Request,
+                )
+            }),
             Err(e) => {
                 println!("[dhsupport] Could not load LOD: {e}");
-                push_task(move |_| reject(player, tracker, wire::EX_REQUEST_REJECTED, "Internal error"));
+                push_task(move |_| {
+                    reject(player, tracker, wire::EX_REQUEST_REJECTED, "Internal error")
+                });
             }
         }
     });
@@ -423,12 +544,29 @@ fn answer_with(player: u128, tracker: i32, timestamp: Option<i64>, found: &repo:
 
 // ------------------------------------------------------------------------------------------------ jobs
 
-fn enqueue_job(ctx: &mut Ctx, dim: String, wid: String, sx: i32, sz: i32, waiter: Option<Waiter>, push_update: bool, kind: JobKind) {
+fn enqueue_job(
+    ctx: &mut Ctx,
+    dim: String,
+    wid: String,
+    sx: i32,
+    sz: i32,
+    waiter: Option<Waiter>,
+    push_update: bool,
+    kind: JobKind,
+) {
     let key = (dim.clone(), sx, sz);
     let existing = st(|s| {
-        if let Some(j) = s.jobs.iter_mut().find(|j| j.dim == dim && j.sx == sx && j.sz == sz && j.kind != JobKind::Bench) {
+        if let Some(j) = s
+            .jobs
+            .iter_mut()
+            .find(|j| j.dim == dim && j.sx == sx && j.sz == sz && j.kind != JobKind::Bench)
+        {
             if let Some(w) = waiter.as_ref() {
-                j.waiters.push(Waiter { player: w.player, tracker: w.tracker, timestamp: w.timestamp });
+                j.waiters.push(Waiter {
+                    player: w.player,
+                    tracker: w.tracker,
+                    timestamp: w.timestamp,
+                });
             }
             j.push_update |= push_update;
             true
@@ -440,7 +578,12 @@ fn enqueue_job(ctx: &mut Ctx, dim: String, wid: String, sx: i32, sz: i32, waiter
         return;
     }
     let wname = world_name(&dim);
-    let (generate, dummy_spec) = st(|s| (s.cfg.bool(Some(&wname), "generate_new_chunks"), s.cfg.list("dummy_chunk")));
+    let (generate, dummy_spec) = st(|s| {
+        (
+            s.cfg.bool(Some(&wname), "generate_new_chunks"),
+            s.cfg.list("dummy_chunk"),
+        )
+    });
     let mut chunks = vec![];
     for dx in 0..4 {
         for dz in 0..4 {
@@ -450,11 +593,18 @@ fn enqueue_job(ctx: &mut Ctx, dim: String, wid: String, sx: i32, sz: i32, waiter
     // generate_new_chunks = false: only chunks that exist on disk (or are loaded) may be used
     let mut dummy = false;
     if !generate {
-        let missing = chunks.iter().any(|c| !ctx.host.chunk_is_loaded(&dim, *c) && !chunk_on_disk(ctx, &dim, *c));
+        let missing = chunks
+            .iter()
+            .any(|c| !ctx.host.chunk_is_loaded(&dim, *c) && !chunk_on_disk(ctx, &dim, *c));
         if missing {
             if dummy_spec.is_empty() {
                 if let Some(w) = waiter {
-                    reject(w.player, w.tracker, wire::EX_REQUEST_REJECTED, "No LOD available");
+                    reject(
+                        w.player,
+                        w.tracker,
+                        wire::EX_REQUEST_REJECTED,
+                        "No LOD available",
+                    );
                 }
                 return;
             }
@@ -464,7 +614,8 @@ fn enqueue_job(ctx: &mut Ctx, dim: String, wid: String, sx: i32, sz: i32, waiter
     let now = ctx.tick();
     if !dummy {
         for c in &chunks {
-            ctx.host.chunk_load_request(&format!("dhsupport:{sx}:{sz}"), &dim, *c);
+            ctx.host
+                .chunk_load_request(&format!("dhsupport:{sx}:{sz}"), &dim, *c);
         }
     }
     st(|s| {
@@ -488,19 +639,31 @@ fn enqueue_job(ctx: &mut Ctx, dim: String, wid: String, sx: i32, sz: i32, waiter
 
 /// Whether the region file of a chunk exists (`BukkitWorldInterface.chunkExists` looked at `region/r.X.Z.mca`).
 fn chunk_on_disk(ctx: &Ctx, dim: &str, chunk: [i32; 2]) -> bool {
-    let Some(world) = ctx.host.world_dir() else { return false };
+    let Some(world) = ctx.host.world_dir() else {
+        return false;
+    };
     let sub = match dim {
         "minecraft:overworld" => PathBuf::from("region"),
         "minecraft:the_nether" => PathBuf::from("DIM-1/region"),
         "minecraft:the_end" => PathBuf::from("DIM1/region"),
-        other => PathBuf::from("dimensions").join(other.replace(':', "/")).join("region"),
+        other => PathBuf::from("dimensions")
+            .join(other.replace(':', "/"))
+            .join("region"),
     };
-    world.join(sub).join(format!("r.{}.{}.mca", chunk[0] >> 5, chunk[1] >> 5)).exists()
+    world
+        .join(sub)
+        .join(format!("r.{}.{}.mca", chunk[0] >> 5, chunk[1] >> 5))
+        .exists()
 }
 
 fn options_for(cfg: &Cfg, w: &str) -> (BuilderKind, BuildOptions) {
     let ww = Some(w);
-    let kind = match cfg.string(ww, "builder_type").unwrap_or_default().to_lowercase().as_str() {
+    let kind = match cfg
+        .string(ww, "builder_type")
+        .unwrap_or_default()
+        .to_lowercase()
+        .as_str()
+    {
         "fastoverworldbuilder" => BuilderKind::FastOverworld,
         _ => BuilderKind::Full,
     };
@@ -518,7 +681,9 @@ fn options_for(cfg: &Cfg, w: &str) -> (BuilderKind, BuildOptions) {
 
 fn run_jobs(ctx: &mut Ctx) {
     let now = ctx.tick();
-    let mut budget = COLUMNS_PER_TICK * st(|s| s.cfg.int_or(None, "scheduler_threads", 4).clamp(1, 16)) as usize / 4;
+    let mut budget = COLUMNS_PER_TICK
+        * st(|s| s.cfg.int_or(None, "scheduler_threads", 4).clamp(1, 16)) as usize
+        / 4;
     let mut finished: Vec<Job> = vec![];
     let mut rejected: Vec<(Job, &'static str)> = vec![];
     let mut jobs: Vec<Job> = st(|s| std::mem::take(&mut s.jobs));
@@ -526,7 +691,10 @@ fn run_jobs(ctx: &mut Ctx) {
     while i < jobs.len() {
         let j = &mut jobs[i];
         if j.phase == Phase::Load {
-            let ready = j.chunks.iter().all(|c| ctx.host.chunk_is_loaded(&j.dim, *c));
+            let ready = j
+                .chunks
+                .iter()
+                .all(|c| ctx.host.chunk_is_loaded(&j.dim, *c));
             if ready {
                 j.phase = Phase::Build;
             } else if now.saturating_sub(j.started) > CHUNK_LOAD_TIMEOUT_TICKS {
@@ -577,7 +745,8 @@ fn run_jobs(ctx: &mut Ctx) {
 fn release(ctx: &mut Ctx, j: &Job) {
     if !j.dummy {
         for c in &j.chunks {
-            ctx.host.chunk_load_release(&format!("dhsupport:{}:{}", j.sx, j.sz), &j.dim, *c);
+            ctx.host
+                .chunk_load_release(&format!("dhsupport:{}:{}", j.sx, j.sz), &j.dim, *c);
         }
     }
 }
@@ -623,7 +792,12 @@ fn complete(_ctx: &mut Ctx, j: Job, lod: Lod) {
                 println!("[dhsupport] Could not save LOD: {e}");
                 return push_task(move |_| {
                     for w in waiters {
-                        reject(w.player, w.tracker, wire::EX_REQUEST_REJECTED, "Internal error");
+                        reject(
+                            w.player,
+                            w.tracker,
+                            wire::EX_REQUEST_REJECTED,
+                            "Internal error",
+                        );
                     }
                 });
             }
@@ -642,7 +816,14 @@ fn complete(_ctx: &mut Ctx, j: Job, lod: Lod) {
 /// `updateTouchedLods`: the rebuilt LOD to every DH player of the dimension within their real-time radius.
 fn push_update(ctx: &mut Ctx, dim: &str, sx: i32, sz: i32, lod: &repo::StoredLod) {
     let wname = world_name(dim);
-    let (enabled, prefix) = st(|s| (s.cfg.bool(Some(&wname), "real_time_updates_enabled"), s.cfg.string(Some(&wname), "level_key_prefix").unwrap_or_default()));
+    let (enabled, prefix) = st(|s| {
+        (
+            s.cfg.bool(Some(&wname), "real_time_updates_enabled"),
+            s.cfg
+                .string(Some(&wname), "level_key_prefix")
+                .unwrap_or_default(),
+        )
+    });
     if !enabled {
         return;
     }
@@ -652,20 +833,35 @@ fn push_update(ctx: &mut Ctx, dim: &str, sx: i32, sz: i32, lod: &repo::StoredLod
         if p.dimension != dim {
             continue;
         }
-        let Some(radius) = st(|s| s.players.get(&p.uuid).filter(|x| x.cfg.real_time_updates_enabled).map(|x| x.cfg.real_time_update_radius)) else { continue };
-        let (pcx, pcz) = ((p.position[0].floor() as i32) >> 4, (p.position[2].floor() as i32) >> 4);
+        let Some(radius) = st(|s| {
+            s.players
+                .get(&p.uuid)
+                .filter(|x| x.cfg.real_time_updates_enabled)
+                .map(|x| x.cfg.real_time_update_radius)
+        }) else {
+            continue;
+        };
+        let (pcx, pcz) = (
+            (p.position[0].floor() as i32) >> 4,
+            (p.position[2].floor() as i32) >> 4,
+        );
         if (lcx - pcx).abs() > radius || (lcz - pcz).abs() > radius {
             continue;
         }
-        let buffer = st(|s| s.players.get_mut(&p.uuid).map(|x| {
-            x.buffer_id += 1;
-            x.buffer_id
-        }));
+        let buffer = st(|s| {
+            s.players.get_mut(&p.uuid).map(|x| {
+                x.buffer_id += 1;
+                x.buffer_id
+            })
+        });
         let Some(buffer) = buffer else { continue };
         for (piece, first) in wire::pieces(&lod.data) {
             queue_send(p.uuid, wire::data_chunk(buffer, piece, first));
         }
-        queue_send(p.uuid, wire::partial_update(&level_key, buffer, &lod.beacons));
+        queue_send(
+            p.uuid,
+            wire::partial_update(&level_key, buffer, &lod.beacons),
+        );
     }
 }
 
@@ -688,10 +884,17 @@ impl WorldView for Dummy {
         63.clamp(self.min_y, self.max_y)
     }
     fn highest_y(&mut self, _x: i32, _z: i32) -> i32 {
-        self.column.keys().next_back().copied().unwrap_or(self.min_y)
+        self.column
+            .keys()
+            .next_back()
+            .copied()
+            .unwrap_or(self.min_y)
     }
     fn material(&mut self, _x: i32, y: i32, _z: i32) -> String {
-        self.column.get(&y).cloned().unwrap_or_else(|| "minecraft:air".into())
+        self.column
+            .get(&y)
+            .cloned()
+            .unwrap_or_else(|| "minecraft:air".into())
     }
     fn state_key(&mut self, x: i32, y: i32, z: i32) -> String {
         self.material(x, y, z)
@@ -703,7 +906,11 @@ impl WorldView for Dummy {
         "minecraft:plains".into()
     }
     fn sky_light(&mut self, x: i32, y: i32, z: i32) -> u8 {
-        if self.material(x, y + 1, z) == "minecraft:air" { 15 } else { 0 }
+        if self.material(x, y + 1, z) == "minecraft:air" {
+            15
+        } else {
+            0
+        }
     }
     fn block_light(&mut self, _x: i32, _y: i32, _z: i32) -> u8 {
         0
@@ -721,8 +928,14 @@ pub fn dummy_column(specs: &[String], min_y: i32) -> BTreeMap<i32, String> {
     let mut m = BTreeMap::new();
     for spec in specs {
         let lower = spec.to_lowercase();
-        let Some((range, block)) = lower.split_once(',') else { continue };
-        let block = if block.contains(':') { block.to_owned() } else { format!("minecraft:{block}") };
+        let Some((range, block)) = lower.split_once(',') else {
+            continue;
+        };
+        let block = if block.contains(':') {
+            block.to_owned()
+        } else {
+            format!("minecraft:{block}")
+        };
         if block == "minecraft:air" || block == "minecraft:void_air" {
             continue;
         }
@@ -757,7 +970,9 @@ struct HostWorld<'a> {
 }
 
 fn is_air_state(s: &str) -> bool {
-    s.starts_with("minecraft:air") || s.starts_with("minecraft:void_air") || s.starts_with("minecraft:cave_air")
+    s.starts_with("minecraft:air")
+        || s.starts_with("minecraft:void_air")
+        || s.starts_with("minecraft:cave_air")
 }
 
 impl HostWorld<'_> {
@@ -768,7 +983,10 @@ impl HostWorld<'_> {
         if let Some(s) = self.cache.get(&[x, y, z]) {
             return s.clone();
         }
-        let s = self.host.level_block_state(self.level, [x, y, z]).unwrap_or_else(|| "minecraft:air".into());
+        let s = self
+            .host
+            .level_block_state(self.level, [x, y, z])
+            .unwrap_or_else(|| "minecraft:air".into());
         if self.cache.len() > 40_000 {
             self.cache.clear();
         }
@@ -778,7 +996,14 @@ impl HostWorld<'_> {
     fn mapped(&self, id: &str) -> (String, bool) {
         let plain = id.strip_prefix("minecraft:").unwrap_or(id);
         match self.cfg.mapped_material(plain) {
-            Some(m) if m != plain => (if m.contains(':') { m } else { format!("minecraft:{m}") }, true),
+            Some(m) if m != plain => (
+                if m.contains(':') {
+                    m
+                } else {
+                    format!("minecraft:{m}")
+                },
+                true,
+            ),
             _ => (id.to_owned(), false),
         }
     }
@@ -838,7 +1063,13 @@ impl WorldView for HostWorld<'_> {
         }
     }
     fn properties(&mut self, x: i32, y: i32, z: i32) -> Vec<(String, String)> {
-        lod::IdMapping { biome: String::new(), block: String::new(), properties: vec![] }.with_props_of(self.state_key(x, y, z)).properties
+        lod::IdMapping {
+            biome: String::new(),
+            block: String::new(),
+            properties: vec![],
+        }
+        .with_props_of(self.state_key(x, y, z))
+        .properties
     }
     fn biome(&mut self, x: i32, y: i32, z: i32) -> String {
         if self.in_place {
@@ -855,13 +1086,26 @@ impl WorldView for HostWorld<'_> {
     }
     fn sky_light(&mut self, x: i32, y: i32, z: i32) -> u8 {
         if self.in_place {
-            return self.host.light([x, y.clamp(self.min_y, self.max_y - 1), z]).1;
+            return self
+                .host
+                .light([x, y.clamp(self.min_y, self.max_y - 1), z])
+                .1;
         }
         let top = self.highest_y(x, z);
-        if y > top && self.dim != "minecraft:the_nether" && self.dim != "minecraft:the_end" { 15 } else { 0 }
+        if y > top && self.dim != "minecraft:the_nether" && self.dim != "minecraft:the_end" {
+            15
+        } else {
+            0
+        }
     }
     fn block_light(&mut self, x: i32, y: i32, z: i32) -> u8 {
-        if self.in_place { self.host.light([x, y.clamp(self.min_y, self.max_y - 1), z]).0 } else { 0 }
+        if self.in_place {
+            self.host
+                .light([x, y.clamp(self.min_y, self.max_y - 1), z])
+                .0
+        } else {
+            0
+        }
     }
     fn is_beacon(&mut self, x: i32, y: i32, z: i32) -> bool {
         if self.material(x, y, z) != "minecraft:beacon" {
@@ -876,7 +1120,14 @@ impl WorldView for HostWorld<'_> {
                 if !self.inside_section(cx, cz) {
                     continue;
                 }
-                if !matches!(self.material(cx, y - 1, cz).as_str(), "minecraft:iron_block" | "minecraft:gold_block" | "minecraft:diamond_block" | "minecraft:emerald_block" | "minecraft:netherite_block") {
+                if !matches!(
+                    self.material(cx, y - 1, cz).as_str(),
+                    "minecraft:iron_block"
+                        | "minecraft:gold_block"
+                        | "minecraft:diamond_block"
+                        | "minecraft:emerald_block"
+                        | "minecraft:netherite_block"
+                ) {
                     return false;
                 }
             }
@@ -884,7 +1135,8 @@ impl WorldView for HostWorld<'_> {
         for cy in y + 1..self.max_y {
             let m = self.material(x, cy, z);
             match m.as_str() {
-                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | "minecraft:glass" => continue,
+                "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
+                | "minecraft:glass" => continue,
                 other => return other.ends_with("_stained_glass"),
             }
         }
@@ -892,9 +1144,22 @@ impl WorldView for HostWorld<'_> {
     }
     fn beacon_color(&mut self, x: i32, y: i32, z: i32) -> i32 {
         const DYES: [(&str, i32); 16] = [
-            ("white", 0xF9FFFE), ("orange", 0xF9801D), ("magenta", 0xC74EBD), ("light_blue", 0x3AB3DA), ("yellow", 0xFED83D), ("lime", 0x80C71F),
-            ("pink", 0xF38BAA), ("gray", 0x474F52), ("light_gray", 0x9D9D97), ("cyan", 0x169C9C), ("purple", 0x8932B8), ("blue", 0x3C44AA),
-            ("brown", 0x835432), ("green", 0x5E7C16), ("red", 0xB02E26), ("black", 0x1D1D21),
+            ("white", 0xF9FFFE),
+            ("orange", 0xF9801D),
+            ("magenta", 0xC74EBD),
+            ("light_blue", 0x3AB3DA),
+            ("yellow", 0xFED83D),
+            ("lime", 0x80C71F),
+            ("pink", 0xF38BAA),
+            ("gray", 0x474F52),
+            ("light_gray", 0x9D9D97),
+            ("cyan", 0x169C9C),
+            ("purple", 0x8932B8),
+            ("blue", 0x3C44AA),
+            ("brown", 0x835432),
+            ("green", 0x5E7C16),
+            ("red", 0xB02E26),
+            ("black", 0x1D1D21),
         ];
         let (mut skipped, mut n) = (0, 0);
         let (mut r, mut g, mut b) = (0i32, 0i32, 0i32);
@@ -903,7 +1168,10 @@ impl WorldView for HostWorld<'_> {
             cy += 1;
             let m = self.material(x, cy, z);
             let id = m.strip_prefix("minecraft:").unwrap_or(&m);
-            let Some(color) = id.strip_suffix("_stained_glass").or_else(|| id.strip_suffix("_stained_glass_pane")) else {
+            let Some(color) = id
+                .strip_suffix("_stained_glass")
+                .or_else(|| id.strip_suffix("_stained_glass_pane"))
+            else {
                 skipped += 1;
                 if skipped < 5 {
                     continue;
@@ -911,7 +1179,9 @@ impl WorldView for HostWorld<'_> {
                 break;
             };
             n += 1;
-            let Some((_, rgb)) = DYES.iter().find(|(d, _)| *d == color) else { continue };
+            let Some((_, rgb)) = DYES.iter().find(|(d, _)| *d == color) else {
+                continue;
+            };
             r += (rgb >> 16) & 0xFF;
             g += (rgb >> 8) & 0xFF;
             b += rgb & 0xFF;
@@ -921,7 +1191,11 @@ impl WorldView for HostWorld<'_> {
                 b /= 2;
             }
         }
-        if n == 0 { 0xFFFFFF } else { 0xFF00_0000u32 as i32 | (r << 16) | (g << 8) | b }
+        if n == 0 {
+            0xFFFFFF
+        } else {
+            0xFF00_0000u32 as i32 | (r << 16) | (g << 8) | b
+        }
     }
 }
 
@@ -929,9 +1203,15 @@ fn make_view<'a>(ctx: &'a Ctx, j: &Job) -> Box<dyn WorldView + 'a> {
     let wname = world_name(&j.dim);
     let (cfg, specs) = st(|s| (s.cfg.clone(), s.cfg.list("dummy_chunk")));
     let level = ctx.host.level(&j.dim);
-    let (min_y, height) = level.and_then(|l| ctx.host.level_height(l)).unwrap_or((-64, 384));
+    let (min_y, height) = level
+        .and_then(|l| ctx.host.level_height(l))
+        .unwrap_or((-64, 384));
     if j.dummy || level.is_none() {
-        return Box::new(Dummy { column: dummy_column(&specs, min_y), min_y, max_y: min_y + height });
+        return Box::new(Dummy {
+            column: dummy_column(&specs, min_y),
+            min_y,
+            max_y: min_y + height,
+        });
     }
     let sea = match j.dim.as_str() {
         "minecraft:the_nether" => 32,
@@ -960,11 +1240,16 @@ fn make_view<'a>(ctx: &'a Ctx, j: &Job) -> Box<dyn WorldView + 'a> {
 
 fn touch(dim: &str, x: i32, z: i32) {
     let mut g = TOUCHED.lock().unwrap_or_else(|e| e.into_inner());
-    g.get_or_insert_with(HashSet::new).insert((dim.to_owned(), x >> 6, z >> 6));
+    g.get_or_insert_with(HashSet::new)
+        .insert((dim.to_owned(), x >> 6, z >> 6));
 }
 
 fn update_touched(ctx: &mut Ctx) {
-    let set: HashSet<(String, i32, i32)> = TOUCHED.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+    let set: HashSet<(String, i32, i32)> = TOUCHED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .unwrap_or_default();
     if set.is_empty() || st(|s| s.paused) {
         return;
     }
@@ -972,7 +1257,10 @@ fn update_touched(ctx: &mut Ctx) {
         let wid = world_id(&dim);
         let debug = st(|s| s.cfg.bool(None, "debug"));
         if debug {
-            println!("[dhsupport] [DEBUG] Changes detected in {} {sx} {sz}.", world_name(&dim));
+            println!(
+                "[dhsupport] [DEBUG] Changes detected in {} {sx} {sz}.",
+                world_name(&dim)
+            );
         }
         db(move |c| {
             if !repo::exists(c, &wid, sx, sz).unwrap_or(false) {
@@ -993,7 +1281,11 @@ fn update_touched(ctx: &mut Ctx) {
 fn pregen_tick(ctx: &mut Ctx) {
     let names: Vec<String> = st(|s| s.pregen.keys().cloned().collect());
     for w in names {
-        let limit = st(|s| s.cfg.int_or(Some(&w), "full_data_request_concurrency_limit", 20)).max(1);
+        let limit = st(|s| {
+            s.cfg
+                .int_or(Some(&w), "full_data_request_concurrency_limit", 20)
+        })
+        .max(1);
         loop {
             let next = st(|s| {
                 let p = s.pregen.get_mut(&w)?;
@@ -1025,7 +1317,9 @@ fn pregen_tick(ctx: &mut Ctx) {
                 }
                 Some(pos)
             });
-            let Some((dim, wid, x, z, force)) = next else { break };
+            let Some((dim, wid, x, z, force)) = next else {
+                break;
+            };
             let key = (dim.clone(), x, z);
             if st(|s| s.queued.contains(&key)) {
                 continue;
@@ -1045,12 +1339,18 @@ fn pregen_tick(ctx: &mut Ctx) {
                         })
                     });
                 }
-                push_task(move |ctx| enqueue_job(ctx, dim, wid, x, z, None, false, JobKind::Pregen));
+                push_task(move |ctx| {
+                    enqueue_job(ctx, dim, wid, x, z, None, false, JobKind::Pregen)
+                });
             });
         }
     }
     // benchmark: keep `concurrency` builds going at the spawn section until `iterations * concurrency` are done
-    let todo = st(|s| s.bench.as_ref().map(|b| (b.left, b.concurrency, b.in_flight, b.dim.clone())));
+    let todo = st(|s| {
+        s.bench
+            .as_ref()
+            .map(|b| (b.left, b.concurrency, b.in_flight, b.dim.clone()))
+    });
     if let Some((left, conc, inflight, dim)) = todo {
         let mut launch = (conc - inflight).min(left).max(0);
         while launch > 0 {
@@ -1066,16 +1366,36 @@ fn pregen_tick(ctx: &mut Ctx) {
             let now = ctx.tick();
             let chunks: Vec<[i32; 2]> = (0..16).map(|i| [sx * 4 + i / 4, sz * 4 + i % 4]).collect();
             st(|s| {
-                s.jobs.push(Job { dim: dim.clone(), world_id: wid, sx, sz, phase: Phase::Build, started: now, chunks, builder: None, waiters: vec![], push_update: false, dummy: false, kind: JobKind::Bench })
+                s.jobs.push(Job {
+                    dim: dim.clone(),
+                    world_id: wid,
+                    sx,
+                    sz,
+                    phase: Phase::Build,
+                    started: now,
+                    chunks,
+                    builder: None,
+                    waiters: vec![],
+                    push_update: false,
+                    dummy: false,
+                    kind: JobKind::Bench,
+                })
             });
         }
-        let finished = st(|s| s.bench.as_ref().is_some_and(|b| b.left <= 0 && b.in_flight <= 0));
+        let finished = st(|s| {
+            s.bench
+                .as_ref()
+                .is_some_and(|b| b.left <= 0 && b.in_flight <= 0)
+        });
         if finished {
             let b = st(|s| s.bench.take()).unwrap();
             let secs = (hplug::now_ms().saturating_sub(b.started_ms)) as f64 / 1000.0;
             let cps = b.total as f64 / secs.max(0.001) * 16.0;
             if let Some(p) = b.requester {
-                ctx.tell(p, format!("§aBenchmark completed! Result: §9{cps:.2}§a CPS."));
+                ctx.tell(
+                    p,
+                    format!("§aBenchmark completed! Result: §9{cps:.2}§a CPS."),
+                );
             } else {
                 ctx.log(format!("Benchmark completed! Result: {cps:.2} CPS."));
             }
@@ -1086,7 +1406,11 @@ fn pregen_tick(ctx: &mut Ctx) {
 fn pings_per_second() -> f64 {
     let now = hplug::now_ms();
     st(|s| {
-        while s.done_ms.front().is_some_and(|t| now.saturating_sub(*t) > 30_000) {
+        while s
+            .done_ms
+            .front()
+            .is_some_and(|t| now.saturating_sub(*t) > 30_000)
+        {
             s.done_ms.pop_front();
         }
         s.done_ms.len() as f64 / 30.0
@@ -1118,7 +1442,10 @@ fn admin(ctx: &Ctx) -> bool {
 fn world_arg(ctx: &Ctx, args: &[&str]) -> Result<String, String> {
     match args.first() {
         Some(n) => dim_of_name(ctx, n).ok_or_else(|| "§cUnknown world.".to_owned()),
-        None => ctx.try_player().and_then(|p| Some(p.dimension.clone())).ok_or_else(|| "§cNo world specified.".to_owned()),
+        None => ctx
+            .try_player()
+            .and_then(|p| Some(p.dimension.clone()))
+            .ok_or_else(|| "§cNo world specified.".to_owned()),
     }
 }
 
@@ -1128,7 +1455,9 @@ fn dhs(ctx: &mut Ctx, args: &Args) -> CmdResult {
     }
     let line = args.rest(0);
     let w: Vec<&str> = line.split_whitespace().collect();
-    let Some(sub) = w.first().copied() else { return Err("Missing sub-command.".into()) };
+    let Some(sub) = w.first().copied() else {
+        return Err("Missing sub-command.".into());
+    };
     let rest = &w[1..];
     match sub {
         "status" => match rest.first() {
@@ -1148,7 +1477,9 @@ fn dhs(ctx: &mut Ctx, args: &Args) -> CmdResult {
         }
         "worldid" => {
             // extension: map a dimension to the world UUID rows of an existing data.sqlite use
-            let [dim, uuid] = rest else { return Err("Usage: /dhs worldid <dimension> <uuid>".into()) };
+            let [dim, uuid] = rest else {
+                return Err("Usage: /dhs worldid <dimension> <uuid>".into());
+            };
             if hplug::parse_uuid(uuid).is_none() {
                 return Err("Not a UUID.".into());
             }
@@ -1176,7 +1507,12 @@ fn dhs(ctx: &mut Ctx, args: &Args) -> CmdResult {
             let (cx, cz, radius) = trim_args(ctx, &dim, rest)?;
             ctx.reply(format!("§eTrimming LODs outside view distance of §a{radius}§e blocks in world §a{}§e centered at §a{cx} {cz}§e...", world_name(&dim)));
             let (wid, who, wname) = (world_id(&dim), ctx.player_uuid(), world_name(&dim));
-            let (lo_x, lo_z, hi_x, hi_z) = ((cx - radius) >> 6, (cz - radius) >> 6, (cx + radius) >> 6, (cz + radius) >> 6);
+            let (lo_x, lo_z, hi_x, hi_z) = (
+                (cx - radius) >> 6,
+                (cz - radius) >> 6,
+                (cx + radius) >> 6,
+                (cz + radius) >> 6,
+            );
             db(move |c| {
                 let n = repo::trim(c, &wid, lo_x, lo_z, hi_x, hi_z).unwrap_or(0);
                 push_task(move |ctx| {
@@ -1196,11 +1532,23 @@ fn dhs(ctx: &mut Ctx, args: &Args) -> CmdResult {
             let iterations: i64 = rest.get(1).and_then(|v| v.parse().ok()).unwrap_or(1000);
             let concurrency: i64 = rest.get(2).and_then(|v| v.parse().ok()).unwrap_or(threads);
             if concurrency > threads {
-                return Err(format!("Concurrency of {concurrency} is more than the {threads} scheduler threads this server is running."));
+                return Err(format!(
+                    "Concurrency of {concurrency} is more than the {threads} scheduler threads this server is running."
+                ));
             }
             ctx.reply(format!("§9Starting benchmark with §a{iterations}§9 iterations times §a{concurrency}§9 threads in world §a{}§9...", world_name(&dim)));
             let who = ctx.player_uuid();
-            st(|s| s.bench = Some(Bench { left: iterations * concurrency, concurrency, in_flight: 0, started_ms: hplug::now_ms(), total: iterations * concurrency, requester: who, dim }));
+            st(|s| {
+                s.bench = Some(Bench {
+                    left: iterations * concurrency,
+                    concurrency,
+                    in_flight: 0,
+                    started_ms: hplug::now_ms(),
+                    total: iterations * concurrency,
+                    requester: who,
+                    dim,
+                })
+            });
         }
         "config" => config_cmd(ctx, rest)?,
         _ => return Err("Unknown sub-command.".into()),
@@ -1211,14 +1559,21 @@ fn dhs(ctx: &mut Ctx, args: &Args) -> CmdResult {
 fn trim_args(_ctx: &Ctx, dim: &str, rest: &[&str]) -> Result<(i32, i32, i32), String> {
     let border = st(|s| border_of(&s.cfg, &world_name(dim)));
     let (cx, cz) = if rest.len() >= 3 {
-        (rest[1].parse::<i32>().map_err(|e| e.to_string())?, rest[2].parse::<i32>().map_err(|e| e.to_string())?)
+        (
+            rest[1].parse::<i32>().map_err(|e| e.to_string())?,
+            rest[2].parse::<i32>().map_err(|e| e.to_string())?,
+        )
     } else {
         match border {
             Some((x, z, _)) => (x, z),
             None => return Err("No center coordinates specified.".into()),
         }
     };
-    let radius = if rest.len() >= 4 { rest[3].parse::<i32>().map_err(|e| e.to_string())? } else { border.map(|b| b.2).ok_or("No radius specified.")? };
+    let radius = if rest.len() >= 4 {
+        rest[3].parse::<i32>().map_err(|e| e.to_string())?
+    } else {
+        border.map(|b| b.2).ok_or("No radius specified.")?
+    };
     Ok((cx, cz, radius))
 }
 
@@ -1236,40 +1591,74 @@ fn status_server(ctx: &mut Ctx) {
             s.cfg.int_or(w, "render_distance", 1024),
             s.cfg.bool(w, "real_time_updates_enabled"),
             s.cfg.int_or(w, "real_time_update_radius", 128),
-            s.cfg.string(w, "builder_type").unwrap_or_else(|| "FullBuilder".into()),
+            s.cfg
+                .string(w, "builder_type")
+                .unwrap_or_else(|| "FullBuilder".into()),
             s.players.keys().copied().collect::<Vec<_>>(),
         )
     });
     let on = |b: bool| if b { "§aenabled" } else { "§cdisabled" };
-    ctx.reply(format!("§9Distant generation is {}§9 (§a{rd}§9).", on(gen_on)));
+    ctx.reply(format!(
+        "§9Distant generation is {}§9 (§a{rd}§9).",
+        on(gen_on)
+    ));
     ctx.reply(format!("§9Real time updates is {}§9 (§a{rtr}§9).", on(rt)));
     ctx.reply(format!("§9Builder type is §a{builder}§9."));
     let online = ctx.online();
-    let list: Vec<String> = names.iter().filter_map(|u| online.iter().find(|p| p.uuid == *u).map(|p| p.name.clone())).collect();
+    let list: Vec<String> = names
+        .iter()
+        .filter_map(|u| online.iter().find(|p| p.uuid == *u).map(|p| p.name.clone()))
+        .collect();
     let n = list.len();
     ctx.reply(format!(
         "§9There {} §a{n}§9 {} online using Distant Horizons{}",
         if n == 1 { "is" } else { "are" },
         if n == 1 { "player" } else { "players" },
-        if n == 0 { ".".to_owned() } else { format!(": §a{}", list.join("§9, §a")) }
+        if n == 0 {
+            ".".to_owned()
+        } else {
+            format!(": §a{}", list.join("§9, §a"))
+        }
     ));
-    ctx.reply(format!("§9Current generation speed: §a{:.2}§9 CPS", pings_per_second() * 16.0));
+    ctx.reply(format!(
+        "§9Current generation speed: §a{:.2}§9 CPS",
+        pings_per_second() * 16.0
+    ));
 }
 
 fn status_player(ctx: &mut Ctx, name: &str) {
-    let Some(p) = ctx.find_online(name) else { return ctx.reply("§cPlayer not found.") };
-    let Some((c, buf)) = st(|s| s.players.get(&p.uuid).map(|x| (x.cfg.clone(), x.buffer_id))) else {
-        return ctx.reply(format!("§eThe player §f{}§e is not using Distant Horizons.", p.name));
+    let Some(p) = ctx.find_online(name) else {
+        return ctx.reply("§cPlayer not found.");
+    };
+    let Some((c, buf)) = st(|s| s.players.get(&p.uuid).map(|x| (x.cfg.clone(), x.buffer_id)))
+    else {
+        return ctx.reply(format!(
+            "§eThe player §f{}§e is not using Distant Horizons.",
+            p.name
+        ));
     };
     let on = |b: bool| if b { "§aenabled" } else { "§cdisabled" };
-    ctx.reply(format!("§9Distant Horizons Support status for player §a{}§9:", p.name));
-    ctx.reply(format!("§9Distant generation is {}§9 (§a{}§9).", on(c.distant_generation_enabled), c.render_distance));
-    ctx.reply(format!("§9Real time updates is {}§9 (§a{}§9).", on(c.real_time_updates_enabled), c.real_time_update_radius));
+    ctx.reply(format!(
+        "§9Distant Horizons Support status for player §a{}§9:",
+        p.name
+    ));
+    ctx.reply(format!(
+        "§9Distant generation is {}§9 (§a{}§9).",
+        on(c.distant_generation_enabled),
+        c.render_distance
+    ));
+    ctx.reply(format!(
+        "§9Real time updates is {}§9 (§a{}§9).",
+        on(c.real_time_updates_enabled),
+        c.real_time_update_radius
+    ));
     ctx.reply(format!("§9Server has sent §a{buf}§9 LODs to them."));
 }
 
 fn pregen_cmd(ctx: &mut Ctx, rest: &[&str]) -> Result<(), String> {
-    let Some(action) = rest.first().copied() else { return Err("Missing action.".into()) };
+    let Some(action) = rest.first().copied() else {
+        return Err("Missing action.".into());
+    };
     let args = &rest[1..];
     let dim = world_arg(ctx, args)?;
     let w = world_name(&dim);
@@ -1277,11 +1666,20 @@ fn pregen_cmd(ctx: &mut Ctx, rest: &[&str]) -> Result<(), String> {
         "start" => {
             let border = st(|s| border_of(&s.cfg, &w));
             let (cx, cz) = if args.len() >= 3 {
-                (args[1].parse::<i32>().map_err(|e| e.to_string())?, args[2].parse::<i32>().map_err(|e| e.to_string())?)
+                (
+                    args[1].parse::<i32>().map_err(|e| e.to_string())?,
+                    args[2].parse::<i32>().map_err(|e| e.to_string())?,
+                )
             } else {
-                border.map(|b| (b.0, b.1)).ok_or("No center coordinates specified.")?
+                border
+                    .map(|b| (b.0, b.1))
+                    .ok_or("No center coordinates specified.")?
             };
-            let radius = if args.len() >= 4 { args[3].parse::<i32>().map_err(|e| e.to_string())? * 16 } else { border.map(|b| b.2).ok_or("No radius specified.")? };
+            let radius = if args.len() >= 4 {
+                args[3].parse::<i32>().map_err(|e| e.to_string())? * 16
+            } else {
+                border.map(|b| b.2).ok_or("No radius specified.")?
+            };
             let force = args.get(4) == Some(&"force");
             ctx.reply(format!("§eGenerating LODs for view distance of §a{}§e chunks in world §a{w}§e starting at center §a{cx} {cz}§e...", radius >> 4));
             if force {
@@ -1296,7 +1694,25 @@ fn pregen_cmd(ctx: &mut Ctx, rest: &[&str]) -> Result<(), String> {
             st(|s| {
                 s.pregen.insert(
                     w,
-                    Pregen { dim, world_id: wid, cx: scx, cz: scz, x: scx, z: scz, dir: 0, step: 1, side: 0, along: 0, total, done_steps: 0, in_flight: 0, force, running: true, started_ms: hplug::now_ms(), stopped_ms: 0 },
+                    Pregen {
+                        dim,
+                        world_id: wid,
+                        cx: scx,
+                        cz: scz,
+                        x: scx,
+                        z: scz,
+                        dir: 0,
+                        step: 1,
+                        side: 0,
+                        along: 0,
+                        total,
+                        done_steps: 0,
+                        in_flight: 0,
+                        force,
+                        running: true,
+                        started_ms: hplug::now_ms(),
+                        stopped_ms: 0,
+                    },
                 )
             });
         }
@@ -1310,16 +1726,37 @@ fn pregen_cmd(ctx: &mut Ctx, rest: &[&str]) -> Result<(), String> {
             });
         }
         "status" => {
-            let Some((done, total, running, elapsed)) = st(|s| s.pregen.get(&w).map(|p| ((p.done_steps - p.in_flight).max(0), p.total, p.running, ((if p.stopped_ms > 0 { p.stopped_ms } else { hplug::now_ms() }) - p.started_ms) / 1000))) else {
+            let Some((done, total, running, elapsed)) = st(|s| {
+                s.pregen.get(&w).map(|p| {
+                    (
+                        (p.done_steps - p.in_flight).max(0),
+                        p.total,
+                        p.running,
+                        ((if p.stopped_ms > 0 {
+                            p.stopped_ms
+                        } else {
+                            hplug::now_ms()
+                        }) - p.started_ms)
+                            / 1000,
+                    )
+                })
+            }) else {
                 return Err(format!("No pre-generator running in world {w}."));
             };
             let progress = done as f32 / total.max(1) as f32;
             let momentary = pings_per_second();
             ctx.reply(format!("§aGeneration progress: §e{:.2}%", progress * 100.0));
-            ctx.reply(format!("§aProcessed LODs: §e{done}§a / §e{total}§a (§e{:.2}§a CPS)", done as f64 / elapsed.max(1) as f64 * 16.0));
+            ctx.reply(format!(
+                "§aProcessed LODs: §e{done}§a / §e{total}§a (§e{:.2}§a CPS)",
+                done as f64 / elapsed.max(1) as f64 * 16.0
+            ));
             ctx.reply(format!("§aTime elapsed: §e{}", duration_text(elapsed)));
             if running {
-                let remaining = if momentary > 0.0 { ((total - done) as f64 / momentary) as u64 } else { 0 };
+                let remaining = if momentary > 0.0 {
+                    ((total - done) as f64 / momentary) as u64
+                } else {
+                    0
+                };
                 ctx.reply(format!("§aTime remaining: §e{}", duration_text(remaining)));
             } else {
                 ctx.reply("§aGeneration is complete.");
@@ -1331,8 +1768,12 @@ fn pregen_cmd(ctx: &mut Ctx, rest: &[&str]) -> Result<(), String> {
 }
 
 fn config_cmd(ctx: &mut Ctx, rest: &[&str]) -> Result<(), String> {
-    let Some(action) = rest.first().copied() else { return Err("Missing action.".into()) };
-    let Some(key) = rest.get(1).copied() else { return Err("Missing key.".into()) };
+    let Some(action) = rest.first().copied() else {
+        return Err("Missing action.".into());
+    };
+    let Some(key) = rest.get(1).copied() else {
+        return Err("Missing key.".into());
+    };
     match action {
         "set" => {
             let v = rest.get(2).ok_or("Missing value.")?;
@@ -1341,7 +1782,14 @@ fn config_cmd(ctx: &mut Ctx, rest: &[&str]) -> Result<(), String> {
         }
         "get" => {
             let v = st(|s| s.cfg.raw(None, key));
-            ctx.reply(format!("§aValue of §9{key}§a is §9{}§a.", v.map(|v| v.as_str().map(str::to_owned).unwrap_or_else(|| v.to_string())).unwrap_or_else(|| "null".into())));
+            ctx.reply(format!(
+                "§aValue of §9{key}§a is §9{}§a.",
+                v.map(|v| v
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| v.to_string()))
+                    .unwrap_or_else(|| "null".into())
+            ));
         }
         "unset" => {
             st(|s| s.cfg.unset(key));
@@ -1374,13 +1822,24 @@ fn load_config(ctx: &mut Ctx) {
             match cfg::yaml_pairs(&text) {
                 Ok(m) => {
                     pairs = m;
-                    let _ = ctx.set("config", hplug::json::to_value(&pairs).unwrap_or(Value::Null));
+                    let _ = ctx.set(
+                        "config",
+                        hplug::json::to_value(&pairs).unwrap_or(Value::Null),
+                    );
                 }
                 Err(e) => ctx.log(format!("could not read {}: {e}", p.display())),
             }
         }
     }
-    let ids: BTreeMap<String, String> = ctx.get("world_ids").and_then(|v| v.as_object().cloned()).map(|o| o.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_owned()))).collect()).unwrap_or_default();
+    let ids: BTreeMap<String, String> = ctx
+        .get("world_ids")
+        .and_then(|v| v.as_object().cloned())
+        .map(|o| {
+            o.into_iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_owned())))
+                .collect()
+        })
+        .unwrap_or_default();
     let cfg = Cfg::from_pairs(pairs);
     let path = db_path(ctx, &cfg);
     if cfg.bool(None, "generate_new_chunks") && cfg.bool(None, "generate_new_chunks_warning") {
@@ -1469,7 +1928,16 @@ mod tests {
 
     #[test]
     fn dummy_columns_follow_the_spec() {
-        let col = dummy_column(&["0-4,bedrock".into(), "5-79,STONE".into(), "80-126,water".into(), "127,minecraft:air".into(), "bad".into()], -64);
+        let col = dummy_column(
+            &[
+                "0-4,bedrock".into(),
+                "5-79,STONE".into(),
+                "80-126,water".into(),
+                "127,minecraft:air".into(),
+                "bad".into(),
+            ],
+            -64,
+        );
         assert_eq!(col.get(&-64).map(String::as_str), Some("minecraft:bedrock"));
         assert_eq!(col.get(&-60).map(String::as_str), Some("minecraft:bedrock"));
         assert_eq!(col.get(&-59).map(String::as_str), Some("minecraft:stone"));
@@ -1487,7 +1955,8 @@ mod tests {
 
     #[test]
     fn builder_options_follow_the_config() {
-        let c = Cfg::from_pairs(cfg::yaml_pairs(include_str!("../fixture/live-config.yml")).unwrap());
+        let c =
+            Cfg::from_pairs(cfg::yaml_pairs(include_str!("../fixture/live-config.yml")).unwrap());
         assert_eq!(options_for(&c, "world").0, BuilderKind::FastOverworld);
         assert_eq!(options_for(&c, "world_nether").0, BuilderKind::Full);
         assert!(options_for(&c, "world").1.fast_underfill);
@@ -1503,6 +1972,9 @@ mod tests {
         c.set("worlds.world.border_radius", "5000");
         assert_eq!(border_of(&c, "world"), Some((10, -5, 5000)));
         let l = limits(&c, "minecraft:overworld");
-        assert_eq!((l.render_distance, l.concurrency, l.border), (1024, 20, Some((10, -5, 5000))));
+        assert_eq!(
+            (l.render_distance, l.concurrency, l.border),
+            (1024, 20, Some((10, -5, 5000)))
+        );
     }
 }

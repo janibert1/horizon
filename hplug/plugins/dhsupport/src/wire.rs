@@ -89,24 +89,28 @@ impl<'a> Dec<'a> {
         self.take(2).map(|s| i16::from_be_bytes([s[0], s[1]]))
     }
     pub fn int(&mut self) -> Option<i32> {
-        self.take(4).map(|s| i32::from_be_bytes(s.try_into().unwrap()))
+        self.take(4)
+            .map(|s| i32::from_be_bytes(s.try_into().unwrap()))
     }
     pub fn long(&mut self) -> Option<i64> {
-        self.take(8).map(|s| i64::from_be_bytes(s.try_into().unwrap()))
+        self.take(8)
+            .map(|s| i64::from_be_bytes(s.try_into().unwrap()))
     }
     pub fn short_string(&mut self) -> Option<String> {
         let n = self.short()?;
         if n < 0 {
             return None;
         }
-        self.take(n as usize).map(|s| String::from_utf8_lossy(s).into_owned())
+        self.take(n as usize)
+            .map(|s| String::from_utf8_lossy(s).into_owned())
     }
     pub fn string(&mut self) -> Option<String> {
         let n = self.int()?;
         if !(0..=1 << 20).contains(&n) {
             return None;
         }
-        self.take(n as usize).map(|s| String::from_utf8_lossy(s).into_owned())
+        self.take(n as usize)
+            .map(|s| String::from_utf8_lossy(s).into_owned())
     }
     pub fn rest(&self) -> &'a [u8] {
         &self.b[self.i..]
@@ -126,7 +130,11 @@ impl SectionPos {
     }
     fn signed28(raw: i64) -> i32 {
         let r = (raw & 0xFFF_FFFF) as i32;
-        if r & 0x800_0000 != 0 { r | !0xFFF_FFFF } else { r }
+        if r & 0x800_0000 != 0 {
+            r | !0xFFF_FFFF
+        } else {
+            r
+        }
     }
     pub fn x(self) -> i32 {
         Self::signed28(self.0 >> 8)
@@ -192,8 +200,15 @@ pub enum In {
     CloseReason(String),
     LevelInitRequest(String),
     Config(RemoteConfig),
-    Cancel { tracker: i32 },
-    FullDataRequest { tracker: i32, world: String, pos: SectionPos, timestamp: Option<i64> },
+    Cancel {
+        tracker: i32,
+    },
+    FullDataRequest {
+        tracker: i32,
+        world: String,
+        pos: SectionPos,
+        timestamp: Option<i64>,
+    },
     /// A type this server never receives (or an unknown id).
     Other(i16),
 }
@@ -201,7 +216,9 @@ pub enum In {
 #[derive(Debug, PartialEq)]
 pub enum ParseError {
     /// The protocol version differs: tell the client who is outdated (`Server is outdated.` / `Client is outdated.`).
-    Version { client: i16 },
+    Version {
+        client: i16,
+    },
     Malformed,
 }
 
@@ -217,13 +234,24 @@ pub fn parse(data: &[u8]) -> Result<In, ParseError> {
         ty::CLOSE_REASON => In::CloseReason(d.string().ok_or_else(bad)?),
         ty::LEVEL_INIT_REQUEST => In::LevelInitRequest(d.short_string().ok_or_else(bad)?),
         ty::REMOTE_PLAYER_CONFIG => In::Config(RemoteConfig::read(&mut d).ok_or_else(bad)?),
-        ty::CANCEL => In::Cancel { tracker: d.int().ok_or_else(bad)? },
+        ty::CANCEL => In::Cancel {
+            tracker: d.int().ok_or_else(bad)?,
+        },
         ty::FULL_DATA_REQUEST => {
             let tracker = d.int().ok_or_else(bad)?;
             let world = d.short_string().ok_or_else(bad)?;
             let pos = SectionPos(d.long().ok_or_else(bad)?);
-            let timestamp = if d.bool().ok_or_else(bad)? { Some(d.long().ok_or_else(bad)?) } else { None };
-            In::FullDataRequest { tracker, world, pos, timestamp }
+            let timestamp = if d.bool().ok_or_else(bad)? {
+                Some(d.long().ok_or_else(bad)?)
+            } else {
+                None
+            };
+            In::FullDataRequest {
+                tracker,
+                world,
+                pos,
+                timestamp,
+            }
         }
         other => In::Other(other),
     })
@@ -241,9 +269,17 @@ pub fn close_reason(reason: &str) -> Vec<u8> {
     e.0
 }
 
-pub fn level_init(namespaced_key: &str, server_key: &str, level_key: &str, time_ms: i64) -> Vec<u8> {
+pub fn level_init(
+    namespaced_key: &str,
+    server_key: &str,
+    level_key: &str,
+    time_ms: i64,
+) -> Vec<u8> {
     let mut e = frame(ty::LEVEL_INIT);
-    e.short_string(namespaced_key).short_string(server_key).short_string(level_key).long(time_ms);
+    e.short_string(namespaced_key)
+        .short_string(server_key)
+        .short_string(level_key)
+        .long(time_ms);
     e.0
 }
 
@@ -282,13 +318,19 @@ pub fn partial_update(level_key: &str, buffer_id: i32, beacons: &[u8]) -> Vec<u8
 
 pub fn data_chunk(buffer_id: i32, data: &[u8], first: bool) -> Vec<u8> {
     let mut e = frame(ty::FULL_DATA_CHUNK);
-    e.int(buffer_id).int(data.len() as i32).raw(data).bool(first);
+    e.int(buffer_id)
+        .int(data.len() as i32)
+        .raw(data)
+        .bool(first);
     e.0
 }
 
 /// The pieces a LOD travels in: `(data slice, is_first)` as `LodHandler` cuts it.
 pub fn pieces(data: &[u8]) -> Vec<(&[u8], bool)> {
-    data.chunks(CHUNK_SIZE).enumerate().map(|(i, c)| (c, i == 0)).collect()
+    data.chunks(CHUNK_SIZE)
+        .enumerate()
+        .map(|(i, c)| (c, i == 0))
+        .collect()
 }
 
 /// A world's side of the config merge (`PlayerConfigHandler`).
@@ -316,7 +358,11 @@ pub enum Notice {
 
 /// What the player ends up with: the lower of server and client numbers, both flags on, the border the server's,
 /// and everything off for a player without the world's permission.
-pub fn merge_config(server: &ServerLimits, client: &RemoteConfig, allowed: bool) -> (RemoteConfig, Vec<Notice>) {
+pub fn merge_config(
+    server: &ServerLimits,
+    client: &RemoteConfig,
+    allowed: bool,
+) -> (RemoteConfig, Vec<Notice>) {
     let mut notes = vec![];
     let generation = if allowed {
         if !client.distant_generation_enabled {
@@ -327,20 +373,35 @@ pub fn merge_config(server: &ServerLimits, client: &RemoteConfig, allowed: bool)
         notes.push(Notice::Denied);
         false
     };
-    let (bx, bz, br) = server.border.map(|(x, z, r)| (x, z, r)).unwrap_or((-1, -1, -1));
+    let (bx, bz, br) = server
+        .border
+        .map(|(x, z, r)| (x, z, r))
+        .unwrap_or((-1, -1, -1));
     let cfg = RemoteConfig {
         distant_generation_enabled: generation,
         render_distance: server.render_distance.min(client.render_distance),
         border_center_x: bx,
         border_center_z: bz,
         border_radius: br,
-        full_data_request_concurrency_limit: server.concurrency.min(client.full_data_request_concurrency_limit),
-        real_time_updates_enabled: allowed && server.real_time_updates_enabled && client.real_time_updates_enabled,
-        real_time_update_radius: server.real_time_update_radius.min(client.real_time_update_radius),
+        full_data_request_concurrency_limit: server
+            .concurrency
+            .min(client.full_data_request_concurrency_limit),
+        real_time_updates_enabled: allowed
+            && server.real_time_updates_enabled
+            && client.real_time_updates_enabled,
+        real_time_update_radius: server
+            .real_time_update_radius
+            .min(client.real_time_update_radius),
         login_data_sync_enabled: server.login_data_sync_enabled && client.login_data_sync_enabled,
-        login_data_sync_radius: server.login_data_sync_radius.min(client.login_data_sync_radius),
-        login_data_sync_rc_limit: server.login_data_sync_rc_limit.min(client.login_data_sync_rc_limit),
-        max_data_transfer_speed: server.max_data_transfer_speed.min(client.max_data_transfer_speed),
+        login_data_sync_radius: server
+            .login_data_sync_radius
+            .min(client.login_data_sync_radius),
+        login_data_sync_rc_limit: server
+            .login_data_sync_rc_limit
+            .min(client.login_data_sync_rc_limit),
+        max_data_transfer_speed: server
+            .max_data_transfer_speed
+            .min(client.max_data_transfer_speed),
     };
     (cfg, notes)
 }
@@ -370,31 +431,78 @@ mod tests {
         assert_eq!(&m[29..34], b"world");
         assert_eq!(&m[34..], &[1, 2, 3, 4, 5, 6, 7, 8]);
         // exception: tracker, type, message
-        assert_eq!(exception(7, EX_REQUEST_REJECTED, "No"), [0, 15, 0, 6, 0, 0, 0, 7, 0, 0, 0, 2, 0, 2, b'N', b'o']);
+        assert_eq!(
+            exception(7, EX_REQUEST_REJECTED, "No"),
+            [0, 15, 0, 6, 0, 0, 0, 7, 0, 0, 0, 2, 0, 2, b'N', b'o']
+        );
         // response with data and without
-        assert_eq!(full_data_response(1, Some((9, &[0xAA]))), [0, 15, 0, 8, 0, 0, 0, 1, 1, 0, 0, 0, 9, 0xAA]);
+        assert_eq!(
+            full_data_response(1, Some((9, &[0xAA]))),
+            [0, 15, 0, 8, 0, 0, 0, 1, 1, 0, 0, 0, 9, 0xAA]
+        );
         assert_eq!(full_data_response(1, None), [0, 15, 0, 8, 0, 0, 0, 1, 0]);
         // chunk: buffer id, length, data, isFirst
-        assert_eq!(data_chunk(3, &[1, 2], true), [0, 15, 0, 10, 0, 0, 0, 3, 0, 0, 0, 2, 1, 2, 1]);
-        assert_eq!(close_reason("Server is outdated."), [&[0u8, 15, 0, 1, 0, 0, 0, 19][..], b"Server is outdated."].concat());
-        assert_eq!(partial_update("world", 4, &[0, 0, 0, 0]), [&[0u8, 15, 0, 9, 0, 5][..], b"world", &[0, 0, 0, 4, 0, 0, 0, 0][..]].concat());
+        assert_eq!(
+            data_chunk(3, &[1, 2], true),
+            [0, 15, 0, 10, 0, 0, 0, 3, 0, 0, 0, 2, 1, 2, 1]
+        );
+        assert_eq!(
+            close_reason("Server is outdated."),
+            [&[0u8, 15, 0, 1, 0, 0, 0, 19][..], b"Server is outdated."].concat()
+        );
+        assert_eq!(
+            partial_update("world", 4, &[0, 0, 0, 0]),
+            [
+                &[0u8, 15, 0, 9, 0, 5][..],
+                b"world",
+                &[0, 0, 0, 4, 0, 0, 0, 0][..]
+            ]
+            .concat()
+        );
     }
 
     #[test]
     fn requests_parse_and_bad_ones_do_not() {
         let mut e = frame(ty::FULL_DATA_REQUEST);
-        e.int(42).short_string("world").long(SectionPos::new(6, 1, -2).0).bool(true).long(1234);
-        assert_eq!(parse(&e.0), Ok(In::FullDataRequest { tracker: 42, world: "world".into(), pos: SectionPos::new(6, 1, -2), timestamp: Some(1234) }));
+        e.int(42)
+            .short_string("world")
+            .long(SectionPos::new(6, 1, -2).0)
+            .bool(true)
+            .long(1234);
+        assert_eq!(
+            parse(&e.0),
+            Ok(In::FullDataRequest {
+                tracker: 42,
+                world: "world".into(),
+                pos: SectionPos::new(6, 1, -2),
+                timestamp: Some(1234)
+            })
+        );
         let mut e = frame(ty::FULL_DATA_REQUEST);
-        e.int(1).short_string("w").long(SectionPos::new(6, 0, 0).0).bool(false);
-        assert!(matches!(parse(&e.0), Ok(In::FullDataRequest { timestamp: None, .. })));
+        e.int(1)
+            .short_string("w")
+            .long(SectionPos::new(6, 0, 0).0)
+            .bool(false);
+        assert!(matches!(
+            parse(&e.0),
+            Ok(In::FullDataRequest {
+                timestamp: None,
+                ..
+            })
+        ));
         let mut e = frame(ty::LEVEL_INIT_REQUEST);
         e.short_string("minecraft:the_nether");
-        assert_eq!(parse(&e.0), Ok(In::LevelInitRequest("minecraft:the_nether".into())));
+        assert_eq!(
+            parse(&e.0),
+            Ok(In::LevelInitRequest("minecraft:the_nether".into()))
+        );
         let mut e = frame(ty::CANCEL);
         e.int(5);
         assert_eq!(parse(&e.0), Ok(In::Cancel { tracker: 5 }));
-        assert_eq!(parse(&[0, 14, 0, 3]), Err(ParseError::Version { client: 14 }));
+        assert_eq!(
+            parse(&[0, 14, 0, 3]),
+            Err(ParseError::Version { client: 14 })
+        );
         assert_eq!(parse(&[0, 15, 0]), Err(ParseError::Malformed));
         let mut e = frame(ty::FULL_DATA_REQUEST);
         e.int(1).short(500);
@@ -435,17 +543,40 @@ mod tests {
         };
         let (m, notes) = merge_config(&live, &client, true);
         assert!(notes.is_empty());
-        assert_eq!((m.render_distance, m.full_data_request_concurrency_limit, m.real_time_update_radius, m.login_data_sync_radius, m.login_data_sync_rc_limit), (256, 3, 64, 64, 5));
-        assert!(m.distant_generation_enabled && m.real_time_updates_enabled && m.login_data_sync_enabled);
-        assert_eq!((m.border_center_x, m.border_center_z, m.border_radius), (-1, -1, -1));
+        assert_eq!(
+            (
+                m.render_distance,
+                m.full_data_request_concurrency_limit,
+                m.real_time_update_radius,
+                m.login_data_sync_radius,
+                m.login_data_sync_rc_limit
+            ),
+            (256, 3, 64, 64, 5)
+        );
+        assert!(
+            m.distant_generation_enabled
+                && m.real_time_updates_enabled
+                && m.login_data_sync_enabled
+        );
+        assert_eq!(
+            (m.border_center_x, m.border_center_z, m.border_radius),
+            (-1, -1, -1)
+        );
         // a client that turned distant generation off is told so and gets it off
         let mut off = client.clone();
         off.distant_generation_enabled = false;
         let (m, notes) = merge_config(&live, &off, true);
-        assert!(!m.distant_generation_enabled && matches!(notes[..], [Notice::ClientDisabledGeneration]));
+        assert!(
+            !m.distant_generation_enabled
+                && matches!(notes[..], [Notice::ClientDisabledGeneration])
+        );
         // no permission for the world: no generation, no real-time updates
         let (m, notes) = merge_config(&live, &client, false);
-        assert!(!m.distant_generation_enabled && !m.real_time_updates_enabled && matches!(notes[..], [Notice::Denied]));
+        assert!(
+            !m.distant_generation_enabled
+                && !m.real_time_updates_enabled
+                && matches!(notes[..], [Notice::Denied])
+        );
         // a smaller client number wins
         let mut small = client.clone();
         small.render_distance = 64;
@@ -454,14 +585,20 @@ mod tests {
         let mut b = live.clone();
         b.border = Some((10, -20, 5000));
         let m = merge_config(&b, &client, true).0;
-        assert_eq!((m.border_center_x, m.border_center_z, m.border_radius), (10, -20, 5000));
+        assert_eq!(
+            (m.border_center_x, m.border_center_z, m.border_radius),
+            (10, -20, 5000)
+        );
     }
 
     #[test]
     fn data_is_cut_into_16k_pieces() {
         let data = vec![7u8; CHUNK_SIZE * 2 + 5];
         let p = pieces(&data);
-        assert_eq!(p.iter().map(|(d, f)| (d.len(), *f)).collect::<Vec<_>>(), [(CHUNK_SIZE, true), (CHUNK_SIZE, false), (5, false)]);
+        assert_eq!(
+            p.iter().map(|(d, f)| (d.len(), *f)).collect::<Vec<_>>(),
+            [(CHUNK_SIZE, true), (CHUNK_SIZE, false), (5, false)]
+        );
         assert!(pieces(&[]).is_empty());
     }
 }

@@ -119,7 +119,12 @@ impl Lod {
         }
         let z = xz::compress(&maps.0);
         e.int(z.len() as i32).raw(&z);
-        e.byte(DATA_FORMAT_VERSION).byte(COMPRESSION_LZMA2).bool(true).bool(false).long(now_ms).long(now_ms);
+        e.byte(DATA_FORMAT_VERSION)
+            .byte(COMPRESSION_LZMA2)
+            .bool(true)
+            .bool(false)
+            .long(now_ms)
+            .long(now_ms);
         e.0
     }
 }
@@ -155,7 +160,13 @@ pub struct BuildOptions {
 
 impl Default for BuildOptions {
     fn default() -> Self {
-        BuildOptions { include_non_colliding_top: true, underglow_hack: false, sample_biomes_3d: false, scan_to_sea_level: false, fast_underfill: true }
+        BuildOptions {
+            include_non_colliding_top: true,
+            underglow_hack: false,
+            sample_biomes_3d: false,
+            scan_to_sea_level: false,
+            fast_underfill: true,
+        }
     }
 }
 
@@ -184,7 +195,16 @@ pub struct Builder {
 
 impl Builder {
     pub fn new(kind: BuilderKind, opts: BuildOptions, pos: SectionPos) -> Self {
-        Builder { kind, opts, pos, next: 0, mappings: vec![], ids: HashMap::new(), columns: Vec::with_capacity(WIDTH * WIDTH), beacons: vec![] }
+        Builder {
+            kind,
+            opts,
+            pos,
+            next: 0,
+            mappings: vec![],
+            ids: HashMap::new(),
+            columns: Vec::with_capacity(WIDTH * WIDTH),
+            beacons: vec![],
+        }
     }
     pub fn done(&self) -> bool {
         self.next >= WIDTH * WIDTH
@@ -193,7 +213,12 @@ impl Builder {
         self.next as f32 / (WIDTH * WIDTH) as f32
     }
     pub fn finish(self) -> Lod {
-        Lod { position: self.pos, mappings: self.mappings, columns: self.columns, beacons: self.beacons }
+        Lod {
+            position: self.pos,
+            mappings: self.mappings,
+            columns: self.columns,
+            beacons: self.beacons,
+        }
     }
     pub fn step(&mut self, w: &mut dyn WorldView, columns: usize) {
         for _ in 0..columns {
@@ -261,7 +286,10 @@ impl Builder {
             let material = w.material(wx, high, wz);
             if w.is_beacon(wx, high, wz) {
                 let color = w.beacon_color(wx, high, wz);
-                self.beacons.push(Beacon { pos: [wx, high, wz], color });
+                self.beacons.push(Beacon {
+                    pos: [wx, high, wz],
+                    color,
+                });
             }
             if self.opts.sample_biomes_3d {
                 biome = w.biome(wx, high, wz);
@@ -271,7 +299,14 @@ impl Builder {
             let id = {
                 let (bio, mat) = (biome.clone(), material.clone());
                 let st = state.clone();
-                self.id_for(&biome, &key, || IdMapping { biome: bio, block: mat, properties: Vec::new() }.with_props_of(st))
+                self.id_for(&biome, &key, || {
+                    IdMapping {
+                        biome: bio,
+                        block: mat,
+                        properties: Vec::new(),
+                    }
+                    .with_props_of(st)
+                })
             };
             // properties are read lazily only for a new mapping (below)
             if let Some(p) = prev.filter(|p| column[*p].mapping() == id) {
@@ -298,7 +333,11 @@ impl Builder {
                         y_step = 1;
                         if self.opts.underglow_hack {
                             if let Some(pp) = prev.filter(|p| column[*p].height() > 2) {
-                                let (sy, h, m) = (column[pp].start_y(), column[pp].height(), column[pp].mapping());
+                                let (sy, h, m) = (
+                                    column[pp].start_y(),
+                                    column[pp].height(),
+                                    column[pp].mapping(),
+                                );
                                 column[pp].set_start_y(sy + 2);
                                 column[pp].set_height(h - 2);
                                 let mut bottom = DataPoint::default();
@@ -367,12 +406,21 @@ impl Builder {
             let material = w.material(wx, high, wz);
             if w.is_beacon(wx, high, wz) {
                 let color = w.beacon_color(wx, high, wz);
-                self.beacons.push(Beacon { pos: [wx, high, wz], color });
+                self.beacons.push(Beacon {
+                    pos: [wx, high, wz],
+                    color,
+                });
             }
             if !(solid_ground.is_some() || self.opts.scan_to_sea_level && high > sea)
                 && matches!(
                     material.as_str(),
-                    "minecraft:stone" | "minecraft:grass" | "minecraft:dirt" | "minecraft:gravel" | "minecraft:sand" | "minecraft:sandstone" | "minecraft:mycelium"
+                    "minecraft:stone"
+                        | "minecraft:grass"
+                        | "minecraft:dirt"
+                        | "minecraft:gravel"
+                        | "minecraft:sand"
+                        | "minecraft:sandstone"
+                        | "minecraft:mycelium"
                 )
             {
                 solid_ground = Some((rel_y - 10).min(rel_sea - 10));
@@ -382,7 +430,11 @@ impl Builder {
             }
             let id = {
                 let (bio, mat) = (biome.clone(), material.clone());
-                self.id_for(&biome, &material, || IdMapping { biome: bio, block: mat, properties: Vec::new() })
+                self.id_for(&biome, &material, || IdMapping {
+                    biome: bio,
+                    block: mat,
+                    properties: Vec::new(),
+                })
             };
             if let Some(p) = prev.filter(|p| column[*p].mapping() == id) {
                 let pt = &mut column[p];
@@ -436,7 +488,11 @@ impl IdMapping {
             let inner = state_key[open + 1..state_key.len().saturating_sub(1)].to_owned();
             let mut kv: Vec<&str> = inner.split(',').filter(|s| !s.is_empty()).collect();
             kv.sort();
-            self.properties = kv.iter().filter_map(|s| s.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+            self.properties = kv
+                .iter()
+                .filter_map(|s| s.split_once('='))
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect();
         }
         self
     }
@@ -472,7 +528,11 @@ pub fn decode_for_test(blob: &[u8]) -> (SectionPos, Vec<Vec<DataPoint>>, Vec<Str
     let cols_raw = unpack(&blob[off..off + n]);
     off += n;
     for _ in 0..4 {
-        assert_eq!(i32::from_be_bytes(blob[off..off + 4].try_into().unwrap()), 0, "adjacent data");
+        assert_eq!(
+            i32::from_be_bytes(blob[off..off + 4].try_into().unwrap()),
+            0,
+            "adjacent data"
+        );
         off += 4;
     }
     let skip = |off: &mut usize| {
@@ -489,7 +549,9 @@ pub fn decode_for_test(blob: &[u8]) -> (SectionPos, Vec<Vec<DataPoint>>, Vec<Str
     let mut columns = vec![];
     loop {
         let Some(k) = c.short() else { break };
-        let pts: Option<Vec<DataPoint>> = (0..k).map(|_| c.long().map(|l| DataPoint(l as u64))).collect();
+        let pts: Option<Vec<DataPoint>> = (0..k)
+            .map(|_| c.long().map(|l| DataPoint(l as u64)))
+            .collect();
         match pts {
             Some(p) => columns.push(p),
             None => break,
@@ -550,7 +612,11 @@ mod tests {
         }
         fn state_key(&mut self, x: i32, y: i32, z: i32) -> String {
             let m = self.material(x, y, z);
-            if m == "minecraft:grass_block" { format!("{m}[snowy=false]") } else { m }
+            if m == "minecraft:grass_block" {
+                format!("{m}[snowy=false]")
+            } else {
+                m
+            }
         }
         fn properties(&mut self, _x: i32, _y: i32, _z: i32) -> Vec<(String, String)> {
             vec![]
@@ -588,20 +654,54 @@ mod tests {
         p.set_start_y(0xABC);
         p.set_sky(15);
         p.set_block(9);
-        assert_eq!((p.mapping(), p.height(), p.start_y(), p.sky(), p.block()), (0xDEADBEEF, 384, 0xABC, 15, 9));
-        assert_eq!(p.0, 0xDEADBEEF | (384u64 << 32) | (0xABCu64 << 44) | (15u64 << 56) | (9u64 << 60));
+        assert_eq!(
+            (p.mapping(), p.height(), p.start_y(), p.sky(), p.block()),
+            (0xDEADBEEF, 384, 0xABC, 15, 9)
+        );
+        assert_eq!(
+            p.0,
+            0xDEADBEEF | (384u64 << 32) | (0xABCu64 << 44) | (15u64 << 56) | (9u64 << 60)
+        );
         p.set_height(1);
-        assert_eq!((p.mapping(), p.height(), p.start_y()), (0xDEADBEEF, 1, 0xABC));
+        assert_eq!(
+            (p.mapping(), p.height(), p.start_y()),
+            (0xDEADBEEF, 1, 0xABC)
+        );
     }
 
     #[test]
     fn id_mapping_strings() {
-        let m = IdMapping { biome: "minecraft:plains".into(), block: "minecraft:oak_stairs".into(), properties: vec![("facing".into(), "north".into()), ("half".into(), "top".into())] };
-        assert_eq!(m.serialize(), "minecraft:plains_DH-BSW_minecraft:oak_stairs_STATE_{facing:north}{half:top}");
-        let m = IdMapping { biome: "minecraft:desert".into(), block: "minecraft:air".into(), properties: vec![] };
+        let m = IdMapping {
+            biome: "minecraft:plains".into(),
+            block: "minecraft:oak_stairs".into(),
+            properties: vec![
+                ("facing".into(), "north".into()),
+                ("half".into(), "top".into()),
+            ],
+        };
+        assert_eq!(
+            m.serialize(),
+            "minecraft:plains_DH-BSW_minecraft:oak_stairs_STATE_{facing:north}{half:top}"
+        );
+        let m = IdMapping {
+            biome: "minecraft:desert".into(),
+            block: "minecraft:air".into(),
+            properties: vec![],
+        };
         assert_eq!(m.serialize(), "minecraft:desert_DH-BSW_minecraft:air");
-        let p = IdMapping { biome: "b".into(), block: "x".into(), properties: vec![] }.with_props_of("x[half=top,facing=north]".into());
-        assert_eq!(p.properties, [("facing".to_string(), "north".to_string()), ("half".to_string(), "top".to_string())]);
+        let p = IdMapping {
+            biome: "b".into(),
+            block: "x".into(),
+            properties: vec![],
+        }
+        .with_props_of("x[half=top,facing=north]".into());
+        assert_eq!(
+            p.properties,
+            [
+                ("facing".to_string(), "north".to_string()),
+                ("half".to_string(), "top".to_string())
+            ]
+        );
     }
 
     #[test]
@@ -611,14 +711,19 @@ mod tests {
         let mut lines = text.lines();
         let meta: Vec<&str> = lines.next().unwrap().split('|').collect();
         let hex = lines.next().unwrap();
-        let blob: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let blob: Vec<u8> = (0..hex.len() / 2)
+            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect();
         assert_eq!(blob.len().to_string(), meta[3]);
         let (pos, columns, maps, (fmt, comp)) = decode_for_test(&blob);
         assert_eq!((pos.detail(), pos.x(), pos.z()), (6, 7, -31));
         assert_eq!((fmt, comp), (DATA_FORMAT_VERSION, COMPRESSION_LZMA2));
         // the stream is cut short (see decode_for_test): the first columns are whole, which is plenty to check the layout
         assert!(columns.len() > 1000, "{}", columns.len());
-        assert!(!maps.is_empty() && maps.iter().all(|m| m.contains("_DH-BSW_")), "{maps:?}");
+        assert!(
+            !maps.is_empty() && maps.iter().all(|m| m.contains("_DH-BSW_")),
+            "{maps:?}"
+        );
         // the format: the runs of a column go from the top down without a gap, ending at 0; the top run may stick
         // out by one (Java sets height = worldHeight - relTop for a start at relTop + 1)
         let top0 = columns[0][0].start_y() + columns[0][0].height();
@@ -635,12 +740,20 @@ mod tests {
             }
             assert_eq!(expect_top, 0, "column {i}");
         }
-        assert!(columns.iter().flatten().all(|p| (p.mapping() as i64) < 4096));
+        assert!(
+            columns
+                .iter()
+                .flatten()
+                .all(|p| (p.mapping() as i64) < 4096)
+        );
     }
 
     #[test]
     fn full_builder_on_a_flat_world_covers_each_column_and_roundtrips() {
-        let mut w = Flat { flower: Some((2 * 64 + 5, -3 * 64 + 7)), beacon: None };
+        let mut w = Flat {
+            flower: Some((2 * 64 + 5, -3 * 64 + 7)),
+            beacon: None,
+        };
         let lod = build(BuilderKind::Full, &mut w);
         assert_eq!(lod.columns.len(), 4096);
         // an ordinary column: air above 63, grass, 3 dirt, stone, bedrock
@@ -655,15 +768,28 @@ mod tests {
         assert_eq!(fc[0].start_y(), 129);
         assert_eq!(fc[1].height(), 1);
         let names: Vec<String> = lod.mappings.iter().map(|m| m.serialize()).collect();
-        assert!(names.iter().any(|n| n == "minecraft:plains_DH-BSW_minecraft:poppy"), "{names:?}");
-        assert!(names.iter().any(|n| n == "minecraft:plains_DH-BSW_minecraft:grass_block_STATE_{snowy:false}"), "{names:?}");
+        assert!(
+            names
+                .iter()
+                .any(|n| n == "minecraft:plains_DH-BSW_minecraft:poppy"),
+            "{names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|n| n == "minecraft:plains_DH-BSW_minecraft:grass_block_STATE_{snowy:false}"),
+            "{names:?}"
+        );
         // every column sums to the world height; sky light above the surface is 15
         for c in &lod.columns {
             // the top run is one block taller than the space above the surface, as in the Java builder
             assert_eq!(c.iter().map(|p| p.height()).sum::<u32>(), 385);
             assert_eq!(c.last().unwrap().start_y(), 0);
         }
-        assert_eq!(lod.columns[0][0].start_y() + lod.columns[0][0].height(), 385);
+        assert_eq!(
+            lod.columns[0][0].start_y() + lod.columns[0][0].height(),
+            385
+        );
         assert_eq!(c[0].sky(), 15);
         // encode and read back with an independent xz decoder
         let blob = lod.encode(1_700_000_000_000);
@@ -675,9 +801,18 @@ mod tests {
 
     #[test]
     fn beacons_are_collected() {
-        let mut w = Flat { flower: None, beacon: Some([2 * 64 + 1, 63, -3 * 64 + 1]) };
+        let mut w = Flat {
+            flower: None,
+            beacon: Some([2 * 64 + 1, 63, -3 * 64 + 1]),
+        };
         let lod = build(BuilderKind::Full, &mut w);
-        assert_eq!(lod.beacons, [Beacon { pos: [129, 63, -191], color: 0xFFFFFF }]);
+        assert_eq!(
+            lod.beacons,
+            [Beacon {
+                pos: [129, 63, -191],
+                color: 0xFFFFFF
+            }]
+        );
         let b = beacons_bytes(&lod.beacons);
         assert_eq!(b.len(), 4 + 16);
         assert_eq!(&b[..4], &[0, 0, 0, 1]);
@@ -686,7 +821,10 @@ mod tests {
 
     #[test]
     fn fast_overworld_builder_stops_below_the_ground_and_underfills() {
-        let mut w = Flat { flower: None, beacon: None };
+        let mut w = Flat {
+            flower: None,
+            beacon: None,
+        };
         let lod = build(BuilderKind::FastOverworld, &mut w);
         let c = &lod.columns[0];
         // air (one block taller than the sky above 63, as the Java code sets it), grass, dirt, then stone from 59
@@ -695,9 +833,21 @@ mod tests {
         let heights: Vec<u32> = c.iter().map(|p| p.height()).collect();
         assert_eq!(heights, [257, 1, 3, 124], "{c:?}");
         assert_eq!(c.last().unwrap().start_y(), 0);
-        let mut no_fill = Builder::new(BuilderKind::FastOverworld, BuildOptions { fast_underfill: false, ..BuildOptions::default() }, SectionPos::new(6, 0, 0));
+        let mut no_fill = Builder::new(
+            BuilderKind::FastOverworld,
+            BuildOptions {
+                fast_underfill: false,
+                ..BuildOptions::default()
+            },
+            SectionPos::new(6, 0, 0),
+        );
         no_fill.step(&mut w, 1);
         let raw = &no_fill.finish().columns[0];
-        assert_eq!(raw.iter().map(|p| (p.start_y(), p.height())).collect::<Vec<_>>(), [(128, 257), (127, 1), (124, 3), (116, 8)]);
+        assert_eq!(
+            raw.iter()
+                .map(|p| (p.start_y(), p.height()))
+                .collect::<Vec<_>>(),
+            [(128, 257), (127, 1), (124, 3), (116, 8)]
+        );
     }
 }

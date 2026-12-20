@@ -21,62 +21,125 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let c = Connection::open(path)?;
     c.busy_timeout(std::time::Duration::from_secs(10))?;
     c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
-    c.execute("CREATE TABLE IF NOT EXISTS migrations (name STRING PRIMARY KEY, timestamp INTEGER)", [])?;
+    c.execute(
+        "CREATE TABLE IF NOT EXISTS migrations (name STRING PRIMARY KEY, timestamp INTEGER)",
+        [],
+    )?;
     let migrations: [(&str, &str); 3] = [
         (
             "CreateLodsTable",
             "CREATE TABLE IF NOT EXISTS lods (worldId STRING NOT NULL, x INTEGER NOT NULL, z INTEGER NOT NULL, data BLOB NOT NULL, beacons BLOB NOT NULL, timestamp INTEGER NOT NULL, PRIMARY KEY (worldId, x, z))",
         ),
-        ("AddLodVersionColumn", "ALTER TABLE lods ADD COLUMN version INT NULL"),
-        ("DeleteLodsWithoutVersion", "DELETE FROM lods WHERE version IS NULL"),
+        (
+            "AddLodVersionColumn",
+            "ALTER TABLE lods ADD COLUMN version INT NULL",
+        ),
+        (
+            "DeleteLodsWithoutVersion",
+            "DELETE FROM lods WHERE version IS NULL",
+        ),
     ];
     for (name, sql) in migrations {
-        let done: Option<i64> = c.query_row("SELECT timestamp FROM migrations WHERE name = ?", [name], |r| r.get(0)).optional()?;
+        let done: Option<i64> = c
+            .query_row(
+                "SELECT timestamp FROM migrations WHERE name = ?",
+                [name],
+                |r| r.get(0),
+            )
+            .optional()?;
         if done.is_none() {
             c.execute(sql, [])?;
-            c.execute("INSERT INTO migrations (name, timestamp) VALUES (?, ?)", params![name, now_s()])?;
+            c.execute(
+                "INSERT INTO migrations (name, timestamp) VALUES (?, ?)",
+                params![name, now_s()],
+            )?;
         }
     }
     Ok(c)
 }
 
 pub fn now_s() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
-pub fn save(c: &Connection, world: &str, x: i32, z: i32, data: &[u8], beacons: &[u8]) -> rusqlite::Result<StoredLod> {
+pub fn save(
+    c: &Connection,
+    world: &str,
+    x: i32,
+    z: i32,
+    data: &[u8],
+    beacons: &[u8],
+) -> rusqlite::Result<StoredLod> {
     let ts = now_s();
     c.execute(
         "REPLACE INTO lods (worldId, x, z, data, beacons, timestamp, version) VALUES (?, ?, ?, ?, ?, ?, ?)",
         params![world, x, z, data, beacons, ts, LOD_VERSION],
     )?;
-    Ok(StoredLod { data: data.to_vec(), beacons: beacons.to_vec(), timestamp: ts })
+    Ok(StoredLod {
+        data: data.to_vec(),
+        beacons: beacons.to_vec(),
+        timestamp: ts,
+    })
 }
 
 pub fn load(c: &Connection, world: &str, x: i32, z: i32) -> rusqlite::Result<Option<StoredLod>> {
-    c.query_row("SELECT data, beacons, timestamp FROM lods WHERE worldId = ? AND x = ? AND z = ? LIMIT 1", params![world, x, z], |r| {
-        Ok(StoredLod { data: r.get(0)?, beacons: r.get(1)?, timestamp: r.get(2)? })
-    })
+    c.query_row(
+        "SELECT data, beacons, timestamp FROM lods WHERE worldId = ? AND x = ? AND z = ? LIMIT 1",
+        params![world, x, z],
+        |r| {
+            Ok(StoredLod {
+                data: r.get(0)?,
+                beacons: r.get(1)?,
+                timestamp: r.get(2)?,
+            })
+        },
+    )
     .optional()
 }
 
 pub fn exists(c: &Connection, world: &str, x: i32, z: i32) -> rusqlite::Result<bool> {
-    c.query_row("SELECT EXISTS( SELECT 1 FROM lods WHERE worldId = ? AND x = ? AND z = ? )", params![world, x, z], |r| r.get::<_, i64>(0)).map(|n| n == 1)
+    c.query_row(
+        "SELECT EXISTS( SELECT 1 FROM lods WHERE worldId = ? AND x = ? AND z = ? )",
+        params![world, x, z],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n == 1)
 }
 
 pub fn delete(c: &Connection, world: &str, x: i32, z: i32) -> rusqlite::Result<bool> {
-    c.execute("DELETE FROM lods WHERE worldId = ? AND x = ? AND z = ?", params![world, x, z]).map(|n| n > 0)
+    c.execute(
+        "DELETE FROM lods WHERE worldId = ? AND x = ? AND z = ?",
+        params![world, x, z],
+    )
+    .map(|n| n > 0)
 }
 
 /// `trimLods`: delete what lies outside the box (section coordinates).
-pub fn trim(c: &Connection, world: &str, lo_x: i32, lo_z: i32, hi_x: i32, hi_z: i32) -> rusqlite::Result<usize> {
-    let n = c.execute("DELETE FROM lods WHERE worldId = ? AND (x < ? OR z < ? OR x > ? OR z > ?)", params![world, lo_x, lo_z, hi_x, hi_z])?;
+pub fn trim(
+    c: &Connection,
+    world: &str,
+    lo_x: i32,
+    lo_z: i32,
+    hi_x: i32,
+    hi_z: i32,
+) -> rusqlite::Result<usize> {
+    let n = c.execute(
+        "DELETE FROM lods WHERE worldId = ? AND (x < ? OR z < ? OR x > ? OR z > ?)",
+        params![world, lo_x, lo_z, hi_x, hi_z],
+    )?;
     let _ = c.execute_batch("PRAGMA optimize;");
     Ok(n)
 }
 
 pub fn count(c: &Connection, world: &str) -> rusqlite::Result<i64> {
-    c.query_row("SELECT COUNT(*) FROM lods WHERE worldId = ?", [world], |r| r.get(0))
+    c.query_row(
+        "SELECT COUNT(*) FROM lods WHERE worldId = ?",
+        [world],
+        |r| r.get(0),
+    )
 }
 
 #[cfg(test)]
@@ -115,7 +178,12 @@ mod tests {
         drop(c);
         // opening again does not run a migration twice
         let c = open(&p).unwrap();
-        assert_eq!(c.query_row("SELECT COUNT(*) FROM migrations", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM migrations", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
         assert_eq!(count(&c, "w").unwrap(), 2);
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }
@@ -136,7 +204,9 @@ mod tests {
             .unwrap();
         }
         let c = open(&p).unwrap();
-        let l = load(&c, "d1da8fe3-6275-4467-b593-4ea872d64c8a", 7, -31).unwrap().unwrap();
+        let l = load(&c, "d1da8fe3-6275-4467-b593-4ea872d64c8a", 7, -31)
+            .unwrap()
+            .unwrap();
         assert_eq!((l.data, l.timestamp), (vec![1, 2], 1782068483));
         let _ = std::fs::remove_dir_all(p.parent().unwrap());
     }

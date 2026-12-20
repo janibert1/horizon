@@ -7,7 +7,11 @@ fn crc32_table() -> [u32; 256] {
     for (i, e) in t.iter_mut().enumerate() {
         let mut c = i as u32;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *e = c;
     }
@@ -16,7 +20,9 @@ fn crc32_table() -> [u32; 256] {
 
 pub fn crc32(data: &[u8]) -> u32 {
     let t = crc32_table();
-    !data.iter().fold(!0u32, |c, b| t[((c ^ *b as u32) & 0xFF) as usize] ^ (c >> 8))
+    !data.iter().fold(!0u32, |c, b| {
+        t[((c ^ *b as u32) & 0xFF) as usize] ^ (c >> 8)
+    })
 }
 
 pub fn crc64(data: &[u8]) -> u64 {
@@ -25,11 +31,17 @@ pub fn crc64(data: &[u8]) -> u64 {
     for (i, e) in t.iter_mut().enumerate() {
         let mut c = i as u64;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xC96C_5795_D787_0F42 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xC96C_5795_D787_0F42 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         *e = c;
     }
-    !data.iter().fold(!0u64, |c, b| t[((c ^ *b as u64) & 0xFF) as usize] ^ (c >> 8))
+    !data.iter().fold(!0u64, |c, b| {
+        t[((c ^ *b as u64) & 0xFF) as usize] ^ (c >> 8)
+    })
 }
 
 /// A variable-length integer (7 bits per byte, little endian).
@@ -106,7 +118,9 @@ mod tests {
 
     fn unpack(x: &[u8]) -> Vec<u8> {
         let mut out = vec![];
-        xz4rust::XzReader::new(std::io::Cursor::new(x.to_vec())).read_to_end(&mut out).expect("a valid xz stream");
+        xz4rust::XzReader::new(std::io::Cursor::new(x.to_vec()))
+            .read_to_end(&mut out)
+            .expect("a valid xz stream");
         out
     }
 
@@ -139,6 +153,10 @@ mod tests {
         let at = x.len() - 12 - 8 - 12 - 2; // inside the CRC64 / index area
         bad[at] ^= 0xFF;
         let mut out = vec![];
-        assert!(xz4rust::XzReader::new(std::io::Cursor::new(bad.clone())).read_to_end(&mut out).is_err());
+        assert!(
+            xz4rust::XzReader::new(std::io::Cursor::new(bad.clone()))
+                .read_to_end(&mut out)
+                .is_err()
+        );
     }
 }
