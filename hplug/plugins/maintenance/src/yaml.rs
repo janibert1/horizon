@@ -15,7 +15,10 @@ pub fn parse(src: &str) -> Value {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        lines.push(Line { indent: raw.len() - trimmed.len(), text: strip_comment(trimmed).trim_end().to_owned() });
+        lines.push(Line {
+            indent: raw.len() - trimmed.len(),
+            text: strip_comment(trimmed).trim_end().to_owned(),
+        });
     }
     let mut i = 0;
     if lines.is_empty() {
@@ -29,7 +32,11 @@ fn strip_comment(s: &str) -> &str {
     let (mut q, mut prev) = (None::<char>, ' ');
     for (i, c) in s.char_indices() {
         match (q, c) {
-            (None, '\'' | '"') if prev == ' ' || prev == ':' || prev == '-' || prev == '[' || prev == ',' => q = Some(c),
+            (None, '\'' | '"')
+                if prev == ' ' || prev == ':' || prev == '-' || prev == '[' || prev == ',' =>
+            {
+                q = Some(c)
+            }
             (Some(k), c) if c == k => q = None,
             (None, '#') if prev == ' ' => return &s[..i],
             _ => {}
@@ -42,7 +49,10 @@ fn strip_comment(s: &str) -> &str {
 fn block(lines: &[Line], i: &mut usize, indent: usize) -> Value {
     if lines[*i].text.starts_with("- ") || lines[*i].text == "-" {
         let mut list = vec![];
-        while *i < lines.len() && lines[*i].indent == indent && (lines[*i].text.starts_with("- ") || lines[*i].text == "-") {
+        while *i < lines.len()
+            && lines[*i].indent == indent
+            && (lines[*i].text.starts_with("- ") || lines[*i].text == "-")
+        {
             let item = lines[*i].text[1..].trim_start().to_owned();
             *i += 1;
             list.push(scalar(&item));
@@ -60,7 +70,10 @@ fn block(lines: &[Line], i: &mut usize, indent: usize) -> Value {
         let rest = rest.trim();
         if !rest.is_empty() {
             map.insert(key, scalar(rest));
-        } else if *i < lines.len() && (lines[*i].indent > indent || (lines[*i].indent == indent && lines[*i].text.starts_with("- "))) {
+        } else if *i < lines.len()
+            && (lines[*i].indent > indent
+                || (lines[*i].indent == indent && lines[*i].text.starts_with("- ")))
+        {
             let child = lines[*i].indent;
             map.insert(key, block(lines, i, child));
         } else {
@@ -149,10 +162,22 @@ mod tests {
             v["ping-message"]["messages"]["default"][0],
             "<red>Currently under maintenance<br><gradient:#fbffc2:#0fffff>We will be back soon!"
         );
-        assert_eq!(v["player-count-message"]["messages"]["default"], "<dark_red>Maintenance");
-        assert_eq!(v["commands-on-maintenance-enable"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            v["player-count-message"]["messages"]["default"],
+            "<dark_red>Maintenance"
+        );
+        assert_eq!(
+            v["commands-on-maintenance-enable"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
         assert_eq!(v["timer-broadcast-for-seconds"][0], 1200);
-        assert_eq!(v["timer-broadcast-for-seconds"].as_array().unwrap().len(), 14);
+        assert_eq!(
+            v["timer-broadcast-for-seconds"].as_array().unwrap().len(),
+            14
+        );
         assert_eq!(v["webhook"]["enabled-events"][1], "starttimer_started");
         assert_eq!(v["webhook"]["username"], "Maintenance");
         assert_eq!(v["continue-endtimer-after-restart"]["end"], 0);
@@ -163,12 +188,18 @@ mod tests {
         assert_eq!(w["02dc4746-8134-3e9c-bb10-07856054e475"], "fierythefury");
         let l = parse(include_str!("../defaults/language-en.yml"));
         assert_eq!(l["second"], "second");
-        assert!(l["kickmessage"].as_str().unwrap().starts_with("<red>The server is currently under maintenance!"));
+        assert!(
+            l["kickmessage"]
+                .as_str()
+                .unwrap()
+                .starts_with("<red>The server is currently under maintenance!")
+        );
         assert_eq!(l["motdTimer"], "%HOURS%:%MINUTES%:%SECONDS%");
     }
     #[test]
     fn comments_quotes_and_inline_lists() {
-        let v = parse("a: 'it''s' # c\nb: \"x # y\"\nc: []\nd: [1, two]\ne:\n- p\n- q\nf:\n  g: 1.5\n");
+        let v =
+            parse("a: 'it''s' # c\nb: \"x # y\"\nc: []\nd: [1, two]\ne:\n- p\n- q\nf:\n  g: 1.5\n");
         assert_eq!(v["a"], "it's");
         assert_eq!(v["b"], "x # y");
         assert_eq!(v["c"].as_array().unwrap().len(), 0);

@@ -37,7 +37,11 @@ pub fn parse_duration(time: &str) -> Option<i64> {
         None => format!("PT{up}"),
         Some(d) => {
             let (days, rest) = (&up[..=d], &up[d + 1..]);
-            if rest.is_empty() { format!("P{days}") } else { format!("P{days}T{rest}") }
+            if rest.is_empty() {
+                format!("P{days}")
+            } else {
+                format!("P{days}T{rest}")
+            }
         }
     };
     iso_duration(&iso)
@@ -51,7 +55,11 @@ fn iso_duration(s: &str) -> Option<i64> {
     let mut total = 0i64;
     let mut any = false;
     if !date.is_empty() {
-        total += date.strip_suffix('D')?.parse::<i64>().ok()?.checked_mul(86400)?;
+        total += date
+            .strip_suffix('D')?
+            .parse::<i64>()
+            .ok()?
+            .checked_mul(86400)?;
         any = true;
     }
     if let Some(t) = time {
@@ -89,14 +97,22 @@ pub fn format_time(secs: i64, word: &dyn Fn(&str) -> String) -> String {
         if !out.is_empty() {
             out.push(' ');
         }
-        let key = if n == 1 { unit.to_owned() } else { format!("{unit}s") };
+        let key = if n == 1 {
+            unit.to_owned()
+        } else {
+            format!("{unit}s")
+        };
         out.push_str(&format!("{n} {}", word(&key)));
     }
     out
 }
 /// `SetMotdCommand`: new text of ping message `index` (1-based; `len + 1` appends) after setting `line` (1|2) to `message`.
 pub fn motd_with_line(list: &[String], index: usize, line: u8, message: &str) -> String {
-    let old = if index > list.len() { "" } else { list[index - 1].as_str() };
+    let old = if index > list.len() {
+        ""
+    } else {
+        list[index - 1].as_str()
+    };
     if line == 1 {
         match old.split_once("<br>") {
             Some((_, rest)) => format!("{message}<br>{rest}"),
@@ -124,11 +140,16 @@ pub fn mode_messages(section: &Value, mode: Option<&str>) -> Vec<String> {
     let list = |v: &Value| -> Vec<String> {
         match v {
             Value::String(s) => vec![s.clone()],
-            Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect(),
+            Value::Array(a) => a
+                .iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect(),
             _ => vec![],
         }
     };
-    let Some(obj) = section.as_object() else { return vec![] };
+    let Some(obj) = section.as_object() else {
+        return vec![];
+    };
     let default = obj.get("default").map(list).unwrap_or_default();
     match mode {
         Some(m) if obj.len() > 1 => obj.get(m).map(list).unwrap_or(default),
@@ -155,7 +176,9 @@ struct St {
 }
 static ST: Mutex<Option<St>> = Mutex::new(None);
 fn st<R>(f: impl FnOnce(&mut St) -> R) -> R {
-    f(ST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(St::default))
+    f(ST.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(St::default))
 }
 
 // ---------------- config / language ----------------
@@ -163,23 +186,47 @@ fn ensure_imported(ctx: &mut Ctx) {
     if ctx.get("imported").is_some() {
         return;
     }
-    let base = ctx.server_dir().map(|d| d.join("plugins").join("Maintenance"));
-    let read = |name: &str| base.as_ref().and_then(|b| std::fs::read_to_string(b.join(name)).ok());
+    let base = ctx
+        .server_dir()
+        .map(|d| d.join("plugins").join("Maintenance"));
+    let read = |name: &str| {
+        base.as_ref()
+            .and_then(|b| std::fs::read_to_string(b.join(name)).ok())
+    };
     let (config, from_live) = match read("config.yml") {
         Some(t) => (yaml::parse(&t), true),
         None => (yaml::parse(DEFAULT_CONFIG), false),
     };
     let lang_code = config["language"].as_str().unwrap_or("en").to_owned();
-    let language = read(&format!("language-{lang_code}.yml")).map(|t| yaml::parse(&t)).unwrap_or(Value::Object(Map::new()));
-    let whitelist = read("WhitelistedPlayers.yml").map(|t| yaml::parse(&t)).unwrap_or(Value::Object(Map::new()));
+    let language = read(&format!("language-{lang_code}.yml"))
+        .map(|t| yaml::parse(&t))
+        .unwrap_or(Value::Object(Map::new()));
+    let whitelist = read("WhitelistedPlayers.yml")
+        .map(|t| yaml::parse(&t))
+        .unwrap_or(Value::Object(Map::new()));
     let _ = ctx.set("config", config);
     let _ = ctx.set("language", language);
     let _ = ctx.set("whitelist", whitelist);
-    let _ = ctx.set("imported", j!(if from_live { "plugins/Maintenance" } else { "defaults" }));
-    ctx.log(format!("first start: configuration {} (language {lang_code})", if from_live { "imported from plugins/Maintenance" } else { "created from the defaults" }));
+    let _ = ctx.set(
+        "imported",
+        j!(if from_live {
+            "plugins/Maintenance"
+        } else {
+            "defaults"
+        }),
+    );
+    ctx.log(format!(
+        "first start: configuration {} (language {lang_code})",
+        if from_live {
+            "imported from plugins/Maintenance"
+        } else {
+            "created from the defaults"
+        }
+    ));
 }
 fn config(ctx: &Ctx) -> Value {
-    ctx.get("config").unwrap_or_else(|| yaml::parse(DEFAULT_CONFIG))
+    ctx.get("config")
+        .unwrap_or_else(|| yaml::parse(DEFAULT_CONFIG))
 }
 fn set_config(ctx: &mut Ctx, c: Value) {
     let _ = ctx.set("config", c);
@@ -194,7 +241,9 @@ fn lang_raw(ctx: &Ctx, key: &str) -> Option<String> {
         return Some(s.to_owned());
     }
     static DEFAULT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-    DEFAULT.get_or_init(|| yaml::parse(DEFAULT_LANG))[key].as_str().map(str::to_owned)
+    DEFAULT.get_or_init(|| yaml::parse(DEFAULT_LANG))[key]
+        .as_str()
+        .map(str::to_owned)
 }
 /// `getLanguageString`: replacements, `<br>`, `<prefix>`; MiniMessage left in.
 fn lang(ctx: &Ctx, key: &str, repl: &[(&str, &str)]) -> String {
@@ -214,7 +263,9 @@ fn word<'a>(ctx: &'a Ctx<'_>) -> impl Fn(&str) -> String + 'a {
 }
 
 fn whitelist(ctx: &Ctx) -> Map<String, Value> {
-    ctx.get("whitelist").and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    ctx.get("whitelist")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 fn is_whitelisted(ctx: &Ctx, uuid: u128) -> bool {
     whitelist(ctx).contains_key(&hplug::uuid_dashed(uuid))
@@ -226,18 +277,25 @@ fn mode_of(ctx: &Ctx) -> Option<String> {
     normalize_mode(config(ctx)["active-mode"].as_str())
 }
 fn reason_of(ctx: &Ctx) -> String {
-    config(ctx)["active-reason"].as_str().unwrap_or("").to_owned()
+    config(ctx)["active-reason"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned()
 }
 
 // ---------------- permissions ----------------
 fn has_perm(ctx: &Ctx, perm: Option<&str>) -> bool {
-    let Some(uuid) = ctx.player_uuid().filter(|_| ctx.is_player()) else { return true };
+    let Some(uuid) = ctx.player_uuid().filter(|_| ctx.is_player()) else {
+        return true;
+    };
     let name = ctx.try_player().map(|p| p.name.clone()).unwrap_or_default();
     let Some(perm) = perm else { return true };
-    ctx.has_perm(uuid, &name, "maintenance.admin") || ctx.has_perm(uuid, &name, &format!("maintenance.{perm}"))
+    ctx.has_perm(uuid, &name, "maintenance.admin")
+        || ctx.has_perm(uuid, &name, &format!("maintenance.{perm}"))
 }
 fn uuid_has(ctx: &Ctx, uuid: u128, name: &str, perm: &str) -> bool {
-    ctx.has_perm(uuid, name, "maintenance.admin") || ctx.has_perm(uuid, name, &format!("maintenance.{perm}"))
+    ctx.has_perm(uuid, name, "maintenance.admin")
+        || ctx.has_perm(uuid, name, &format!("maintenance.{perm}"))
 }
 
 // ---------------- ping / motd ----------------
@@ -249,14 +307,28 @@ fn replace_ping_vars(ctx: &Ctx, text: &str, mode: Option<&str>) -> String {
     s = s.replace("%REASON%", &reason_of(ctx));
     s = s.replace("%MODE%", mode.unwrap_or("default"));
     s = s.replace("%ONLINE%", &ctx.online().len().to_string());
-    s.replace("%MAX%", &ctx.host.max_players().map(|m| m.to_string()).unwrap_or_default())
+    s.replace(
+        "%MAX%",
+        &ctx.host
+            .max_players()
+            .map(|m| m.to_string())
+            .unwrap_or_default(),
+    )
 }
 fn timer_message(ctx: &Ctx) -> String {
     match st(|s| s.timer.clone()) {
         None => lang(ctx, "motdTimerNotRunning", &[]),
         Some(t) => {
             let m = t.seconds / 60;
-            lang(ctx, "motdTimer", &[("%HOURS%", &format!("{:02}", m / 60)), ("%MINUTES%", &format!("{:02}", m % 60)), ("%SECONDS%", &format!("{:02}", t.seconds % 60))])
+            lang(
+                ctx,
+                "motdTimer",
+                &[
+                    ("%HOURS%", &format!("{:02}", m / 60)),
+                    ("%MINUTES%", &format!("{:02}", m % 60)),
+                    ("%SECONDS%", &format!("{:02}", t.seconds % 60)),
+                ],
+            )
         }
     }
 }
@@ -272,19 +344,31 @@ fn ping_view(ctx: &Ctx, pick: usize) -> (String, Option<String>, Vec<String>) {
     let timer = endtimer_running(ctx);
     let mut motd = String::new();
     if cfg_bool(&c["ping-message"], "enabled", true) {
-        let timer_specific = timer && cfg_bool(&c["ping-message"], "enable-timer-specific-messages", false);
-        let section = if timer_specific { &c["ping-message"]["timer-messages"] } else { &c["ping-message"]["messages"] };
+        let timer_specific =
+            timer && cfg_bool(&c["ping-message"], "enable-timer-specific-messages", false);
+        let section = if timer_specific {
+            &c["ping-message"]["timer-messages"]
+        } else {
+            &c["ping-message"]["messages"]
+        };
         let list = mode_messages(section, mode);
         if !list.is_empty() {
             let entry = &list[pick % list.len()];
-            motd = mm::to_legacy(&replace_ping_vars(ctx, &entry.replace("<br>", "<br>"), mode), true);
+            motd = mm::to_legacy(
+                &replace_ping_vars(ctx, &entry.replace("<br>", "<br>"), mode),
+                true,
+            );
         }
     }
     let mut version = None;
     let pcm = &c["player-count-message"];
     if cfg_bool(pcm, "enabled", false) {
         let timer_specific = timer && cfg_bool(pcm, "enable-timer-specific-message", false);
-        let section = if timer_specific { &pcm["timer-messages"] } else { &pcm["messages"] };
+        let section = if timer_specific {
+            &pcm["timer-messages"]
+        } else {
+            &pcm["messages"]
+        };
         if let Some(e) = mode_messages(section, mode).first() {
             version = Some(mm::to_legacy(&replace_ping_vars(ctx, e, mode), true));
         }
@@ -293,7 +377,11 @@ fn ping_view(ctx: &Ctx, pick: usize) -> (String, Option<String>, Vec<String>) {
     let phm = &c["player-list-hover-message"];
     if cfg_bool(phm, "enabled", false) {
         let timer_specific = timer && cfg_bool(phm, "enable-timer-specific-message", false);
-        let section = if timer_specific { &phm["timer-messages"] } else { &phm["messages"] };
+        let section = if timer_specific {
+            &phm["timer-messages"]
+        } else {
+            &phm["messages"]
+        };
         for e in mode_messages(section, mode) {
             for line in e.split("<br>") {
                 hover.push(mm::to_legacy(&replace_ping_vars(ctx, line, mode), true));
@@ -333,12 +421,19 @@ fn sync_ping(ctx: &mut Ctx) {
 
 // ---------------- actions ----------------
 fn kick_message(ctx: &Ctx) -> String {
-    mm::to_legacy(&replace_ping_vars(ctx, &lang(ctx, "kickmessage", &[]), mode_of(ctx).as_deref()), true)
+    mm::to_legacy(
+        &replace_ping_vars(ctx, &lang(ctx, "kickmessage", &[]), mode_of(ctx).as_deref()),
+        true,
+    )
 }
 fn webhook(ctx: &Ctx, key: &str, event: &str, repl: &[(&str, &str)]) {
     let c = config(ctx);
     let w = &c["webhook"];
-    if !cfg_bool(w, "enabled", false) || !w["enabled-events"].as_array().is_some_and(|a| a.iter().any(|e| e.as_str() == Some(event))) {
+    if !cfg_bool(w, "enabled", false)
+        || !w["enabled-events"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|e| e.as_str() == Some(event)))
+    {
         return;
     }
     let url = w["url"].as_str().unwrap_or("").to_owned();
@@ -347,11 +442,25 @@ fn webhook(ctx: &Ctx, key: &str, event: &str, repl: &[(&str, &str)]) {
     }
     let content = lang(ctx, key, repl);
     let body = j!({"content": content, "username": w["username"].as_str().unwrap_or("Maintenance"),
-        "avatar_url": w["avatar-url"].as_str().unwrap_or("")}).to_string();
+        "avatar_url": w["avatar-url"].as_str().unwrap_or("")})
+    .to_string();
     std::thread::spawn(move || {
         use std::io::Write;
         let child = std::process::Command::new("curl")
-            .args(["-s", "-m", "10", "-o", "/dev/null", "-X", "POST", &url, "-H", "Content-Type: application/json", "--data-binary", "@-"])
+            .args([
+                "-s",
+                "-m",
+                "10",
+                "-o",
+                "/dev/null",
+                "-X",
+                "POST",
+                &url,
+                "-H",
+                "Content-Type: application/json",
+                "--data-binary",
+                "@-",
+            ])
             .stdin(std::process::Stdio::piped())
             .spawn();
         if let Ok(mut c) = child {
@@ -375,7 +484,15 @@ fn server_actions(ctx: &mut Ctx, on: bool) {
     if st(|s| s.timer.is_some()) {
         cancel_timer(ctx);
     }
-    let m = msg(ctx, if on { "maintenanceActivated" } else { "maintenanceDeactivated" }, &[]);
+    let m = msg(
+        ctx,
+        if on {
+            "maintenanceActivated"
+        } else {
+            "maintenanceDeactivated"
+        },
+        &[],
+    );
     ctx.broadcast(m);
     if on && cfg_bool(&config(ctx), "kick-online-players", true) {
         let reason = kick_message(ctx);
@@ -386,8 +503,21 @@ fn server_actions(ctx: &mut Ctx, on: bool) {
         }
     }
     sync_ping(ctx);
-    webhook(ctx, if on { "webhookMaintenanceActivated" } else { "webhookMaintenanceDeactivated" }, "maintenance_status", &[]);
-    let key = if on { "commands-on-maintenance-enable" } else { "commands-on-maintenance-disable" };
+    webhook(
+        ctx,
+        if on {
+            "webhookMaintenanceActivated"
+        } else {
+            "webhookMaintenanceDeactivated"
+        },
+        "maintenance_status",
+        &[],
+    );
+    let key = if on {
+        "commands-on-maintenance-enable"
+    } else {
+        "commands-on-maintenance-disable"
+    };
     for cmd in config(ctx)[key].as_array().cloned().unwrap_or_default() {
         if let Some(cmd) = cmd.as_str() {
             ctx.console(cmd.trim_start_matches('/').to_owned());
@@ -401,8 +531,21 @@ fn save_endtimer(ctx: &mut Ctx, at_ms: u64) {
         set_config(ctx, c);
     }
 }
-fn start_timer(ctx: &mut Ctx, seconds: i64, enable: bool, mode: Option<String>, duration: Option<i64>) {
-    st(|s| s.timer = Some(Timer { seconds, enable, mode, duration }));
+fn start_timer(
+    ctx: &mut Ctx,
+    seconds: i64,
+    enable: bool,
+    mode: Option<String>,
+    duration: Option<i64>,
+) {
+    st(|s| {
+        s.timer = Some(Timer {
+            seconds,
+            enable,
+            mode,
+            duration,
+        })
+    });
     if !enable {
         save_endtimer(ctx, now_ms() + seconds as u64 * 1000);
     }
@@ -415,7 +558,9 @@ fn cancel_timer(ctx: &mut Ctx) {
     }
 }
 fn tick_timer(ctx: &mut Ctx) {
-    let Some(t) = st(|s| s.timer.clone()) else { return };
+    let Some(t) = st(|s| s.timer.clone()) else {
+        return;
+    };
     if t.seconds == 0 {
         // finish(): maintenance on/off, a scheduled one then starts its end timer
         set_maintenance(ctx, t.enable, t.mode.as_deref());
@@ -424,11 +569,21 @@ fn tick_timer(ctx: &mut Ctx) {
         }
         return;
     }
-    let intervals: Vec<i64> = config(ctx)["timer-broadcast-for-seconds"].as_array().map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+    let intervals: Vec<i64> = config(ctx)["timer-broadcast-for-seconds"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_i64()).collect())
+        .unwrap_or_default();
     if intervals.contains(&t.seconds) {
         let time = format_time(t.seconds, &word(ctx));
         let m = match (t.enable, t.duration) {
-            (true, Some(d)) => msg(ctx, "scheduletimerBroadcast", &[("%TIME%", &time), ("%DURATION%", &format_time(d, &word(ctx)))]),
+            (true, Some(d)) => msg(
+                ctx,
+                "scheduletimerBroadcast",
+                &[
+                    ("%TIME%", &time),
+                    ("%DURATION%", &format_time(d, &word(ctx))),
+                ],
+            ),
             (true, None) => msg(ctx, "starttimerBroadcast", &[("%TIME%", &time)]),
             (false, _) => msg(ctx, "endtimerBroadcast", &[("%TIME%", &time)]),
         };
@@ -458,22 +613,42 @@ fn continue_endtimer(ctx: &mut Ctx) {
         save_endtimer(ctx, 0);
     } else {
         start_timer(ctx, ((end - now) / 1000) as i64, false, None, None);
-        ctx.log(format!("The timer has been continued - maintenance will be disabled in: {}", timer_message(ctx)));
+        ctx.log(format!(
+            "The timer has been continued - maintenance will be disabled in: {}",
+            timer_message(ctx)
+        ));
     }
 }
 
 // ---------------- offline players ----------------
 fn usercache(ctx: &Ctx) -> Vec<(u128, String)> {
-    let Some(dir) = ctx.server_dir() else { return vec![] };
-    let Ok(t) = std::fs::read_to_string(dir.join("usercache.json")) else { return vec![] };
-    let Ok(Value::Array(a)) = json::from_str::<Value>(&t) else { return vec![] };
-    a.iter().filter_map(|e| Some((hplug::parse_uuid(e["uuid"].as_str()?)?, e["name"].as_str()?.to_owned()))).collect()
+    let Some(dir) = ctx.server_dir() else {
+        return vec![];
+    };
+    let Ok(t) = std::fs::read_to_string(dir.join("usercache.json")) else {
+        return vec![];
+    };
+    let Ok(Value::Array(a)) = json::from_str::<Value>(&t) else {
+        return vec![];
+    };
+    a.iter()
+        .filter_map(|e| {
+            Some((
+                hplug::parse_uuid(e["uuid"].as_str()?)?,
+                e["name"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
 }
 fn player_by_name(ctx: &Ctx, name: &str) -> Option<(u128, String)> {
     if let Some(p) = ctx.find_online(name) {
         return Some((p.uuid, p.name));
     }
-    ctx.uuid_for_name(name).or_else(|| usercache(ctx).into_iter().find(|(_, n)| n.eq_ignore_ascii_case(name)))
+    ctx.uuid_for_name(name).or_else(|| {
+        usercache(ctx)
+            .into_iter()
+            .find(|(_, n)| n.eq_ignore_ascii_case(name))
+    })
 }
 fn player_by_uuid(ctx: &Ctx, uuid: u128) -> Option<(u128, String)> {
     if let Some(p) = ctx.online().into_iter().find(|p| p.uuid == uuid) {
@@ -483,7 +658,9 @@ fn player_by_uuid(ctx: &Ctx, uuid: u128) -> Option<(u128, String)> {
 }
 fn check_uuid(ctx: &mut Ctx, s: &str) -> Option<u128> {
     let ok = s.len() == 36 && hplug::parse_uuid(s).is_some();
-    if ok { hplug::parse_uuid(s) } else {
+    if ok {
+        hplug::parse_uuid(s)
+    } else {
         let m = msg(ctx, "invalidUuid", &[]);
         ctx.reply(m);
         None
@@ -498,35 +675,141 @@ struct Sub {
     visible: bool,
 }
 const SUBS: &[Sub] = &[
-    Sub { names: &["help"], perm: None, help: "helpHelp", visible: true },
-    Sub { names: &["reload"], perm: Some("reload"), help: "helpReload", visible: true },
-    Sub { names: &["on", "off"], perm: Some("toggle"), help: "helpToggle", visible: true },
-    Sub { names: &["status"], perm: Some("status"), help: "helpGlobalStatus", visible: true },
-    Sub { names: &["starttimer", "start"], perm: Some("timer"), help: "helpStarttimer", visible: true },
-    Sub { names: &["endtimer", "end"], perm: Some("timer"), help: "helpEndtimer", visible: true },
-    Sub { names: &["scheduletimer", "schedule"], perm: Some("timer"), help: "helpScheduleTimer", visible: true },
-    Sub { names: &["aborttimer", "abort"], perm: Some("timer"), help: "helpAbortTimer", visible: true },
-    Sub { names: &["whitelist"], perm: Some("whitelist.list"), help: "helpWhitelist", visible: true },
-    Sub { names: &["add"], perm: Some("whitelist.add"), help: "helpWhitelistAdd", visible: true },
-    Sub { names: &["remove"], perm: Some("whitelist.remove"), help: "helpWhitelistRemove", visible: true },
-    Sub { names: &["setmotd"], perm: Some("setmotd"), help: "helpSetMotd", visible: true },
-    Sub { names: &["removemotd"], perm: Some("setmotd"), help: "helpRemoveMotd", visible: true },
-    Sub { names: &["motd"], perm: Some("motd"), help: "helpMotd", visible: true },
-    Sub { names: &["setreason"], perm: Some("setreason"), help: "helpSetReason", visible: true },
-    Sub { names: &["update", "forceupdate"], perm: Some("update"), help: "helpUpdate", visible: true },
-    Sub { names: &["dump"], perm: Some("dump"), help: "helpDump", visible: true },
-    Sub { names: &["debug"], perm: Some("debug"), help: "helpDebug", visible: false },
+    Sub {
+        names: &["help"],
+        perm: None,
+        help: "helpHelp",
+        visible: true,
+    },
+    Sub {
+        names: &["reload"],
+        perm: Some("reload"),
+        help: "helpReload",
+        visible: true,
+    },
+    Sub {
+        names: &["on", "off"],
+        perm: Some("toggle"),
+        help: "helpToggle",
+        visible: true,
+    },
+    Sub {
+        names: &["status"],
+        perm: Some("status"),
+        help: "helpGlobalStatus",
+        visible: true,
+    },
+    Sub {
+        names: &["starttimer", "start"],
+        perm: Some("timer"),
+        help: "helpStarttimer",
+        visible: true,
+    },
+    Sub {
+        names: &["endtimer", "end"],
+        perm: Some("timer"),
+        help: "helpEndtimer",
+        visible: true,
+    },
+    Sub {
+        names: &["scheduletimer", "schedule"],
+        perm: Some("timer"),
+        help: "helpScheduleTimer",
+        visible: true,
+    },
+    Sub {
+        names: &["aborttimer", "abort"],
+        perm: Some("timer"),
+        help: "helpAbortTimer",
+        visible: true,
+    },
+    Sub {
+        names: &["whitelist"],
+        perm: Some("whitelist.list"),
+        help: "helpWhitelist",
+        visible: true,
+    },
+    Sub {
+        names: &["add"],
+        perm: Some("whitelist.add"),
+        help: "helpWhitelistAdd",
+        visible: true,
+    },
+    Sub {
+        names: &["remove"],
+        perm: Some("whitelist.remove"),
+        help: "helpWhitelistRemove",
+        visible: true,
+    },
+    Sub {
+        names: &["setmotd"],
+        perm: Some("setmotd"),
+        help: "helpSetMotd",
+        visible: true,
+    },
+    Sub {
+        names: &["removemotd"],
+        perm: Some("setmotd"),
+        help: "helpRemoveMotd",
+        visible: true,
+    },
+    Sub {
+        names: &["motd"],
+        perm: Some("motd"),
+        help: "helpMotd",
+        visible: true,
+    },
+    Sub {
+        names: &["setreason"],
+        perm: Some("setreason"),
+        help: "helpSetReason",
+        visible: true,
+    },
+    Sub {
+        names: &["update", "forceupdate"],
+        perm: Some("update"),
+        help: "helpUpdate",
+        visible: true,
+    },
+    Sub {
+        names: &["dump"],
+        perm: Some("dump"),
+        help: "helpDump",
+        visible: true,
+    },
+    Sub {
+        names: &["debug"],
+        perm: Some("debug"),
+        help: "helpDebug",
+        visible: false,
+    },
 ];
 
 fn send_usage(ctx: &mut Ctx, page: usize) {
-    let lines: Vec<String> = SUBS.iter().filter(|s| s.visible && has_perm(ctx, s.perm)).map(|s| msg(ctx, s.help, &[])).collect();
+    let lines: Vec<String> = SUBS
+        .iter()
+        .filter(|s| s.visible && has_perm(ctx, s.perm))
+        .map(|s| msg(ctx, s.help, &[]))
+        .collect();
     if (page - 1) * 8 >= lines.len() {
         let m = msg(ctx, "helpPageNotFound", &[]);
         ctx.reply(m);
         return;
     }
-    let pad = if lines.len() % 8 > 0 { 8 - lines.len() % 8 } else { 0 };
-    let header = msg(ctx, "helpHeader", &[("%NAME%", "MaintenanceHorizon"), ("%PAGE%", &page.to_string()), ("%MAX%", &((lines.len() + pad) / 8).to_string())]);
+    let pad = if lines.len() % 8 > 0 {
+        8 - lines.len() % 8
+    } else {
+        0
+    };
+    let header = msg(
+        ctx,
+        "helpHeader",
+        &[
+            ("%NAME%", "MaintenanceHorizon"),
+            ("%PAGE%", &page.to_string()),
+            ("%MAX%", &((lines.len() + pad) / 8).to_string()),
+        ],
+    );
     ctx.reply("");
     ctx.reply(header.clone());
     for l in &lines[(page - 1) * 8..lines.len().min(page * 8)] {
@@ -565,7 +848,11 @@ fn duration_arg(ctx: &mut Ctx, time: &str, task_check: bool) -> Option<i64> {
 fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
     ensure_imported(ctx);
     // the text argument arrives split into words, as typed
-    let words: Vec<String> = args.0.iter().flat_map(|a| a.split_whitespace().map(str::to_owned).collect::<Vec<_>>()).collect();
+    let words: Vec<String> = args
+        .0
+        .iter()
+        .flat_map(|a| a.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .collect();
     if !has_perm(ctx, Some("command")) {
         let m = msg(ctx, "noPermission", &[]);
         ctx.reply(m);
@@ -620,7 +907,11 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 return Ok(());
             }
             let on = first == "on";
-            let mode = if on && a.len() == 2 { Some(a[1].to_lowercase()) } else { None };
+            let mode = if on && a.len() == 2 {
+                Some(a[1].to_lowercase())
+            } else {
+                None
+            };
             if !on && a.len() != 1 {
                 help(ctx);
                 return Ok(());
@@ -628,12 +919,21 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             if on == is_maintenance(ctx) {
                 if let Some(m) = mode {
                     let mut c = config(ctx);
-                    c["active-mode"] = Value::String(normalize_mode(Some(&m)).unwrap_or_else(|| "default".into()));
+                    c["active-mode"] =
+                        Value::String(normalize_mode(Some(&m)).unwrap_or_else(|| "default".into()));
                     set_config(ctx, c);
                     sync_ping(ctx);
                     return Ok(());
                 }
-                reply_key(ctx, if on { "alreadyEnabled" } else { "alreadyDisabled" }, &[]);
+                reply_key(
+                    ctx,
+                    if on {
+                        "alreadyEnabled"
+                    } else {
+                        "alreadyDisabled"
+                    },
+                    &[],
+                );
                 return Ok(());
             }
             set_maintenance(ctx, on, mode.as_deref());
@@ -641,9 +941,25 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
         "status" => match st(|s| s.timer.clone()) {
             Some(t) => {
                 let time = format_time(t.seconds, &word(ctx));
-                reply_key(ctx, if t.enable { "maintenanceStatusOffWithStartTimer" } else { "maintenanceStatusOnWithEndTimer" }, &[("%TIME%", &time)]);
+                reply_key(
+                    ctx,
+                    if t.enable {
+                        "maintenanceStatusOffWithStartTimer"
+                    } else {
+                        "maintenanceStatusOnWithEndTimer"
+                    },
+                    &[("%TIME%", &time)],
+                );
             }
-            None => reply_key(ctx, if is_maintenance(ctx) { "maintenanceStatusOn" } else { "maintenanceStatusOff" }, &[]),
+            None => reply_key(
+                ctx,
+                if is_maintenance(ctx) {
+                    "maintenanceStatusOn"
+                } else {
+                    "maintenanceStatusOff"
+                },
+                &[],
+            ),
         },
         "starttimer" | "start" => {
             if a.len() != 2 {
@@ -652,7 +968,11 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             }
             let Some(secs) = duration_arg(ctx, a[1], true).or_else(|| {
                 // an invalid format shows the help; a rejected one already said why
-                if parse_duration(a[1]).is_none() { Some(-1) } else { None }
+                if parse_duration(a[1]).is_none() {
+                    Some(-1)
+                } else {
+                    None
+                }
             }) else {
                 return Ok(());
             };
@@ -667,14 +987,33 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             start_timer(ctx, secs, true, None, None);
             let time = format_time(secs, &word(ctx));
             reply_key(ctx, "starttimerStarted", &[("%TIME%", &time)]);
-            webhook(ctx, "webhookStarttimerStarted", "starttimer_started", &[("%TIME%", &time), ("%TIMESTAMP%", &((now_ms() / 1000 + secs as u64).to_string()))]);
+            webhook(
+                ctx,
+                "webhookStarttimerStarted",
+                "starttimer_started",
+                &[
+                    ("%TIME%", &time),
+                    (
+                        "%TIMESTAMP%",
+                        &((now_ms() / 1000 + secs as u64).to_string()),
+                    ),
+                ],
+            );
         }
         "endtimer" | "end" => {
             if a.len() != 2 {
                 help(ctx);
                 return Ok(());
             }
-            let Some(secs) = duration_arg(ctx, a[1], true).or_else(|| if parse_duration(a[1]).is_none() { Some(-1) } else { None }) else { return Ok(()) };
+            let Some(secs) = duration_arg(ctx, a[1], true).or_else(|| {
+                if parse_duration(a[1]).is_none() {
+                    Some(-1)
+                } else {
+                    None
+                }
+            }) else {
+                return Ok(());
+            };
             if secs == -1 {
                 help(ctx);
                 return Ok(());
@@ -686,16 +1025,41 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             start_timer(ctx, secs, false, None, None);
             let time = format_time(secs, &word(ctx));
             reply_key(ctx, "endtimerStarted", &[("%TIME%", &time)]);
-            webhook(ctx, "webhookEndtimerStarted", "endtimer_started", &[("%TIME%", &time), ("%TIMESTAMP%", &((now_ms() / 1000 + secs as u64).to_string()))]);
+            webhook(
+                ctx,
+                "webhookEndtimerStarted",
+                "endtimer_started",
+                &[
+                    ("%TIME%", &time),
+                    (
+                        "%TIMESTAMP%",
+                        &((now_ms() / 1000 + secs as u64).to_string()),
+                    ),
+                ],
+            );
         }
         "scheduletimer" | "schedule" => {
             if a.len() != 3 {
                 help(ctx);
                 return Ok(());
             }
-            let enable_in = duration_arg(ctx, a[1], true).or_else(|| if parse_duration(a[1]).is_none() { Some(-1) } else { None });
-            let Some(enable_in) = enable_in else { return Ok(()) };
-            let dur = duration_arg(ctx, a[2], false).or_else(|| if parse_duration(a[2]).is_none() { Some(-1) } else { None });
+            let enable_in = duration_arg(ctx, a[1], true).or_else(|| {
+                if parse_duration(a[1]).is_none() {
+                    Some(-1)
+                } else {
+                    None
+                }
+            });
+            let Some(enable_in) = enable_in else {
+                return Ok(());
+            };
+            let dur = duration_arg(ctx, a[2], false).or_else(|| {
+                if parse_duration(a[2]).is_none() {
+                    Some(-1)
+                } else {
+                    None
+                }
+            });
             let Some(dur) = dur else { return Ok(()) };
             if enable_in == -1 || dur == -1 {
                 help(ctx);
@@ -706,8 +1070,15 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 return Ok(());
             }
             start_timer(ctx, enable_in, true, None, Some(dur));
-            let (t1, t2) = (format_time(enable_in, &word(ctx)), format_time(dur, &word(ctx)));
-            reply_key(ctx, "scheduletimerStarted", &[("%TIME%", &t1), ("%DURATION%", &t2)]);
+            let (t1, t2) = (
+                format_time(enable_in, &word(ctx)),
+                format_time(dur, &word(ctx)),
+            );
+            reply_key(
+                ctx,
+                "scheduletimerStarted",
+                &[("%TIME%", &t1), ("%DURATION%", &t2)],
+            );
         }
         "aborttimer" | "abort" => {
             if a.len() != 1 {
@@ -731,14 +1102,20 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             }
             reply_key(ctx, "whitelistedPlayers", &[]);
             for (u, n) in &w {
-                reply_key(ctx, "whitelistedPlayersFormat", &[("%NAME%", n.as_str().unwrap_or("")), ("%UUID%", u)]);
+                reply_key(
+                    ctx,
+                    "whitelistedPlayersFormat",
+                    &[("%NAME%", n.as_str().unwrap_or("")), ("%UUID%", u)],
+                );
             }
             ctx.reply("");
         }
         "add" => {
             let target: Option<(u128, String)> = match a.len() {
                 2 if a[1].len() == 36 => {
-                    let Some(u) = check_uuid(ctx, a[1]) else { return Ok(()) };
+                    let Some(u) = check_uuid(ctx, a[1]) else {
+                        return Ok(());
+                    };
                     match player_by_uuid(ctx, u) {
                         Some(p) => Some(p),
                         None => {
@@ -778,12 +1155,22 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
             }
             let mut w = whitelist(ctx);
             let (key, shown) = if a[1].len() == 36 {
-                let Some(u) = check_uuid(ctx, a[1]) else { return Ok(()) };
-                let shown = player_by_uuid(ctx, u).map(|p| p.1).unwrap_or_else(|| a[1].to_owned());
+                let Some(u) = check_uuid(ctx, a[1]) else {
+                    return Ok(());
+                };
+                let shown = player_by_uuid(ctx, u)
+                    .map(|p| p.1)
+                    .unwrap_or_else(|| a[1].to_owned());
                 (Some(hplug::uuid_dashed(u)), shown)
             } else {
-                let by_list = w.iter().find(|(_, n)| n.as_str().is_some_and(|n| n.eq_ignore_ascii_case(a[1]))).map(|(u, _)| u.clone());
-                let key = player_by_name(ctx, a[1]).map(|(u, _)| hplug::uuid_dashed(u)).filter(|k| w.contains_key(k)).or(by_list);
+                let by_list = w
+                    .iter()
+                    .find(|(_, n)| n.as_str().is_some_and(|n| n.eq_ignore_ascii_case(a[1])))
+                    .map(|(u, _)| u.clone());
+                let key = player_by_name(ctx, a[1])
+                    .map(|(u, _)| hplug::uuid_dashed(u))
+                    .filter(|k| w.contains_key(k))
+                    .or(by_list);
                 (key, a[1].to_owned())
             };
             match key.and_then(|k| w.remove(&k)) {
@@ -803,11 +1190,22 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 return Ok(());
             }
             let value = a[1..].join(" ");
-            let reason = if value.eq_ignore_ascii_case("none") || value.eq_ignore_ascii_case("clear") || value == "-" { String::new() } else { value };
+            let reason = if value.eq_ignore_ascii_case("none")
+                || value.eq_ignore_ascii_case("clear")
+                || value == "-"
+            {
+                String::new()
+            } else {
+                value
+            };
             let mut c = config(ctx);
             c["active-reason"] = Value::String(reason.clone());
             set_config(ctx, c);
-            reply_key(ctx, "setReason", &[("%REASON%", if reason.is_empty() { "-" } else { &reason })]);
+            reply_key(
+                ctx,
+                "setReason",
+                &[("%REASON%", if reason.is_empty() { "-" } else { &reason })],
+            );
             sync_ping(ctx);
         }
         "update" | "forceupdate" => {
@@ -817,9 +1215,24 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
         "dump" => {
             let c = config(ctx);
             ctx.reply("§7Maintenance dump (Horizon port, nothing is uploaded):");
-            ctx.reply(format!("§7maintenance: {}, mode: {}, reason: '{}'", is_maintenance(ctx), mode_of(ctx).unwrap_or_else(|| "default".into()), reason_of(ctx)));
-            ctx.reply(format!("§7whitelisted: {}, timer: {}, language: {}", whitelist(ctx).len(), st(|s| s.timer.is_some()), c["language"].as_str().unwrap_or("en")));
-            ctx.reply(format!("§7ping message: {}, player-count: {}, hover: {}", cfg_bool(&c["ping-message"], "enabled", true), cfg_bool(&c["player-count-message"], "enabled", false), cfg_bool(&c["player-list-hover-message"], "enabled", false)));
+            ctx.reply(format!(
+                "§7maintenance: {}, mode: {}, reason: '{}'",
+                is_maintenance(ctx),
+                mode_of(ctx).unwrap_or_else(|| "default".into()),
+                reason_of(ctx)
+            ));
+            ctx.reply(format!(
+                "§7whitelisted: {}, timer: {}, language: {}",
+                whitelist(ctx).len(),
+                st(|s| s.timer.is_some()),
+                c["language"].as_str().unwrap_or("en")
+            ));
+            ctx.reply(format!(
+                "§7ping message: {}, player-count: {}, hover: {}",
+                cfg_bool(&c["ping-message"], "enabled", true),
+                cfg_bool(&c["player-count-message"], "enabled", false),
+                cfg_bool(&c["player-list-hover-message"], "enabled", false)
+            ));
         }
         "debug" => {
             if a.len() != 1 {
@@ -830,7 +1243,10 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 s.debug = !s.debug;
                 s.debug
             });
-            ctx.reply(format!("§8[§eMaintenance§8] §7Debug mode is now {}", if on { "§aenabled" } else { "§cdisabled" }));
+            ctx.reply(format!(
+                "§8[§eMaintenance§8] §7Debug mode is now {}",
+                if on { "§aenabled" } else { "§cdisabled" }
+            ));
             if on {
                 ctx.reply(format!("§7server list motd now: {}", ctx.host.motd()));
             }
@@ -842,9 +1258,15 @@ fn run(ctx: &mut Ctx, args: &Args) -> CmdResult {
 
 /// `reloadConfigs`: take the data file's current text (edited by hand) into the running state.
 fn reload(ctx: &mut Ctx) {
-    let Ok(dir) = ctx.host.config_dir() else { return };
-    let Ok(t) = std::fs::read_to_string(dir.join("hplug").join("maintenance.json")) else { return };
-    let Ok(Value::Object(o)) = json::from_str::<Value>(&t) else { return };
+    let Ok(dir) = ctx.host.config_dir() else {
+        return;
+    };
+    let Ok(t) = std::fs::read_to_string(dir.join("hplug").join("maintenance.json")) else {
+        return;
+    };
+    let Ok(Value::Object(o)) = json::from_str::<Value>(&t) else {
+        return;
+    };
     for (k, v) in o {
         let _ = ctx.set(&k, v);
     }
@@ -857,7 +1279,10 @@ fn ping_section<'a>(c: &'a mut Value, timer: bool) -> &'a mut Value {
 fn mode_list(section: &Value, mode: &str) -> Vec<String> {
     match section.get(mode) {
         Some(Value::String(s)) => vec![s.clone()],
-        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect(),
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect(),
         _ => vec![],
     }
 }
@@ -865,7 +1290,11 @@ fn motd_list(ctx: &mut Ctx, a: &[&str], _help: &str) {
     let mut off = 1;
     let mut timer = false;
     if a.len() > off && a[off].eq_ignore_ascii_case("timer") {
-        if !cfg_bool(&config(ctx)["ping-message"], "enable-timer-specific-messages", false) {
+        if !cfg_bool(
+            &config(ctx)["ping-message"],
+            "enable-timer-specific-messages",
+            false,
+        ) {
             let m = msg(ctx, "timerMotdDisabled", &[]);
             ctx.reply(m);
             return;
@@ -878,7 +1307,11 @@ fn motd_list(ctx: &mut Ctx, a: &[&str], _help: &str) {
         ctx.reply(m);
         return;
     }
-    let mode = if a.len() == off + 1 { a[off].to_lowercase() } else { "default".into() };
+    let mode = if a.len() == off + 1 {
+        a[off].to_lowercase()
+    } else {
+        "default".into()
+    };
     let mut c = config(ctx);
     let list = mode_list(ping_section(&mut c, timer), &mode);
     if list.is_empty() {
@@ -889,7 +1322,10 @@ fn motd_list(ctx: &mut Ctx, a: &[&str], _help: &str) {
     let m = msg(ctx, "motdList", &[]);
     ctx.reply(m);
     for (i, e) in list.iter().enumerate() {
-        ctx.reply(mm::to_legacy(&format!("<aqua>{}<dark_gray><st>---------", i + 1), false));
+        ctx.reply(mm::to_legacy(
+            &format!("<aqua>{}<dark_gray><st>---------", i + 1),
+            false,
+        ));
         ctx.reply(mm::to_legacy(e, false));
     }
     ctx.reply("§8----------");
@@ -902,7 +1338,11 @@ fn set_motd_cmd(ctx: &mut Ctx, a: &[&str], _help: &str) {
     let mut off = 1;
     let mut timer = false;
     if a.len() > off && a[off].eq_ignore_ascii_case("timer") {
-        if !cfg_bool(&config(ctx)["ping-message"], "enable-timer-specific-messages", false) {
+        if !cfg_bool(
+            &config(ctx)["ping-message"],
+            "enable-timer-specific-messages",
+            false,
+        ) {
             let m = msg(ctx, "timerMotdDisabled", &[]);
             ctx.reply(m);
             return;
@@ -927,7 +1367,14 @@ fn set_motd_cmd(ctx: &mut Ctx, a: &[&str], _help: &str) {
     let mut list = mode_list(ping_section(&mut c, timer), &mode);
     let index: usize = a[off].parse().unwrap_or(0);
     if index == 0 || index > list.len() + 1 {
-        let m = msg(ctx, "setMotdIndexError", &[("%MOTDS%", &list.len().to_string()), ("%NEWAMOUNT%", &(list.len() + 1).to_string())]);
+        let m = msg(
+            ctx,
+            "setMotdIndexError",
+            &[
+                ("%MOTDS%", &list.len().to_string()),
+                ("%NEWAMOUNT%", &(list.len() + 1).to_string()),
+            ],
+        );
         ctx.reply(m);
         return;
     }
@@ -949,7 +1396,15 @@ fn set_motd_cmd(ctx: &mut Ctx, a: &[&str], _help: &str) {
     ping_section(&mut c, timer)[mode.as_str()] = j!(list);
     set_config(ctx, c);
     sync_ping(ctx);
-    let m = msg(ctx, "setMotd", &[("%LINE%", &line.to_string()), ("%INDEX%", &index.to_string()), ("%MOTD%", &new.replace("<br>", "\n"))]);
+    let m = msg(
+        ctx,
+        "setMotd",
+        &[
+            ("%LINE%", &line.to_string()),
+            ("%INDEX%", &index.to_string()),
+            ("%MOTD%", &new.replace("<br>", "\n")),
+        ],
+    );
     ctx.reply(m);
 }
 fn remove_motd_cmd(ctx: &mut Ctx, a: &[&str], _help: &str) {
@@ -960,7 +1415,11 @@ fn remove_motd_cmd(ctx: &mut Ctx, a: &[&str], _help: &str) {
     let mut off = 1;
     let mut timer = false;
     if a.len() > off && a[off].eq_ignore_ascii_case("timer") {
-        if !cfg_bool(&config(ctx)["ping-message"], "enable-timer-specific-messages", false) {
+        if !cfg_bool(
+            &config(ctx)["ping-message"],
+            "enable-timer-specific-messages",
+            false,
+        ) {
             let m = msg(ctx, "timerMotdDisabled", &[]);
             ctx.reply(m);
             return;
@@ -995,7 +1454,14 @@ fn remove_motd_cmd(ctx: &mut Ctx, a: &[&str], _help: &str) {
     }
     let index: usize = a[off].parse().unwrap_or(0);
     if index == 0 || index > list.len() {
-        let m = msg(ctx, "setMotdIndexError", &[("%MOTDS%", &list.len().to_string()), ("%NEWAMOUNT%", &list.len().to_string())]);
+        let m = msg(
+            ctx,
+            "setMotdIndexError",
+            &[
+                ("%MOTDS%", &list.len().to_string()),
+                ("%NEWAMOUNT%", &list.len().to_string()),
+            ],
+        );
         ctx.reply(m);
         return;
     }
@@ -1022,10 +1488,18 @@ pub fn plugin() -> Plugin {
         // PlayerLoginEvent: refuse unless whitelisted / bypass
         .on_login(|ctx, uuid, name| {
             ensure_imported(ctx);
-            if !is_maintenance(ctx) || uuid_has(ctx, uuid, name, "bypass") || is_whitelisted(ctx, uuid) {
+            if !is_maintenance(ctx)
+                || uuid_has(ctx, uuid, name, "bypass")
+                || is_whitelisted(ctx, uuid)
+            {
                 return None;
             }
-            webhook(ctx, "webhookJoinNotification", "blocked_join", &[("%PLAYER%", name)]);
+            webhook(
+                ctx,
+                "webhookJoinNotification",
+                "blocked_join",
+                &[("%PLAYER%", name)],
+            );
             if cfg_bool(&config(ctx), "send-join-notification", false) {
                 let note = msg(ctx, "joinNotification", &[("%PLAYER%", name)]);
                 for p in ctx.online() {

@@ -2,19 +2,38 @@
 //! the nearest of the 16 legacy colours: legacy text cannot carry more), `<gradient:a:b>` (per character, nearest
 //! legacy colour), `<b> <i> <u> <st> <obf> <reset>`, `<br>`/`<newline>`; click/hover/other tags are dropped.
 const NAMES: [(&str, usize); 18] = [
-    ("black", 0), ("dark_blue", 1), ("dark_green", 2), ("dark_aqua", 3), ("dark_red", 4), ("dark_purple", 5),
-    ("gold", 6), ("gray", 7), ("grey", 7), ("dark_gray", 8), ("dark_grey", 8), ("blue", 9), ("green", 10),
-    ("aqua", 11), ("red", 12), ("light_purple", 13), ("yellow", 14), ("white", 15),
+    ("black", 0),
+    ("dark_blue", 1),
+    ("dark_green", 2),
+    ("dark_aqua", 3),
+    ("dark_red", 4),
+    ("dark_purple", 5),
+    ("gold", 6),
+    ("gray", 7),
+    ("grey", 7),
+    ("dark_gray", 8),
+    ("dark_grey", 8),
+    ("blue", 9),
+    ("green", 10),
+    ("aqua", 11),
+    ("red", 12),
+    ("light_purple", 13),
+    ("yellow", 14),
+    ("white", 15),
 ];
 const RGB: [u32; 16] = [
-    0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA, 0x555555, 0x5555FF, 0x55FF55,
-    0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
+    0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA, 0x555555,
+    0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
 ];
 fn code(i: usize) -> char {
     std::char::from_digit(i as u32, 16).unwrap()
 }
 fn nearest(rgb: u32) -> usize {
-    let (r, g, b) = ((rgb >> 16) as i32, ((rgb >> 8) & 255) as i32, (rgb & 255) as i32);
+    let (r, g, b) = (
+        (rgb >> 16) as i32,
+        ((rgb >> 8) & 255) as i32,
+        (rgb & 255) as i32,
+    );
     (0..16)
         .min_by_key(|&i| {
             let c = RGB[i];
@@ -31,7 +50,10 @@ fn color_of(name: &str) -> Option<usize> {
     {
         return Some(nearest(v));
     }
-    NAMES.iter().find(|(n, _)| *n == name.to_lowercase()).map(|(_, i)| *i)
+    NAMES
+        .iter()
+        .find(|(n, _)| *n == name.to_lowercase())
+        .map(|(_, i)| *i)
 }
 fn hex_of(name: &str) -> Option<u32> {
     if let Some(hex) = name.trim().strip_prefix('#') {
@@ -71,8 +93,23 @@ pub fn to_legacy(src: &str, formats: bool) -> String {
         i = after;
         if let Some(name) = tag.strip_prefix('/') {
             let name = name.split(':').next().unwrap_or("").to_lowercase();
-            if let Some(p) = stack.iter().rposition(|(n, _)| *n == name || (name == "color" && n == "color")) {
-                let had = stack[p].1.is_some() || matches!(stack[p].0.as_str(), "b" | "bold" | "i" | "italic" | "u" | "underlined" | "st" | "strikethrough" | "obf" | "obfuscated");
+            if let Some(p) = stack
+                .iter()
+                .rposition(|(n, _)| *n == name || (name == "color" && n == "color"))
+            {
+                let had = stack[p].1.is_some()
+                    || matches!(
+                        stack[p].0.as_str(),
+                        "b" | "bold"
+                            | "i"
+                            | "italic"
+                            | "u"
+                            | "underlined"
+                            | "st"
+                            | "strikethrough"
+                            | "obf"
+                            | "obfuscated"
+                    );
                 stack.truncate(p);
                 if had {
                     out.push_str("§r");
@@ -93,7 +130,8 @@ pub fn to_legacy(src: &str, formats: bool) -> String {
                 stack.clear();
                 out.push_str("§r");
             }
-            "b" | "bold" | "i" | "italic" | "u" | "underlined" | "st" | "strikethrough" | "obf" | "obfuscated" => {
+            "b" | "bold" | "i" | "italic" | "u" | "underlined" | "st" | "strikethrough" | "obf"
+            | "obfuscated" => {
                 if formats {
                     out.push_str(match name.as_str() {
                         "b" | "bold" => "§l",
@@ -134,20 +172,35 @@ pub fn to_legacy(src: &str, formats: bool) -> String {
                     }
                     v
                 };
-                let n = plain.iter().filter(|c| **c != '\n' && **c != ' ').count().max(1);
+                let n = plain
+                    .iter()
+                    .filter(|c| **c != '\n' && **c != ' ')
+                    .count()
+                    .max(1);
                 let (mut k, mut it) = (0usize, visible.chars().peekable());
                 while let Some(ch) = it.next() {
                     if ch == '§' {
                         // a colour inside the gradient is overridden by it; formats stay
                         let next = it.next().unwrap_or('r');
-                        if !next.is_ascii_hexdigit() || next == 'r' || next == 'l' || next == 'o' || next == 'n' || next == 'm' || next == 'k' {
+                        if !next.is_ascii_hexdigit()
+                            || next == 'r'
+                            || next == 'l'
+                            || next == 'o'
+                            || next == 'n'
+                            || next == 'm'
+                            || next == 'k'
+                        {
                             out.push('§');
                             out.push(next);
                         }
                         continue;
                     }
                     if ch != '\n' && ch != ' ' && !stops.is_empty() {
-                        let t = if n > 1 { k as f64 / (n - 1) as f64 } else { 0.0 };
+                        let t = if n > 1 {
+                            k as f64 / (n - 1) as f64
+                        } else {
+                            0.0
+                        };
                         let seg = (stops.len() - 1).max(1) as f64;
                         let pos = (t * seg).min(seg);
                         let s0 = (pos.floor() as usize).min(stops.len() - 1);
@@ -174,7 +227,8 @@ pub fn to_legacy(src: &str, formats: bool) -> String {
                 out.push(code(c.unwrap()));
                 stack.push((n.to_owned(), c));
             }
-            "click" | "hover" | "insertion" | "font" | "key" | "lang" | "score" | "selector" | "nbt" | "transition" | "rainbow" | "shadow" => {
+            "click" | "hover" | "insertion" | "font" | "key" | "lang" | "score" | "selector"
+            | "nbt" | "transition" | "rainbow" | "shadow" => {
                 stack.push((name, None));
             }
             _ => out.push_str(&format!("<{tag}>")),
@@ -188,8 +242,14 @@ mod tests {
     use super::*;
     #[test]
     fn named_colours_and_breaks() {
-        assert_eq!(to_legacy("<red>Hello<br><gray>there", false), "§cHello\n§7there");
-        assert_eq!(to_legacy("<dark_gray>[<yellow>Maintenance<dark_gray>] ", false), "§8[§eMaintenance§8] ");
+        assert_eq!(
+            to_legacy("<red>Hello<br><gray>there", false),
+            "§cHello\n§7there"
+        );
+        assert_eq!(
+            to_legacy("<dark_gray>[<yellow>Maintenance<dark_gray>] ", false),
+            "§8[§eMaintenance§8] "
+        );
     }
     #[test]
     fn closing_restores_the_outer_colour() {
@@ -212,6 +272,9 @@ mod tests {
         assert_eq!(to_legacy("<b>x</b>", true), "§lx§r");
         assert_eq!(to_legacy("<b>x</b>", false), "x§r");
         assert_eq!(to_legacy("1 < 2 and <weird>", false), "1 < 2 and <weird>");
-        assert_eq!(to_legacy("<click:open_url:https://x.y>c</click>", false), "c");
+        assert_eq!(
+            to_legacy("<click:open_url:https://x.y>c</click>", false),
+            "c"
+        );
     }
 }
