@@ -16,8 +16,8 @@
 use horizon_core::random::{LegacyRandom, RandomSource};
 use hplug::{Ctx, Plugin, json};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,17 +31,29 @@ impl Cfg {
     fn from_json(v: &json::Value) -> Option<Cfg> {
         Some(Cfg {
             salt: v.get("secret_salt")?.as_i64()?,
-            percent: v.get("obscure_percentage").and_then(|x| x.as_f64()).unwrap_or(0.15),
+            percent: v
+                .get("obscure_percentage")
+                .and_then(|x| x.as_f64())
+                .unwrap_or(0.15),
             exempt: strings(v.get("exempt_structures")),
             included: strings(v.get("included_structures")),
         })
     }
 }
 fn strings(v: Option<&json::Value>) -> Vec<String> {
-    v.and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+    v.and_then(|a| a.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 fn cfg_paths() -> (PathBuf, PathBuf) {
-    (PathBuf::from("config/hplug/seedprotector.json"), PathBuf::from("plugins/SeedProtector/config.json"))
+    (
+        PathBuf::from("config/hplug/seedprotector.json"),
+        PathBuf::from("plugins/SeedProtector/config.json"),
+    )
 }
 static CFG: OnceLock<Cfg> = OnceLock::new();
 /// The configuration, loaded once (the generation hook has no `Ctx`, so this reads the server folder, the process's
@@ -78,7 +90,8 @@ pub fn cfg() -> &'static Cfg {
 
 /// Java `String.hashCode`.
 pub fn java_hash(s: &str) -> i32 {
-    s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32))
+    s.encode_utf16()
+        .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32))
 }
 /// `StructureListener`: true when the structure starting in chunk (`sx`, `sz`) is to be cancelled.
 pub fn obscure(c: &Cfg, id: &str, sx: i32, sz: i32) -> bool {
@@ -105,7 +118,10 @@ pub fn kind_of(name: &str) -> Kind {
     match name {
         "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" => Kind::Air,
         "minecraft:stone" => Kind::Stone,
-        "minecraft:tall_grass" | "minecraft:poppy" | "minecraft:dandelion" | "minecraft:sugar_cane" => Kind::Vegetation,
+        "minecraft:tall_grass"
+        | "minecraft:poppy"
+        | "minecraft:dandelion"
+        | "minecraft:sugar_cane" => Kind::Vegetation,
         n if n.ends_with("_ore") => Kind::Ore,
         _ => Kind::Other,
     }
@@ -138,7 +154,11 @@ pub fn scramble(
                     let oy = rnd.next_int_bound(3).unwrap() - 1;
                     let oz = rnd.next_int_bound(3).unwrap() - 1;
                     let (tx, ty2, tz) = (x + ox, y + oy, z + oz);
-                    if (0..16).contains(&tx) && (0..16).contains(&tz) && (min_y..min_y + height).contains(&ty2) && blocks[at(tx, ty2, tz)] == stone {
+                    if (0..16).contains(&tx)
+                        && (0..16).contains(&tz)
+                        && (min_y..min_y + height).contains(&ty2)
+                        && blocks[at(tx, ty2, tz)] == stone
+                    {
                         blocks[at(x, y, z)] = stone;
                         blocks[at(tx, ty2, tz)] = ty;
                         changes.push((x, y, z, stone));
@@ -159,24 +179,35 @@ pub fn scramble(
 static CHUNKS: AtomicU64 = AtomicU64::new(0);
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
-static SKIPPED: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+static SKIPPED: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 static QUEUE: Mutex<VecDeque<(String, [i32; 2], u32)>> = Mutex::new(VecDeque::new());
 /// New chunks seen loading since the last tick.
 static LOADED: AtomicU64 = AtomicU64::new(0);
 /// How many of them are scrambled as they load (about 1.5 ms each); in a bigger burst the rest wait in the queue.
 const AT_LOAD_PER_TICK: u64 = 4;
 fn level_range(dim: &str) -> (i32, i32) {
-    if dim == "minecraft:overworld" { (-64, 384) } else { (0, 256) }
+    if dim == "minecraft:overworld" {
+        (-64, 384)
+    } else {
+        (0, 256)
+    }
 }
 const BELOW_CAP: u32 = 368;
 
 fn populate(ctx: &mut Ctx, dim: &str, chunk: [i32; 2]) -> Result<usize, String> {
-    let Some(seed) = ctx.host.world_seed() else { return Err("no world seed".into()) };
+    let Some(seed) = ctx.host.world_seed() else {
+        return Err("no world seed".into());
+    };
     let (min_y, height) = level_range(dim);
-    let cols: Vec<(i32, i32)> = (0..16).flat_map(|x| (0..16).map(move |z| (chunk[0] * 16 + x, chunk[1] * 16 + z))).collect();
+    let cols: Vec<(i32, i32)> = (0..16)
+        .flat_map(|x| (0..16).map(move |z| (chunk[0] * 16 + x, chunk[1] * 16 + z)))
+        .collect();
     let below = (height as u32 - 16).min(BELOW_CAP);
     let above = 16;
-    let r = ctx.host.read_columns(dim, &cols, hplug::Heightmap::WorldSurface, (below, above))?;
+    let r = ctx
+        .host
+        .read_columns(dim, &cols, hplug::Heightmap::WorldSurface, (below, above))?;
     if r.bases.iter().all(|b| b.is_none()) {
         return Err("chunk not loaded".into());
     }
@@ -188,7 +219,10 @@ fn populate(ctx: &mut Ctx, dim: &str, chunk: [i32; 2]) -> Result<usize, String> 
             p.len() - 1
         }) as u16
     };
-    let (stone, air) = (id_of("minecraft:stone", &mut palette), id_of("minecraft:air", &mut palette));
+    let (stone, air) = (
+        id_of("minecraft:stone", &mut palette),
+        id_of("minecraft:air", &mut palette),
+    );
     let kinds: Vec<Kind> = palette.iter().map(|n| kind_of(n)).collect();
     // lay the window out on the full height: unread rows are air
     let mut blocks = vec![air; (16 * 16 * height) as usize];
@@ -199,11 +233,23 @@ fn populate(ctx: &mut Ctx, dim: &str, chunk: [i32; 2]) -> Result<usize, String> 
         for k in 0..span {
             let y = h - below as i32 + k;
             if (min_y..min_y + height).contains(&y) {
-                blocks[((x * 16 + z) * height + (y - min_y)) as usize] = r.blocks[ci * span as usize + k as usize];
+                blocks[((x * 16 + z) * height + (y - min_y)) as usize] =
+                    r.blocks[ci * span as usize + k as usize];
             }
         }
     }
-    let changes = scramble(cfg().salt, seed, chunk[0], chunk[1], min_y, height, &mut blocks, &kinds, stone, air);
+    let changes = scramble(
+        cfg().salt,
+        seed,
+        chunk[0],
+        chunk[1],
+        min_y,
+        height,
+        &mut blocks,
+        &kinds,
+        stone,
+        air,
+    );
     CHUNKS.fetch_add(1, Relaxed);
     CHANGES.fetch_add(changes.len() as u64, Relaxed);
     if changes.is_empty() {
@@ -226,7 +272,11 @@ fn populate(ctx: &mut Ctx, dim: &str, chunk: [i32; 2]) -> Result<usize, String> 
             only: None,
         })
         .collect();
-    let edit = hplug::NativeBlockEdit { palette, runs, ..Default::default() };
+    let edit = hplug::NativeBlockEdit {
+        palette,
+        runs,
+        ..Default::default()
+    };
     ctx.host.edit_blocks(dim, &edit).map(|n| n as usize)
 }
 
@@ -297,7 +347,10 @@ mod tests {
         for x in 0..16i32 {
             for z in 0..16i32 {
                 for y in min_y..min_y + height {
-                    let h = ((x.wrapping_mul(73856093)) ^ (y.wrapping_mul(19349663)) ^ (z.wrapping_mul(83492791))) & 0xffff;
+                    let h = ((x.wrapping_mul(73856093))
+                        ^ (y.wrapping_mul(19349663))
+                        ^ (z.wrapping_mul(83492791)))
+                        & 0xffff;
                     let mut k = 0;
                     if y < 64 {
                         k = 1;
@@ -315,15 +368,26 @@ mod tests {
                 }
             }
         }
-        let kinds = [Kind::Air, Kind::Stone, Kind::Ore, Kind::Vegetation, Kind::Other];
+        let kinds = [
+            Kind::Air,
+            Kind::Stone,
+            Kind::Ore,
+            Kind::Vegetation,
+            Kind::Other,
+        ];
         let changes = scramble(salt, seed, cx, cz, min_y, height, &mut b, &kinds, 1, 0);
-        let sum = b.iter().fold(0i64, |s, &v| s.wrapping_mul(31).wrapping_add(v as i64));
+        let sum = b
+            .iter()
+            .fold(0i64, |s, &v| s.wrapping_mul(31).wrapping_add(v as i64));
         (changes.len(), sum)
     }
     #[test]
     fn scramble_matches_the_java_random_oracle() {
         assert_eq!(run(12345, -987654321, 3, -7), (136, -636690466442373127));
-        assert_eq!(run(-4506756111041169, 777, 0, 0), (128, -7410548598632452979));
+        assert_eq!(
+            run(-4506756111041169, 777, 0, 0),
+            (128, -7410548598632452979)
+        );
     }
     #[test]
     fn kinds() {
@@ -338,18 +402,33 @@ mod tests {
     }
     #[test]
     fn java_string_hash() {
-        assert_eq!(java_hash("minecraft:stronghold"), "minecraft:stronghold".chars().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32)));
+        assert_eq!(
+            java_hash("minecraft:stronghold"),
+            "minecraft:stronghold"
+                .chars()
+                .fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32))
+        );
         assert_eq!(java_hash("a"), 97);
         assert_eq!(java_hash("hello"), 99162322);
     }
     #[test]
     fn structures_are_obscured_by_share_exempt_and_included() {
-        let mut c = Cfg { salt: 99, percent: 0.15, exempt: vec!["minecraft:stronghold".into()], included: vec![] };
-        let hit = (0..4000).filter(|i| obscure(&c, "minecraft:village_plains", i % 64, i / 64)).count();
+        let mut c = Cfg {
+            salt: 99,
+            percent: 0.15,
+            exempt: vec!["minecraft:stronghold".into()],
+            included: vec![],
+        };
+        let hit = (0..4000)
+            .filter(|i| obscure(&c, "minecraft:village_plains", i % 64, i / 64))
+            .count();
         assert!((480..720).contains(&hit), "15% of 4000 is 600, got {hit}"); // binomial sd about 23
         assert!((0..4000).all(|i| !obscure(&c, "minecraft:stronghold", i % 64, i / 64)));
         // decided by (salt, chunk, id) only: asking twice gives the same answer
-        assert_eq!(obscure(&c, "minecraft:mansion", 5, 9), obscure(&c, "minecraft:mansion", 5, 9));
+        assert_eq!(
+            obscure(&c, "minecraft:mansion", 5, 9),
+            obscure(&c, "minecraft:mansion", 5, 9)
+        );
         c.included = vec!["minecraft:mansion".into()];
         assert!((0..4000).all(|i| !obscure(&c, "minecraft:village_plains", i % 64, i / 64)));
         assert!((0..4000).any(|i| obscure(&c, "minecraft:mansion", i % 64, i / 64)));
