@@ -23,7 +23,7 @@
 //!   and change nothing. Check Ori's parser against these lines before cutover (docs/RCON_PATHS.md).
 //!
 //! Both commands are op level 2 for players and always available to the console/RCON.
-use hplug::{json, Args, CmdResult, Ctx, Plugin};
+use hplug::{Args, CmdResult, Ctx, Plugin, json};
 
 const P: &str = "[Chunky] ";
 
@@ -39,7 +39,9 @@ fn world_name(dim: &str) -> String {
 fn dimension(world: &str) -> Option<String> {
     Some(match world.to_lowercase().as_str() {
         "world" | "overworld" | "minecraft:overworld" => "minecraft:overworld".into(),
-        "world_nether" | "nether" | "the_nether" | "minecraft:the_nether" => "minecraft:the_nether".into(),
+        "world_nether" | "nether" | "the_nether" | "minecraft:the_nether" => {
+            "minecraft:the_nether".into()
+        }
         "world_the_end" | "end" | "the_end" | "minecraft:the_end" => "minecraft:the_end".into(),
         w if w.contains(':') => w.to_owned(),
         _ => return None,
@@ -61,10 +63,21 @@ struct Selection {
 fn selection(ctx: &Ctx) -> Selection {
     let s = ctx.get("selection").unwrap_or_default();
     Selection {
-        world: s.get("world").and_then(|v| v.as_str()).unwrap_or("minecraft:overworld").to_owned(),
-        center: [s.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0), s.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0)],
+        world: s
+            .get("world")
+            .and_then(|v| v.as_str())
+            .unwrap_or("minecraft:overworld")
+            .to_owned(),
+        center: [
+            s.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            s.get("z").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        ],
         radius: s.get("radius").and_then(|v| v.as_f64()).unwrap_or(500.0),
-        shape: s.get("shape").and_then(|v| v.as_str()).unwrap_or("square").to_owned(),
+        shape: s
+            .get("shape")
+            .and_then(|v| v.as_str())
+            .unwrap_or("square")
+            .to_owned(),
     }
 }
 fn save(ctx: &mut Ctx, s: &Selection) -> Result<(), String> {
@@ -73,7 +86,9 @@ fn save(ctx: &mut Ctx, s: &Selection) -> Result<(), String> {
 
 // ---------- tasks (one per world) ----------
 fn tasks(ctx: &Ctx) -> json::Map<String, json::Value> {
-    ctx.get("tasks").and_then(|v| v.as_object().cloned()).unwrap_or_default()
+    ctx.get("tasks")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
 }
 fn save_tasks(ctx: &mut Ctx, t: json::Map<String, json::Value>) -> Result<(), String> {
     write_properties(ctx, &t);
@@ -81,7 +96,9 @@ fn save_tasks(ctx: &mut Ctx, t: json::Map<String, json::Value>) -> Result<(), St
 }
 /// Chunky's `tasks/<world>.properties` beside the server, for tools that read them (Ori).
 fn write_properties(ctx: &Ctx, t: &json::Map<String, json::Value>) {
-    let Some(dir) = ctx.server_dir().map(|d| d.join("plugins/Chunky/tasks")) else { return };
+    let Some(dir) = ctx.server_dir().map(|d| d.join("plugins/Chunky/tasks")) else {
+        return;
+    };
     let _ = std::fs::create_dir_all(&dir);
     for (dim, v) in t {
         let w = world_name(dim);
@@ -101,7 +118,11 @@ fn write_properties(ctx: &Ctx, t: &json::Map<String, json::Value>) {
 fn total_chunks(v: &json::Value) -> u64 {
     let d = (2.0 * v["radius"].as_f64().unwrap_or(0.0) / 16.0).round() as u64;
     let sq = d * d;
-    if v["shape"].as_str() == Some("circle") { (sq as f64 * std::f64::consts::PI / 4.0) as u64 } else { sq }
+    if v["shape"].as_str() == Some("circle") {
+        (sq as f64 * std::f64::consts::PI / 4.0) as u64
+    } else {
+        sq
+    }
 }
 fn start_engine(ctx: &mut Ctx, dim: &str, v: &json::Value) {
     ctx.console(format!(
@@ -142,17 +163,25 @@ fn tick_tasks(ctx: &mut Ctx) {
             changed = true;
         }
     }
-    let finished: Vec<String> = t.iter().filter(|(_, v)| v["done"].as_bool() == Some(true)).map(|(k, _)| k.clone()).collect();
+    let finished: Vec<String> = t
+        .iter()
+        .filter(|(_, v)| v["done"].as_bool() == Some(true))
+        .map(|(k, _)| k.clone())
+        .collect();
     for k in &finished {
         ctx.log(format!("chunky task finished for {}", world_name(k)));
         t.remove(k);
         if let Some(dir) = ctx.server_dir() {
-            let _ = std::fs::remove_file(dir.join(format!("plugins/Chunky/tasks/{}.properties", world_name(k))));
+            let _ = std::fs::remove_file(
+                dir.join(format!("plugins/Chunky/tasks/{}.properties", world_name(k))),
+            );
         }
         changed = true;
     }
     if status.is_none()
-        && let Some((dim, v)) = t.iter_mut().find(|(_, v)| !v["paused"].as_bool().unwrap_or(false) && !v["cancelled"].as_bool().unwrap_or(false))
+        && let Some((dim, v)) = t.iter_mut().find(|(_, v)| {
+            !v["paused"].as_bool().unwrap_or(false) && !v["cancelled"].as_bool().unwrap_or(false)
+        })
     {
         v["running"] = json::json!(true);
         let (dim, v) = (dim.clone(), v.clone());
@@ -168,13 +197,22 @@ fn progress_line(ctx: &mut Ctx) -> Option<String> {
     let (dim, done, total, paused, secs) = ctx.host.pregen_status()?;
     let pct = 100.0 * done as f64 / total.max(1) as f64;
     let rate = done as f64 / secs.max(1e-3);
-    let eta = if rate > 0.0 { hms((total - done) as f64 / rate) } else { "0:00:00".into() };
+    let eta = if rate > 0.0 {
+        hms((total - done) as f64 / rate)
+    } else {
+        "0:00:00".into()
+    };
     let world = world_name(&dim);
     if done >= total {
-        return Some(format!("{P}Task finished for {world}. Processed: {done} chunks ({pct:.2}%), Total time: {}", hms(secs)));
+        return Some(format!(
+            "{P}Task finished for {world}. Processed: {done} chunks ({pct:.2}%), Total time: {}",
+            hms(secs)
+        ));
     }
     let state = if paused { " (paused)" } else { "" };
-    Some(format!("{P}Task running for {world}{state}. Processed: {done} chunks ({pct:.2}%), ETA: {eta}, Rate: {rate:.1} cps"))
+    Some(format!(
+        "{P}Task running for {world}{state}. Processed: {done} chunks ({pct:.2}%), ETA: {eta}, Rate: {rate:.1} cps"
+    ))
 }
 
 fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
@@ -188,9 +226,18 @@ fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 .iter()
                 .filter(|(d, _)| running_dim.as_deref() != Some(d.as_str()))
                 .map(|(d, v)| {
-                    let pct = 100.0 * v["chunks"].as_u64().unwrap_or(0) as f64 / total_chunks(v).max(1) as f64;
-                    let state = if v["paused"].as_bool().unwrap_or(false) { "paused" } else { "queued" };
-                    format!("{P}Task {state} for {}. Processed: {} chunks ({pct:.2}%)", world_name(d), v["chunks"].as_u64().unwrap_or(0))
+                    let pct = 100.0 * v["chunks"].as_u64().unwrap_or(0) as f64
+                        / total_chunks(v).max(1) as f64;
+                    let state = if v["paused"].as_bool().unwrap_or(false) {
+                        "paused"
+                    } else {
+                        "queued"
+                    };
+                    format!(
+                        "{P}Task {state} for {}. Processed: {} chunks ({pct:.2}%)",
+                        world_name(d),
+                        v["chunks"].as_u64().unwrap_or(0)
+                    )
                 })
                 .collect();
             match running {
@@ -209,23 +256,44 @@ fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
             ctx.reply(format!("{P}World changed to {}.", world_name(&sel.world)));
         }
         "center" => {
-            let (x, z) = match (args.get(1).and_then(|s| s.parse().ok()), args.get(2).and_then(|s| s.parse().ok())) {
+            let (x, z) = match (
+                args.get(1).and_then(|s| s.parse().ok()),
+                args.get(2).and_then(|s| s.parse().ok()),
+            ) {
                 (Some(x), Some(z)) => (x, z),
-                _ => ctx.try_player().map(|p| (p.position[0].floor(), p.position[2].floor())).ok_or("Usage: chunky center <x> <z>")?,
+                _ => ctx
+                    .try_player()
+                    .map(|p| (p.position[0].floor(), p.position[2].floor()))
+                    .ok_or("Usage: chunky center <x> <z>")?,
             };
             sel.center = [x, z];
             save(ctx, &sel)?;
             ctx.reply(format!("{P}Center changed to {x}, {z}."));
         }
         "radius" => {
-            let r: f64 = args.get(1).and_then(|s| s.trim_start_matches(['+', '-']).trim_end_matches('c').parse().ok()).ok_or("Usage: chunky radius <radius>")?;
+            let r: f64 = args
+                .get(1)
+                .and_then(|s| {
+                    s.trim_start_matches(['+', '-'])
+                        .trim_end_matches('c')
+                        .parse()
+                        .ok()
+                })
+                .ok_or("Usage: chunky radius <radius>")?;
             sel.radius = r.max(0.0);
             save(ctx, &sel)?;
             ctx.reply(format!("{P}Radius changed to {}.", sel.radius));
         }
         "shape" => {
-            let s = args.get(1).map(|s| s.to_lowercase()).ok_or("Usage: chunky shape <square|circle>")?;
-            sel.shape = if s == "circle" { "circle".into() } else { "square".into() };
+            let s = args
+                .get(1)
+                .map(|s| s.to_lowercase())
+                .ok_or("Usage: chunky shape <square|circle>")?;
+            sel.shape = if s == "circle" {
+                "circle".into()
+            } else {
+                "square".into()
+            };
             save(ctx, &sel)?;
             ctx.reply(format!("{P}Shape changed to {}.", sel.shape));
         }
@@ -235,9 +303,16 @@ fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 sel.world = dimension(w).ok_or_else(|| format!("{P}Invalid world {w}"))?;
             }
             if let Some(s) = args.get(2) {
-                sel.shape = if s.eq_ignore_ascii_case("circle") { "circle".into() } else { "square".into() };
+                sel.shape = if s.eq_ignore_ascii_case("circle") {
+                    "circle".into()
+                } else {
+                    "square".into()
+                };
             }
-            if let (Some(x), Some(z)) = (args.get(3).and_then(|s| s.parse().ok()), args.get(4).and_then(|s| s.parse().ok())) {
+            if let (Some(x), Some(z)) = (
+                args.get(3).and_then(|s| s.parse().ok()),
+                args.get(4).and_then(|s| s.parse().ok()),
+            ) {
                 sel.center = [x, z];
             }
             if let Some(r) = args.get(5).and_then(|s| s.parse::<f64>().ok()) {
@@ -245,7 +320,10 @@ fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
             }
             let mut t = tasks(ctx);
             if t.contains_key(&sel.world) {
-                return Err(format!("{P}Task already exists for {}. Use chunky cancel first.", world_name(&sel.world)));
+                return Err(format!(
+                    "{P}Task already exists for {}. Use chunky cancel first.",
+                    world_name(&sel.world)
+                ));
             }
             save(ctx, &sel)?;
             let v = json::json!({"x": sel.center[0], "z": sel.center[1], "radius": sel.radius, "shape": sel.shape, "chunks": 0, "time": 0, "cancelled": false, "paused": false});
@@ -261,7 +339,10 @@ fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
             save_tasks(ctx, t)?;
             ctx.reply(format!(
                 "{P}Task started for {} at {}, {} with radius {}.",
-                world_name(&sel.world), sel.center[0], sel.center[1], sel.radius
+                world_name(&sel.world),
+                sel.center[0],
+                sel.center[1],
+                sel.radius
             ));
             if !engine_free {
                 ctx.reply("§7(Horizon generates one world at a time: this task starts when the running one is done)");
@@ -276,18 +357,36 @@ fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
                 return Ok(());
             }
             let running = ctx.host.pregen_status().map(|s| s.0);
-            let verb = match sub.as_str() { "pause" => "paused", "continue" => "continuing", _ => "cancelled" };
-            let keys: Vec<String> = t.keys().filter(|k| only.as_deref().is_none_or(|o| o == k.as_str())).cloned().collect();
+            let verb = match sub.as_str() {
+                "pause" => "paused",
+                "continue" => "continuing",
+                _ => "cancelled",
+            };
+            let keys: Vec<String> = t
+                .keys()
+                .filter(|k| only.as_deref().is_none_or(|o| o == k.as_str()))
+                .cloned()
+                .collect();
             for k in keys {
                 if running.as_deref() == Some(k.as_str()) {
                     // the pregen task keeps its own dimension: no `execute in` needed
-                    ctx.console(format!("pregen {}", if sub == "continue" { "continue" } else { sub.as_str() }));
+                    ctx.console(format!(
+                        "pregen {}",
+                        if sub == "continue" {
+                            "continue"
+                        } else {
+                            sub.as_str()
+                        }
+                    ));
                 }
                 match sub.as_str() {
                     "cancel" => {
                         t.remove(&k);
                         if let Some(dir) = ctx.server_dir() {
-                            let _ = std::fs::remove_file(dir.join(format!("plugins/Chunky/tasks/{}.properties", world_name(&k))));
+                            let _ = std::fs::remove_file(dir.join(format!(
+                                "plugins/Chunky/tasks/{}.properties",
+                                world_name(&k)
+                            )));
                         }
                     }
                     "pause" => t[&k]["paused"] = json::json!(true),
@@ -305,7 +404,11 @@ fn chunky(ctx: &mut Ctx, args: &Args) -> CmdResult {
         "selection" => {
             ctx.reply(format!(
                 "{P}Current selection: world {}, shape {}, center {}, {}, radius {}",
-                world_name(&sel.world), sel.shape, sel.center[0], sel.center[1], sel.radius
+                world_name(&sel.world),
+                sel.shape,
+                sel.center[0],
+                sel.center[1],
+                sel.radius
             ));
         }
         _ => {
@@ -320,8 +423,15 @@ fn bluemap(ctx: &mut Ctx, args: &Args) -> CmdResult {
     match args.get(0).map(|s| s.to_lowercase()).as_deref() {
         None | Some("status") => {
             // option B (docs/BLUEMAP_OPTIONS.md): an external BlueMap CLI run writes its state here
-            let file = ctx.host.config_dir().ok().map(|d| d.join("hplug/bluemap_status.json"));
-            if let Some(v) = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| json::from_str::<json::Value>(&t).ok()) {
+            let file = ctx
+                .host
+                .config_dir()
+                .ok()
+                .map(|d| d.join("hplug/bluemap_status.json"));
+            if let Some(v) = file
+                .and_then(|f| std::fs::read_to_string(f).ok())
+                .and_then(|t| json::from_str::<json::Value>(&t).ok())
+            {
                 let pending = v["pending"].as_u64().unwrap_or(0);
                 if v["running"].as_bool().unwrap_or(false) {
                     ctx.reply("Render-Threads are running!");
@@ -344,7 +454,9 @@ fn bluemap(ctx: &mut Ctx, args: &Args) -> CmdResult {
             ctx.reply("0 pending render tasks");
         }
         Some(other) => {
-            ctx.reply(format!("BlueMap is not available on this server: '{other}' did nothing."));
+            ctx.reply(format!(
+                "BlueMap is not available on this server: '{other}' did nothing."
+            ));
         }
     }
     Ok(())
@@ -352,12 +464,19 @@ fn bluemap(ctx: &mut Ctx, args: &Args) -> CmdResult {
 
 pub fn plugin() -> Plugin {
     Plugin::new("compatcmds")
-        .command("chunky [sub:word] [a:word] [b:word] [c:word] [d:word] [e:word]", 2, chunky)
+        .command(
+            "chunky [sub:word] [a:word] [b:word] [c:word] [d:word] [e:word]",
+            2,
+            chunky,
+        )
         .command("bluemap [sub:word] [rest:text]", 2, bluemap)
         .every(20, |ctx| {
             // after a restart: tasks the engine no longer runs wait (Chunky `continue-on-restart: false`), or start again
             if ctx.tick() <= 20 {
-                let resume = ctx.get("continue_on_restart").and_then(|v| v.as_bool()).unwrap_or(false);
+                let resume = ctx
+                    .get("continue_on_restart")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let mut t = tasks(ctx);
                 for (_, v) in t.iter_mut() {
                     v["running"] = json::json!(false);
