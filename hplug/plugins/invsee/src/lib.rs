@@ -43,7 +43,9 @@ fn layout(stacks: &[Option<ItemStack>], ender: bool) -> Vec<Option<ItemStack>> {
         v.resize(27, None);
         return v;
     }
-    (0..45).map(|m| inv_of_menu(m).and_then(|i| stacks.get(i).cloned().flatten())).collect()
+    (0..45)
+        .map(|m| inv_of_menu(m).and_then(|i| stacks.get(i).cloned().flatten()))
+        .collect()
 }
 /// UUID of an online player, else of one in usercache.json.
 fn lookup(ctx: &Ctx, name: &str) -> Option<(u128, String)> {
@@ -52,19 +54,41 @@ fn lookup(ctx: &Ctx, name: &str) -> Option<(u128, String)> {
     }
     let text = std::fs::read_to_string(ctx.server_dir()?.join("usercache.json")).ok()?;
     let v: hplug::json::Value = hplug::json::from_str(&text).ok()?;
-    v.as_array()?.iter().find(|e| e["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))).and_then(|e| {
-        Some((hplug::parse_uuid(e["uuid"].as_str()?)?, e["name"].as_str()?.to_owned()))
-    })
+    v.as_array()?
+        .iter()
+        .find(|e| {
+            e["name"]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+        })
+        .and_then(|e| {
+            Some((
+                hplug::parse_uuid(e["uuid"].as_str()?)?,
+                e["name"].as_str()?.to_owned(),
+            ))
+        })
 }
 
 fn open(ctx: &mut Ctx, args: &Args, ender: bool) -> CmdResult {
-    let me = ctx.try_player().cloned().ok_or("§cOnly players can do that.")?;
-    let (use_node, mod_node) = if ender { ("invsee.ender.use", "invsee.ender.modify") } else { ("invsee.use", "invsee.modify") };
+    let me = ctx
+        .try_player()
+        .cloned()
+        .ok_or("§cOnly players can do that.")?;
+    let (use_node, mod_node) = if ender {
+        ("invsee.ender.use", "invsee.ender.modify")
+    } else {
+        ("invsee.use", "invsee.modify")
+    };
     if !ctx.has_perm(me.uuid, &me.name, use_node) {
         return Err("§cYou do not have permission.".into());
     }
-    let name = args.get(0).ok_or(if ender { "§cUsage: /endersee <player>" } else { "§cUsage: /invsee <player>" })?;
-    let (target, tname) = lookup(ctx, name).ok_or_else(|| format!("§cPlayer {name} is not online and has never joined."))?;
+    let name = args.get(0).ok_or(if ender {
+        "§cUsage: /endersee <player>"
+    } else {
+        "§cUsage: /invsee <player>"
+    })?;
+    let (target, tname) = lookup(ctx, name)
+        .ok_or_else(|| format!("§cPlayer {name} is not online and has never joined."))?;
     if target == me.uuid && !ender {
         return Err("§cThat is your own inventory.".into());
     }
@@ -80,9 +104,28 @@ fn open(ctx: &mut Ctx, args: &Args, ender: bool) -> CmdResult {
             }
         };
         let what = if ender { "ender chest" } else { "inventory" };
-        let title = hplug::Message::literal(format!("{tname}'s {what}{}", if modify { "" } else { " (view)" }));
-        if let Some(window) = c.host.open_menu(viewer, if ender { 3 } else { 5 }, title, layout(&stacks, ender)) {
-            views(|v| v.insert(viewer, View { target, target_name: tname.clone(), window, modify, ender }));
+        let title = hplug::Message::literal(format!(
+            "{tname}'s {what}{}",
+            if modify { "" } else { " (view)" }
+        ));
+        if let Some(window) = c.host.open_menu(
+            viewer,
+            if ender { 3 } else { 5 },
+            title,
+            layout(&stacks, ender),
+        ) {
+            views(|v| {
+                v.insert(
+                    viewer,
+                    View {
+                        target,
+                        target_name: tname.clone(),
+                        window,
+                        modify,
+                        ender,
+                    },
+                )
+            });
         }
     });
     Ok(())
@@ -100,13 +143,19 @@ pub fn plugin() -> Plugin {
             open(ctx, args, ender)
         })
         .alias("isee")
-        .command("endersee <player:word>", 0, |ctx, args| open(ctx, args, true))
+        .command("endersee <player:word>", 0, |ctx, args| {
+            open(ctx, args, true)
+        })
         .alias("esee")
         .on_menu_click(|ctx, window, slot, _button, _mode| {
-            let Some(viewer) = ctx.player_uuid() else { return };
-            let Some((target, tname, modify, ender)) =
-                views(|v| v.get(&viewer).filter(|x| x.window == window).map(|x| (x.target, x.target_name.clone(), x.modify, x.ender)))
-            else {
+            let Some(viewer) = ctx.player_uuid() else {
+                return;
+            };
+            let Some((target, tname, modify, ender)) = views(|v| {
+                v.get(&viewer)
+                    .filter(|x| x.window == window)
+                    .map(|x| (x.target, x.target_name.clone(), x.modify, x.ender))
+            }) else {
                 return;
             };
             if !modify || slot < 0 {
@@ -116,20 +165,43 @@ pub fn plugin() -> Plugin {
             let top = if ender { 27 } else { 45 };
             let result = if slot < top {
                 // take from them
-                let Some(inv) = (if ender { Some(slot) } else { inv_of_menu(slot) }) else { return };
-                let Ok((stacks, _)) = ctx.host.player_inventory(target, ender) else { return };
-                let Some(Some(stack)) = stacks.get(inv).cloned() else { return };
-                ctx.host.move_player_stack(target, ender, inv, &stack, viewer, false).map(|_| format!("took {}x {} from {tname}", stack.count, stack.item))
+                let Some(inv) = (if ender { Some(slot) } else { inv_of_menu(slot) }) else {
+                    return;
+                };
+                let Ok((stacks, _)) = ctx.host.player_inventory(target, ender) else {
+                    return;
+                };
+                let Some(Some(stack)) = stacks.get(inv).cloned() else {
+                    return;
+                };
+                ctx.host
+                    .move_player_stack(target, ender, inv, &stack, viewer, false)
+                    .map(|_| format!("took {}x {} from {tname}", stack.count, stack.item))
             } else {
                 // give from the viewer's own inventory part of the screen (27 main, then 9 hotbar)
                 let k = slot - top;
-                let inv = if k < 27 { k + 9 } else if k < 36 { k - 27 } else { return };
-                let Ok((stacks, _)) = ctx.host.player_inventory(viewer, false) else { return };
-                let Some(Some(stack)) = stacks.get(inv).cloned() else { return };
-                ctx.host.move_player_stack(viewer, false, inv, &stack, target, ender).map(|_| format!("gave {}x {} to {tname}", stack.count, stack.item))
+                let inv = if k < 27 {
+                    k + 9
+                } else if k < 36 {
+                    k - 27
+                } else {
+                    return;
+                };
+                let Ok((stacks, _)) = ctx.host.player_inventory(viewer, false) else {
+                    return;
+                };
+                let Some(Some(stack)) = stacks.get(inv).cloned() else {
+                    return;
+                };
+                ctx.host
+                    .move_player_stack(viewer, false, inv, &stack, target, ender)
+                    .map(|_| format!("gave {}x {} to {tname}", stack.count, stack.item))
             };
             match result {
-                Ok(what) => ctx.log(format!("{viewer:032x} {what}{}", if ender { " (ender chest)" } else { "" })),
+                Ok(what) => ctx.log(format!(
+                    "{viewer:032x} {what}{}",
+                    if ender { " (ender chest)" } else { "" }
+                )),
                 Err(e) => {
                     ctx.tell(viewer, format!("§cCould not move that: {e}"));
                 }
@@ -138,15 +210,25 @@ pub fn plugin() -> Plugin {
         })
         .on_menu_close(|ctx, window| {
             if let Some(viewer) = ctx.player_uuid() {
-                views(|v| { if v.get(&viewer).is_some_and(|x| x.window == window) { v.remove(&viewer); } });
+                views(|v| {
+                    if v.get(&viewer).is_some_and(|x| x.window == window) {
+                        v.remove(&viewer);
+                    }
+                });
             }
         })
         .on_quit(|ctx| {
             if let Some(u) = ctx.player_uuid() {
                 let closed: Vec<u128> = views(|v| {
                     v.remove(&u);
-                    let gone: Vec<u128> = v.iter().filter(|(_, x)| x.target == u).map(|(k, _)| *k).collect();
-                    for k in &gone { v.remove(k); }
+                    let gone: Vec<u128> = v
+                        .iter()
+                        .filter(|(_, x)| x.target == u)
+                        .map(|(k, _)| *k)
+                        .collect();
+                    for k in &gone {
+                        v.remove(k);
+                    }
                     gone
                 });
                 for viewer in closed {
@@ -155,7 +237,8 @@ pub fn plugin() -> Plugin {
             }
         })
         .every(10, |ctx| {
-            let open: Vec<(u128, u128, bool)> = views(|v| v.iter().map(|(k, x)| (*k, x.target, x.ender)).collect());
+            let open: Vec<(u128, u128, bool)> =
+                views(|v| v.iter().map(|(k, x)| (*k, x.target, x.ender)).collect());
             for (viewer, target, ender) in open {
                 refresh(ctx, viewer, target, ender);
             }
